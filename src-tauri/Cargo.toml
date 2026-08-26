@@ -1,0 +1,45 @@
+[package]
+name = "carrotquant-vcs"
+version = "1.0.0"
+description = "CarrotQuant Version Control System"
+authors = ["CarrotQuant Team"]
+license = "Apache-2.0"
+edition = "2021"
+
+[lib]
+name = "carrotquant_vcs_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "carrotquant-vcs"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.0.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.0.0", features = [] }
+tauri-plugin-shell = "2.0.0"
+tokio = { version = "1.40", features = ["full"] }
+axum = { version = "0.7", features = ["multipart", "ws"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "trace", "fs", "set-header"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_yaml = "0.9"
+zip = { version = "2.2", default-features = false, features = ["deflate", "time"] }
+walkdir = "2.5"
+glob = "0.3"
+regex = "1.10"
+chrono = { version = "0.4", features = ["serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+thiserror = "2.0"
+mime_guess = "2.0"
+similar = { version = "2.6", features = ["text", "inline"] }
+dirs = "5.0"
+tempfile = "3.13"
+
+[dev-dependencies]
+reqwest = { version = "0.12", features = ["json", "stream"] }
+tokio-test = "0.4"

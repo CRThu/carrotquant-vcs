@@ -1,0 +1,433 @@
+use axum::{
+    body::{to_bytes, Body},
+    http::{Request, StatusCode},
+};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use tempfile::tempdir;
+use tower::ServiceExt;
+
+use carrotquant_vcs_lib::api::AppState;
+use carrotquant_vcs_lib::api::create_router;
+use carrotquant_vcs_lib::core::workspace::WorkspaceManager;
+
+async fn setup_test_app() -> (axum::Router, tempfile::TempDir) {
+    let tmp = tempdir().unwrap();
+    let ws_mgr = Arc::new(WorkspaceManager::new());
+    // 打开测试工作区
+    ws_mgr.open_workspace(tmp.path()).unwrap();
+
+    let state = Arc::new(AppState { ws_mgr });
+    let app = create_router(state);
+    (app, tmp)
+}
+
+#[tokio::test]
+async fn test_api_workspace_and_branches_flow() {
+    let (app, _tmp) = setup_test_app().await;
+
+    // 1. GET /api/v1/workspace
+    let req = Request::builder()
+        .uri("/api/v1/workspace")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let val: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(val["active"], true);
+
+    // 2. POST /api/v1/versions (新建单父版本 v1_base)
+    let req = Request::builder()
+        .uri("/api/v1/versions")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "base",
+                "branch": "main",
+                "parent": null,
+                "is_empty": true,
+                "title": "基准策略",
+                "summary": "双均线"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let ver: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(ver["id"], "v1_base");
+    assert_eq!(ver["meta"]["title"], "基准策略");
+
+    // 3. POST /api/v1/versions (派生 v2_rsi)
+    let req = Request::builder()
+        .uri("/api/v1/versions")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "rsi",
+                "branch": "feature/rsi",
+                "parent": "v1_base",
+                "is_empty": false,
+                "title": "RSI 过滤",
+                "summary": "RSI 震荡"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 4. POST /api/v1/versions (派生 v3_atr)
+    let req = Request::builder()
+        .uri("/api/v1/versions")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "atr",
+                "branch": "feature/atr",
+                "parent": "v1_base",
+                "is_empty": false,
+                "title": "ATR 止损",
+                "summary": "ATR 止损"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 5. POST /api/v1/versions/merge (多父合并演进)
+    let req = Request::builder()
+        .uri("/api/v1/versions/merge")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "combo",
+                "branch": "main",
+                "parents": ["v2_rsi", "v3_atr"],
+                "seed_parent": "v2_rsi",
+                "title": "双特性合并",
+                "summary": "人工重构融合"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let merge_ver: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(merge_ver["id"], "v4_combo");
+    assert_eq!(merge_ver["meta"]["parents"].as_array().unwrap().len(), 2);
+
+    // 6. GET /api/v1/diff
+    let req = Request::builder()
+        .uri("/api/v1/diff?base=v1_base&target=v4_combo&path=src/strategy.py")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let diff: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(diff["base_version"], "v1_base");
+    assert_eq!(diff["target_version"], "v4_combo");
+    assert!(diff["file_diff"].is_object());
+}
+
+#[tokio::test]
+async fn test_api_locks_and_trash_and_tags_lifecycle() {
+    let (app, _tmp) = setup_test_app().await;
+
+    // 1. 创建 v1_test
+    let req = Request::builder()
+        .uri("/api/v1/versions")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "test",
+                "branch": "main",
+                "parent": null,
+                "is_empty": true,
+                "title": "测试",
+                "summary": ""
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let _ = app.clone().oneshot(req).await.unwrap();
+
+    // 2. 锁定版本 POST /api/v1/versions/v1_test/lock
+    let req = Request::builder()
+        .uri("/api/v1/versions/v1_test/lock")
+        .method("POST")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 3. 尝试删除被锁定的版本 -> 应被拦截并返回 403 Forbidden
+    let req = Request::builder()
+        .uri("/api/v1/versions/v1_test")
+        .method("DELETE")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    // 4. 解锁版本 DELETE /api/v1/versions/v1_test/lock
+    let req = Request::builder()
+        .uri("/api/v1/versions/v1_test/lock")
+        .method("DELETE")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 5. 绑定业务标签 POST /api/v1/tags
+    let req = Request::builder()
+        .uri("/api/v1/tags")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "live_production",
+                "version_id": "v1_test"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 查询标签 GET /api/v1/tags
+    let req = Request::builder()
+        .uri("/api/v1/tags")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let tags: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(tags["live_production"], "v1_test");
+
+    // 6. 安全删除未锁定版本 DELETE /api/v1/versions/v1_test
+    let req = Request::builder()
+        .uri("/api/v1/versions/v1_test")
+        .method("DELETE")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 7. 查询回收站 GET /api/v1/trash
+    let req = Request::builder()
+        .uri("/api/v1/trash")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let trash: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(trash["items"].as_array().unwrap().len(), 1);
+
+    // 8. 从回收站还原 POST /api/v1/trash/v1_test/restore
+    let req = Request::builder()
+        .uri("/api/v1/trash/v1_test/restore")
+        .method("POST")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 9. 验证版本重新就绪 GET /api/v1/versions/v1_test
+    let req = Request::builder()
+        .uri("/api/v1/versions/v1_test")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_api_backups_and_raw_files_and_settings() {
+    let (app, tmp) = setup_test_app().await;
+
+    // 创建策略版本
+    let req = Request::builder()
+        .uri("/api/v1/versions")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "raw_test",
+                "branch": "main",
+                "parent": null,
+                "is_empty": true,
+                "title": "Raw测试",
+                "summary": "测试流式输出"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let _ = app.clone().oneshot(req).await.unwrap();
+
+    // 1. 创建全库备份 POST /api/v1/backups
+    let req = Request::builder()
+        .uri("/api/v1/backups")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "note": "集成测试备份" }).to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let backup_info: Value = serde_json::from_slice(&body).unwrap();
+    let filename = backup_info["filename"].as_str().unwrap().to_string();
+
+    // 2. 模拟灾难并还原 POST /api/v1/backups/:filename/restore
+    let req = Request::builder()
+        .uri(format!("/api/v1/backups/{}/restore", filename))
+        .method("POST")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 3. 测试文件列表与 Raw 流式输出 GET /api/v1/versions/v1_raw_test/files
+    let req = Request::builder()
+        .uri("/api/v1/versions/v1_raw_test/files")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 写入一个二进制测试图片
+    let png_path = tmp.path().join("strategies").join("v1_raw_test").join("artifacts").join("chart.png");
+    std::fs::write(&png_path, vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();
+
+    // GET /api/v1/versions/v1_raw_test/files/raw?path=artifacts/chart.png
+    let req = Request::builder()
+        .uri("/api/v1/versions/v1_raw_test/files/raw?path=artifacts/chart.png")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers().get("content-type").unwrap(), "image/png");
+
+    // 4. 测试配置读取与修改
+    // GET /api/v1/workspace/config
+    let req = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // PATCH /api/v1/workspace/config
+    let req = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "workspace_name": "CarrotQuant-New-CTA"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 再次查询
+    let req = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let ws_cfg: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(ws_cfg["workspace_name"], "CarrotQuant-New-CTA");
+}
+
+#[tokio::test]
+async fn test_api_error_responses_and_edge_cases() {
+    let (app, _tmp) = setup_test_app().await;
+
+    // 1. 查询不存在的版本 -> 404 NOT_FOUND
+    let req = Request::builder()
+        .uri("/api/v1/versions/v999_nonexistent")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+    // 2. 创建非法名称的版本（含特殊字符与空格）-> 400 BAD_REQUEST
+    let req = Request::builder()
+        .uri("/api/v1/versions")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "invalid name with space!",
+                "branch": "main",
+                "parent": null,
+                "is_empty": true,
+                "title": "Invalid",
+                "summary": ""
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    // 3. 多父合并少于 2 个节点 -> 400 BAD_REQUEST
+    let req = Request::builder()
+        .uri("/api/v1/versions/merge")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "merge_test",
+                "branch": "main",
+                "parents": ["v1_base"],
+                "seed_parent": null,
+                "title": "Invalid Merge",
+                "summary": ""
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    // 4. 删除不存在的标签 -> 404 NOT_FOUND
+    let req = Request::builder()
+        .uri("/api/v1/tags/nonexistent_tag")
+        .method("DELETE")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
