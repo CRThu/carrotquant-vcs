@@ -65,7 +65,7 @@ fn test_dag_topological_sort_and_edges() {
 
     // 创建对应物理目录
     for v in ["v1_base", "v2_rsi", "v3_atr", "v4_merge"] {
-        let v_dir = root.join("strategies").join(v);
+        let v_dir = root.join(v);
         file_ops::create_version_skeleton(&v_dir, v, "").unwrap();
     }
 
@@ -187,7 +187,7 @@ fn test_sequence_id_allocation() {
     assert_eq!(id1, 1);
 
     // 手动创建外部目录 v5_custom_test
-    fs::create_dir_all(root.join("strategies").join("v5_custom_test")).unwrap();
+    fs::create_dir_all(root.join("v5_custom_test")).unwrap();
 
     // 再次分配应自动跳至 6
     let id2 = index_mgr.allocate_next_version_id(root, &mut index);
@@ -240,7 +240,7 @@ fn test_yaml_multiline_chinese_unicode() {
 fn test_physical_lock_manager() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
-    let strat_dir = root.join("strategies").join("v1_test");
+    let strat_dir = root.join("v1_test");
     fs::create_dir_all(&strat_dir).unwrap();
 
     // 1. 初始未锁定
@@ -258,7 +258,7 @@ fn test_physical_lock_manager() {
 
     // 4. 批量清除所有锁
     for i in 1..=5 {
-        let d = root.join("strategies").join(format!("v{}_test", i));
+        let d = root.join(format!("v{}_test", i));
         fs::create_dir_all(&d).unwrap();
         lock_manager::lock_version(&d).unwrap();
     }
@@ -273,8 +273,8 @@ fn test_diff_engine_matrix_and_binary() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
 
-    let v1_dir = root.join("strategies").join("v1_base");
-    let v2_dir = root.join("strategies").join("v2_mod");
+    let v1_dir = root.join("v1_base");
+    let v2_dir = root.join("v2_mod");
 
     fs::create_dir_all(v1_dir.join("src")).unwrap();
     fs::create_dir_all(v2_dir.join("src")).unwrap();
@@ -332,8 +332,8 @@ fn test_vcsignore_and_clone_filtering() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
 
-    let src = root.join("strategies").join("v1_src");
-    let dst = root.join("strategies").join("v2_dst");
+    let src = root.join("v1_src");
+    let dst = root.join("v2_dst");
 
     fs::create_dir_all(src.join("src/__pycache__")).unwrap();
     fs::create_dir_all(src.join("docs")).unwrap();
@@ -361,7 +361,7 @@ fn test_trash_and_backup_disaster_recovery() {
     let index_mgr = IndexManager::new();
     let mut index = index_mgr.init_index(root, "Disaster-Recovery").unwrap();
 
-    let v1_dir = root.join("strategies").join("v1_cta");
+    let v1_dir = root.join("v1_cta");
     file_ops::create_version_skeleton(&v1_dir, "CTA", "Summary").unwrap();
     index.versions.insert(
         "v1_cta".to_string(),
@@ -400,11 +400,11 @@ fn test_trash_and_backup_disaster_recovery() {
     assert!(!root.join(".trash").join("v1_cta").exists());
 
     // 4. 模拟灾难性损坏并从 ZIP 备份还原
-    fs::remove_dir_all(root.join("strategies")).unwrap();
-    assert!(!root.join("strategies").exists());
+    fs::remove_dir_all(&v1_dir).unwrap();
+    assert!(!v1_dir.exists());
 
     BackupEngine::restore_backup(root, &backup_item.filename).unwrap();
-    assert!(root.join("strategies").join("v1_cta").join("src/strategy.py").is_file());
+    assert!(root.join("v1_cta").join("src/strategy.py").is_file());
 }
 
 #[test]
@@ -412,8 +412,8 @@ fn test_empty_files_and_edge_case_diff() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
 
-    let v1_dir = root.join("strategies").join("v1_edge");
-    let v2_dir = root.join("strategies").join("v2_edge");
+    let v1_dir = root.join("v1_edge");
+    let v2_dir = root.join("v2_edge");
 
     fs::create_dir_all(v1_dir.join("src")).unwrap();
     fs::create_dir_all(v2_dir.join("src")).unwrap();

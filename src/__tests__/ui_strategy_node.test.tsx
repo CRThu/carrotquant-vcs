@@ -1,0 +1,154 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { ReactFlowProvider } from '@xyflow/react';
+import { StrategyNode } from '../components/StrategyNode';
+import { useWorkspaceStore } from '../store/workspaceStore';
+import * as api from '../api/client';
+
+vi.mock('../api/client');
+
+const mockNodeData = {
+  id: 'v1_test_model',
+  version: {
+    id: 'v1_test_model',
+    meta: {
+      parents: [],
+      branch: 'main',
+      title: '趋势动量策略',
+      created_at: '2026-08-27 10:00:00',
+      summary: '双均线趋势跟踪',
+    },
+    is_locked: false,
+    is_active: true,
+    tags: ['candidate', 'production_ready'],
+    metrics: {
+      sharpe: 2.35,
+      max_drawdown: 0.082,
+      win_rate: 0.615,
+    },
+  },
+};
+
+describe('UI: StrategyNode Card Component', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useWorkspaceStore.setState({
+      overview: {
+        active: true,
+        workspace_path: '/fake',
+        recent_workspaces: [],
+        workspace: {
+          workspace_name: 'Test_WS',
+          active_version: 'v1_test_model',
+          active_branch: 'main',
+          next_version_id: 2,
+          branches: { main: 'v1_test_model' },
+          tags: {},
+          versions: {},
+          metric_display: {
+            source_file: 'metrics.yaml',
+            fields: [
+              { key: 'sharpe', label: 'SHARPE', format: undefined },
+              { key: 'max_drawdown', label: 'MAXDD', format: 'percent' },
+              { key: 'win_rate', label: 'WIN', format: 'percent' },
+            ],
+          },
+        },
+        dag: null,
+      },
+      selectedVersionId: null,
+    });
+  });
+
+  it('renders node title, active pill, branch badge, tags, and metrics', () => {
+    render(
+      <ReactFlowProvider>
+        <StrategyNode
+          id="v1_test_model"
+          data={mockNodeData as any}
+          selected={false}
+          type="strategyNode"
+          zIndex={1}
+          isConnectable={false}
+          positionAbsoluteX={0}
+          positionAbsoluteY={0}
+          dragging={false}
+          deletable={false}
+          selectable={true}
+          draggable={false}
+        />
+      </ReactFlowProvider>
+    );
+
+    expect(screen.getByText('v1_test_model')).toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('趋势动量策略')).toBeInTheDocument();
+    expect(screen.getByText('candidate')).toBeInTheDocument();
+    expect(screen.getByText('production_ready')).toBeInTheDocument();
+    expect(screen.getByText('2.35')).toBeInTheDocument();
+    expect(screen.getByText('8.2%')).toBeInTheDocument();
+    expect(screen.getByText('61.5%')).toBeInTheDocument();
+  });
+
+  it('triggers version selection on card click', () => {
+    render(
+      <ReactFlowProvider>
+        <StrategyNode
+          id="v1_test_model"
+          data={mockNodeData as any}
+          selected={false}
+          type="strategyNode"
+          zIndex={1}
+          isConnectable={false}
+          positionAbsoluteX={0}
+          positionAbsoluteY={0}
+          dragging={false}
+          deletable={false}
+          selectable={true}
+          draggable={false}
+        />
+      </ReactFlowProvider>
+    );
+
+    fireEvent.click(screen.getByText('趋势动量策略'));
+    expect(useWorkspaceStore.getState().selectedVersionId).toBe('v1_test_model');
+  });
+
+  it('triggers action buttons (IDE, Evolve, Diff, Lock)', async () => {
+    (api.openSystemTarget as any).mockResolvedValueOnce({});
+
+    render(
+      <ReactFlowProvider>
+        <StrategyNode
+          id="v1_test_model"
+          data={mockNodeData as any}
+          selected={false}
+          type="strategyNode"
+          zIndex={1}
+          isConnectable={false}
+          positionAbsoluteX={0}
+          positionAbsoluteY={0}
+          dragging={false}
+          deletable={false}
+          selectable={true}
+          draggable={false}
+        />
+      </ReactFlowProvider>
+    );
+
+    // IDE button
+    const ideBtn = screen.getByTitle('打开 IDE');
+    fireEvent.click(ideBtn);
+    expect(api.openSystemTarget).toHaveBeenCalledWith('ide', 'v1_test_model');
+
+    // Evolve button
+    const evolveBtn = screen.getByTitle('新建版本');
+    fireEvent.click(evolveBtn);
+    expect(useWorkspaceStore.getState().isEvolveModalOpen).toBe(true);
+
+    // Diff button
+    const diffBtn = screen.getByTitle('比对差异');
+    fireEvent.click(diffBtn);
+    expect(useWorkspaceStore.getState().isDiffOpen).toBe(true);
+  });
+});

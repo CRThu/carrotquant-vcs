@@ -193,33 +193,33 @@ export const VersionDetailSidebar: React.FC = () => {
         {/* 拓扑属性 */}
         <div className="bg-[#0b0f19] p-3 rounded-lg border border-[#1e293b] space-y-2 font-mono text-[11px]">
           <div className="flex justify-between items-center">
-            <span className="text-slate-500">所属分支</span>
-            <span className="text-emerald-400 font-semibold">{selectedVersion.meta.branch}</span>
+            <span className="text-slate-500 flex-shrink-0 mr-2">所属分支</span>
+            <span className="text-emerald-400 font-semibold truncate text-right">{selectedVersion.meta.branch}</span>
           </div>
-          <div className="flex justify-between items-center">
-            <span className="text-slate-500">父版本</span>
-            <span className="text-slate-300">
+          <div className="flex justify-between items-start">
+            <span className="text-slate-500 flex-shrink-0 mr-2">父版本</span>
+            <span className="text-slate-300 text-right break-words max-w-[220px]">
               {selectedVersion.meta.parents.length > 0
                 ? selectedVersion.meta.parents.join(', ')
-                : '根版本 (Root)'}
+                : '根版本'}
             </span>
           </div>
           <div className="flex justify-between items-center">
-            <span className="text-slate-500">创建时间</span>
-            <span className="text-slate-400">{selectedVersion.meta.created_at}</span>
+            <span className="text-slate-500 flex-shrink-0 mr-2">创建时间</span>
+            <span className="text-slate-400 text-right">{selectedVersion.meta.created_at}</span>
           </div>
           <div className="flex justify-between items-center">
-            <span className="text-slate-500">锁定状态</span>
+            <span className="text-slate-500 flex-shrink-0 mr-2">锁定状态</span>
             <span className={selectedVersion.is_locked ? 'text-amber-400 font-semibold' : 'text-slate-400'}>
-              {selectedVersion.is_locked ? '已锁定 (.lock)' : '未锁定'}
+              {selectedVersion.is_locked ? '已锁定' : '未锁定'}
             </span>
           </div>
         </div>
 
-        {/* 业务标签 */}
+        {/* 标签 */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[10px]">
-            <span className="font-semibold text-slate-400 uppercase tracking-wider">业务标签</span>
+            <span className="font-semibold text-slate-400 uppercase tracking-wider">标签</span>
             {!isAddingTag && (
               <button
                 onClick={() => setIsAddingTag(true)}
@@ -249,7 +249,7 @@ export const VersionDetailSidebar: React.FC = () => {
               </span>
             ))}
             {selectedVersion.tags.length === 0 && !isAddingTag && (
-              <span className="text-[11px] text-slate-500">暂无业务标签</span>
+              <span className="text-[11px] text-slate-500">暂无标签</span>
             )}
           </div>
 
@@ -306,7 +306,9 @@ export const VersionDetailSidebar: React.FC = () => {
                   {getFileIcon(f.path, f.is_binary)}
                   <span className="truncate text-slate-300 group-hover:text-white transition-colors">{f.path}</span>
                 </div>
-                <span className="text-[10px] text-slate-500 font-sans">{(f.size / 1024).toFixed(1)}k</span>
+                <span className="text-[10px] text-slate-500 font-mono flex-shrink-0 ml-2">
+                  {f.size < 1024 ? `${f.size} B` : `${(f.size / 1024).toFixed(1)} KB`}
+                </span>
               </div>
             ))}
           </div>
@@ -329,7 +331,7 @@ export const VersionDetailSidebar: React.FC = () => {
             className="flex items-center justify-center space-x-1.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition-colors shadow-sm"
           >
             <GitFork className="w-3.5 h-3.5" />
-            <span>新建派生</span>
+            <span>新建版本</span>
           </button>
 
           <button
@@ -370,7 +372,7 @@ export const VersionDetailSidebar: React.FC = () => {
             className="w-full flex items-center justify-center space-x-1.5 py-1.5 bg-emerald-950/60 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-800/80 rounded font-medium transition-colors"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>设为当前版本</span>
+            <span>设为当前</span>
           </button>
         )}
 

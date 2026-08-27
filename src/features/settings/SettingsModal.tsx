@@ -14,6 +14,7 @@ import {
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import * as api from '../../api/client';
 import { BackupItem, GlobalConfig, MetricDisplayConfig } from '../../types';
+import { DirectoryPickerModal } from '../modals/DirectoryPickerModal';
 
 export const SettingsModal: React.FC = () => {
   const {
@@ -43,11 +44,14 @@ export const SettingsModal: React.FC = () => {
     theme: 'dark',
   });
 
-  // 备份
+  // 备份与状态
   const [backups, setBackups] = useState<BackupItem[]>([]);
   const [backupNote, setBackupNote] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isSwitching, setIsSwitching] = useState(false);
+  const [isCreatingBackup, setIsCreatingBackup] = useState(false);
+  const [isPickerOpen, setIsPickerOpen] = useState(false);
 
   useEffect(() => {
     if (isSettingsModalOpen) {
@@ -66,6 +70,22 @@ export const SettingsModal: React.FC = () => {
   }, [isSettingsModalOpen, overview]);
 
   if (!isSettingsModalOpen) return null;
+
+  const handleSwitchWorkspace = async () => {
+    const targetPath = workspacePathInput.trim();
+    if (!targetPath) return;
+    setIsSwitching(true);
+    setStatusMsg(null);
+    try {
+      const newOverview = await openWorkspace(targetPath);
+      setStatusMsg(`已成功切换工作区: ${targetPath}`);
+      setWorkspaceName(newOverview?.workspace?.workspace_name || '');
+    } catch (err: any) {
+      alert(`切换工作区失败: ${api.extractErrorMessage(err)}`);
+    } finally {
+      setIsSwitching(false);
+    }
+  };
 
   const handleSaveWorkspaceConfig = async () => {
     setIsSaving(true);
@@ -107,6 +127,7 @@ export const SettingsModal: React.FC = () => {
   };
 
   const handleCreateBackup = async () => {
+    setIsCreatingBackup(true);
     try {
       const item = await api.createBackup(backupNote.trim() || undefined);
       setBackupNote('');
@@ -115,6 +136,8 @@ export const SettingsModal: React.FC = () => {
       setBackups(updated);
     } catch (err: any) {
       alert(`备份失败: ${api.extractErrorMessage(err)}`);
+    } finally {
+      setIsCreatingBackup(false);
     }
   };
 
@@ -206,23 +229,41 @@ export const SettingsModal: React.FC = () => {
               <div className="space-y-1.5">
                 <label className="text-slate-300 font-semibold flex items-center space-x-1.5">
                   <FolderOpen className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>工作区物理路径</span>
+                  <span>工作区路径</span>
                 </label>
                 <div className="flex space-x-2 font-mono">
                   <input
                     type="text"
                     value={workspacePathInput}
                     onChange={(e) => setWorkspacePathInput(e.target.value)}
+                    placeholder="工作区绝对路径"
                     className="flex-1 bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
                   />
                   <button
-                    onClick={() => openWorkspace(workspacePathInput.trim())}
-                    className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded font-medium transition-colors"
+                    type="button"
+                    onClick={() => setIsPickerOpen(true)}
+                    className="px-3 py-1.5 bg-[#182234] hover:bg-slate-700 text-slate-200 hover:text-white rounded font-mono text-xs font-medium flex items-center justify-center border border-slate-700/60 transition-colors"
+                    title="选择目录"
                   >
-                    切换
+                    ...
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSwitchWorkspace}
+                    disabled={isSwitching || !workspacePathInput.trim()}
+                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded font-sans font-medium transition-colors"
+                  >
+                    {isSwitching ? '正在切换...' : '切换'}
                   </button>
                 </div>
               </div>
+
+              <DirectoryPickerModal
+                isOpen={isPickerOpen}
+                initialPath={workspacePathInput || undefined}
+                onClose={() => setIsPickerOpen(false)}
+                onSelect={(selected) => setWorkspacePathInput(selected)}
+              />
 
               {/* 工作区名称 */}
               <div className="space-y-1.5">
@@ -231,6 +272,7 @@ export const SettingsModal: React.FC = () => {
                   type="text"
                   value={workspaceName}
                   onChange={(e) => setWorkspaceName(e.target.value)}
+                  placeholder="如 CTA_Alpha_Portfolio"
                   className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
                 />
               </div>
@@ -240,7 +282,7 @@ export const SettingsModal: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <label className="text-slate-300 font-semibold flex items-center space-x-1.5">
                     <Sliders className="w-3.5 h-3.5 text-sky-400" />
-                    <span>策略卡片指标字段</span>
+                    <span>展示指标</span>
                   </label>
                   <button
                     type="button"
@@ -261,7 +303,7 @@ export const SettingsModal: React.FC = () => {
                 </div>
 
                 <div className="space-y-1">
-                  <span className="text-[11px] text-slate-400">指标来源文件 (策略根目录下相对路径)</span>
+                  <span className="text-[11px] text-slate-400">指标文件路径</span>
                   <input
                     type="text"
                     value={metricConfig.source_file}
@@ -299,7 +341,7 @@ export const SettingsModal: React.FC = () => {
                           next[idx].label = e.target.value;
                           setMetricConfig({ ...metricConfig, fields: next });
                         }}
-                        placeholder="显示标签 (如 Sharpe)"
+                        placeholder="标签 (如 Sharpe)"
                         className="flex-1 bg-[#111827] border border-slate-700/80 rounded px-2.5 py-1 text-slate-100"
                       />
                       <select
@@ -311,9 +353,9 @@ export const SettingsModal: React.FC = () => {
                         }}
                         className="bg-[#111827] border border-slate-700/80 rounded px-2 py-1 text-slate-200"
                       >
-                        <option value="">数值 (Number)</option>
-                        <option value="percent">百分比 (%)</option>
-                        <option value="currency">金额 (Currency)</option>
+                        <option value="">数值</option>
+                        <option value="percent">百分比</option>
+                        <option value="currency">金额</option>
                       </select>
                       <button
                         type="button"
@@ -336,18 +378,18 @@ export const SettingsModal: React.FC = () => {
           {activeTab === 'global' && (
             <div className="space-y-4">
               <div className="space-y-1.5">
-                <label className="text-slate-300 font-semibold">外部编辑器命令</label>
+                <label className="text-slate-300 font-semibold">外部编辑器指令</label>
                 <input
                   type="text"
                   value={globalConfig.editor_command}
                   onChange={(e) =>
                     setGlobalConfig({ ...globalConfig, editor_command: e.target.value })
                   }
-                  placeholder="code 或 pycharm"
+                  placeholder="code"
                   className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
                 />
                 <p className="text-[11px] text-slate-500">
-                  点击 [ IDE ] 唤起外部开发环境时调用的可执行指令 (如 code, pycharm, idea)。
+                  IDE 唤起指令 (如 code, pycharm)。
                 </p>
               </div>
 
@@ -359,7 +401,7 @@ export const SettingsModal: React.FC = () => {
                   onChange={(e) =>
                     setGlobalConfig({
                       ...globalConfig,
-                      server_port: Number(e.target.value) || 28888,
+                      server_port: parseInt(e.target.value, 10) || 28888,
                     })
                   }
                   className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
@@ -368,34 +410,33 @@ export const SettingsModal: React.FC = () => {
             </div>
           )}
 
-          {/* Tab 3: 灾备归档管理 */}
+          {/* Tab 3: 灾备归档 */}
           {activeTab === 'backups' && (
             <div className="space-y-4">
-              {/* 立即备份 */}
-              <div className="p-3 bg-[#0b0f19] border border-slate-800 rounded-lg space-y-2">
-                <span className="font-semibold text-slate-200">创建全库快照归档 (.backup/)</span>
+              <div className="p-4 bg-[#0b0f19] border border-slate-800 rounded-lg space-y-3">
+                <h4 className="font-semibold text-slate-100">创建快照归档</h4>
                 <div className="flex space-x-2">
                   <input
                     type="text"
                     value={backupNote}
                     onChange={(e) => setBackupNote(e.target.value)}
-                    placeholder="备注信息（可选）"
+                    placeholder="备注 (可选)"
                     className="flex-1 bg-[#111827] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
                   />
                   <button
                     onClick={handleCreateBackup}
-                    className="flex items-center space-x-1.5 px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
+                    disabled={isCreatingBackup}
+                    className="flex items-center space-x-1.5 px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
                   >
                     <Archive className="w-3.5 h-3.5" />
-                    <span>立即快照</span>
+                    <span>{isCreatingBackup ? '正在归档...' : '生成快照'}</span>
                   </button>
                 </div>
               </div>
 
-              {/* 历史备份列表 */}
               <div className="space-y-2">
-                <span className="font-semibold text-slate-400 uppercase tracking-wider text-[11px]">
-                  历史归档 ({backups.length})
+                <span className="font-semibold text-slate-300 uppercase tracking-wider text-[11px]">
+                  历史快照列表 ({backups.length})
                 </span>
                 <div className="space-y-1.5 max-h-56 overflow-y-auto font-mono text-xs">
                   {backups.map((b) => (
@@ -437,9 +478,9 @@ export const SettingsModal: React.FC = () => {
             <div className="space-y-4">
               <div className="p-4 bg-[#0b0f19] border border-slate-800 rounded-lg space-y-3">
                 <div>
-                  <h4 className="font-semibold text-slate-100 mb-1">物理锁定管理 (.lock)</h4>
+                  <h4 className="font-semibold text-slate-100 mb-1">版本锁定</h4>
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    策略锁定状态完全由目录下的物理 <code className="text-emerald-400 font-mono">.lock</code> 文件控制。锁定版本受写保护，禁止覆盖或删除。
+                    锁定版本受写保护，禁止修改、覆盖或删除。
                   </p>
                 </div>
 
@@ -449,7 +490,7 @@ export const SettingsModal: React.FC = () => {
                     className="flex items-center space-x-2 px-4 py-2 bg-amber-950/60 hover:bg-amber-900/80 text-amber-300 border border-amber-800/80 rounded-lg font-medium transition-colors active:scale-[0.98]"
                   >
                     <Unlock className="w-4 h-4 text-amber-400" />
-                    <span>一键清除全库所有锁定文件</span>
+                    <span>一键清除全部锁定</span>
                   </button>
                 </div>
               </div>

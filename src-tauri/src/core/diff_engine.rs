@@ -83,8 +83,8 @@ impl DiffEngine {
         target_version: &str,
         selected_file_path: Option<&str>,
     ) -> Result<DiffResponse, VcsError> {
-        let base_dir = workspace_root.join("strategies").join(base_version);
-        let target_dir = workspace_root.join("strategies").join(target_version);
+        let base_dir = workspace_root.join(base_version);
+        let target_dir = workspace_root.join(target_version);
 
         if !base_dir.is_dir() {
             return Err(VcsError::VersionNotFound(format!(

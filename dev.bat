@@ -39,7 +39,10 @@ if not exist "%ROOT_DIR%node_modules" (
     )
 )
 
-REM 3. Select mode (default: web / desktop / server)
+REM 3. Clean up occupied development ports (5173 for Vite, 28888 for Axum Backend)
+call :cleanup_occupied_ports
+
+REM 4. Select mode (default: web / desktop / server)
 set "MODE=%~1"
 
 if /i "%MODE%"=="desktop" goto :run_desktop
@@ -56,6 +59,7 @@ echo [*] Starting Vite Frontend Dev Server [HMR in Browser]...
 echo [*] Press Ctrl+C in this terminal to stop Vite.
 echo ============================================================
 call !VITE_CMD!
+call :cleanup_occupied_ports
 goto :eof
 
 :run_desktop
@@ -64,6 +68,7 @@ echo [*] Launching Desktop GUI Dev Environment [Tauri 2.0 + Vite HMR]...
 echo [*] Press Ctrl+C in this terminal to stop.
 echo ============================================================
 call !DEV_CMD!
+call :cleanup_occupied_ports
 goto :eof
 
 :run_server
@@ -71,3 +76,15 @@ echo.
 echo [*] Starting Standalone Axum REST Server [Debug Mode]...
 cargo run --bin carrotquant-vcs-server --manifest-path "%SRC_TAURI_DIR%\Cargo.toml"
 goto :eof
+
+:cleanup_occupied_ports
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr /c:":5173 " ^| findstr "LISTENING"') do (
+    echo [*] Terminating existing process on port 5173 [PID %%a]
+    taskkill /f /pid %%a >nul 2>nul
+)
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr /c:":28888 " ^| findstr "LISTENING"') do (
+    echo [*] Terminating existing process on port 28888 [PID %%a]
+    taskkill /f /pid %%a >nul 2>nul
+)
+goto :eof
+

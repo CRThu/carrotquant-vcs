@@ -105,16 +105,5 @@ impl SysLauncher {
             }
         }
     }
-
-    /// 唤起系统原生 Win32 IFileOpenDialog (OFD / FOS_PICKFOLDERS) 对话框
-    pub fn pick_directory() -> Result<Option<String>, VcsError> {
-        let folder = rfd::FileDialog::new()
-            .set_title("选择量化策略工作区根目录")
-            .pick_folder();
-
-        match folder {
-            Some(p) => Ok(Some(p.to_string_lossy().replace('\\', "/"))),
-            None => Ok(None),
-        }
-    }
 }
+

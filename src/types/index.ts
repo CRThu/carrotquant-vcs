@@ -132,3 +132,17 @@ export interface ReindexResponse {
   fixed_nodes: number;
   cleaned_broken_references: string[];
 }
+
+export interface DirEntryItem {
+  name: string;
+  path: string;
+  is_dir: boolean;
+}
+
+export interface BrowseDirsResponse {
+  current_path: string;
+  parent_path: string | null;
+  drives: string[];
+  entries: DirEntryItem[];
+}
+

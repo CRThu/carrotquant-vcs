@@ -32,7 +32,7 @@ export const DeleteConfirmModal: React.FC = () => {
         <div className="h-13 bg-rose-950/40 border-b border-rose-900/60 px-4 flex items-center justify-between text-rose-300">
           <div className="flex items-center space-x-2 font-semibold text-sm">
             <Trash2 className="w-4 h-4 text-rose-400" />
-            <span>确认移入回收站</span>
+            <span>删除版本</span>
           </div>
           <button
             onClick={closeDeleteModal}
@@ -52,13 +52,13 @@ export const DeleteConfirmModal: React.FC = () => {
             <div className="p-3 bg-[#0b0f19] border border-amber-800/40 rounded-lg flex items-start space-x-2 text-amber-300 leading-relaxed font-mono text-[11px]">
               <AlertTriangle className="w-4 h-4 flex-shrink-0 text-amber-400 mt-0.5" />
               <div>
-                <span className="font-bold">拓扑继承说明：</span>
-                检测到该版本有 {downstreamChildren.length} 个下游依赖版本 ({downstreamChildren.join(', ')})。删除后下游版本将自动连接至祖父版本 ({grandparentParents.length > 0 ? grandparentParents.join(', ') : '独立根节点'})，保持拓扑连线完整。
+                <span className="font-bold">血统继承：</span>
+                检测到 {downstreamChildren.length} 个下游版本 ({downstreamChildren.join(', ')})。删除后下游版本将自动连接至祖父版本 ({grandparentParents.length > 0 ? grandparentParents.join(', ') : '根节点'})。
               </div>
             </div>
           ) : (
             <p className="text-slate-400">
-              该版本将移入回收站，并自动创建安全快照归档。
+              删除后将移入回收站，并自动创建安全快照。
             </p>
           )}
         </div>

@@ -318,7 +318,7 @@ async fn test_api_backups_and_raw_files_and_settings() {
     assert_eq!(res.status(), StatusCode::OK);
 
     // 写入一个二进制测试图片
-    let png_path = tmp.path().join("strategies").join("v1_raw_test").join("artifacts").join("chart.png");
+    let png_path = tmp.path().join("v1_raw_test").join("artifacts").join("chart.png");
     std::fs::write(&png_path, vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();
 
     // GET /api/v1/versions/v1_raw_test/files/raw?path=artifacts/chart.png
@@ -330,6 +330,19 @@ async fn test_api_backups_and_raw_files_and_settings() {
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(res.headers().get("content-type").unwrap(), "image/png");
+
+    // 3.1 测试系统目录浏览 GET /api/v1/system/browse-dirs
+    let req = Request::builder()
+        .uri(format!("/api/v1/system/browse-dirs?path={}", tmp.path().to_string_lossy()))
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let dirs_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(dirs_json["entries"].is_array());
+    assert!(dirs_json["drives"].is_array());
 
     // 4. 测试配置读取与修改
     // GET /api/v1/workspace/config

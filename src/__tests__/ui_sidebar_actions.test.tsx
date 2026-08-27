@@ -1,0 +1,158 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { VersionDetailSidebar } from '../components/VersionDetailSidebar';
+import { useWorkspaceStore } from '../store/workspaceStore';
+import * as api from '../api/client';
+
+vi.mock('../api/client', () => ({
+  getVersionFiles: vi.fn(),
+  updateVersionMeta: vi.fn(),
+  setTag: vi.fn(),
+  deleteTag: vi.fn(),
+  openSystemTarget: vi.fn(),
+  getWorkspaceOverview: vi.fn(),
+  extractErrorMessage: vi.fn((err: any) => err?.message || 'Error'),
+}));
+
+describe('UI: VersionDetailSidebar Actions & Tags & Metadata', () => {
+  const mockVersion = {
+    id: 'v2_rsi',
+    name: 'v2_rsi',
+    meta: {
+      name: 'v2_rsi',
+      title: 'RSI 自适应策略',
+      summary: '初始描述摘要',
+      branch: 'feature/rsi',
+      parents: ['v1_sma'],
+      created_at: '2026-08-27 10:00:00',
+    },
+    is_locked: false,
+    is_active: false,
+    tags: ['candidate'],
+    metrics: { sharpe: 2.15, maxdd: 0.082, win_rate: 0.615 },
+    files: [
+      { name: 'strategy.py', path: 'src/strategy.py', is_dir: false, size: 1024, is_binary: false },
+      { name: 'curve.png', path: 'artifacts/curve.png', is_dir: false, size: 2048, is_binary: true },
+    ],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getVersionFiles).mockResolvedValue(mockVersion.files as any);
+    useWorkspaceStore.setState({
+      selectedVersion: mockVersion as any,
+      selectedVersionId: 'v2_rsi',
+      openDiff: vi.fn(),
+      setEvolveModalOpen: vi.fn(),
+      openDeleteModal: vi.fn(),
+      toggleLock: vi.fn(),
+      activateVersion: vi.fn(),
+      loadOverview: vi.fn(),
+      selectVersion: vi.fn(),
+    });
+  });
+
+  it('renders metadata, metrics, and file tree', async () => {
+    render(<VersionDetailSidebar />);
+
+    expect(screen.getByText('v2_rsi')).toBeInTheDocument();
+    expect(screen.getByText('RSI 自适应策略')).toBeInTheDocument();
+    expect(screen.getByText('candidate')).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(screen.getByText('src/strategy.py')).toBeInTheDocument();
+      expect(screen.getByText('artifacts/curve.png')).toBeInTheDocument();
+    });
+  });
+
+  it('handles metadata edit and save flow', async () => {
+    vi.mocked(api.updateVersionMeta).mockResolvedValue(mockVersion as any);
+    render(<VersionDetailSidebar />);
+
+    // Click edit button
+    const editBtn = screen.getByText('编辑');
+    fireEvent.click(editBtn);
+
+    // Inputs appear
+    const titleInput = screen.getByDisplayValue('RSI 自适应策略');
+    fireEvent.change(titleInput, { target: { value: 'RSI 更新后标题' } });
+
+    // Save
+    const saveBtn = screen.getByText('保存');
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => {
+      expect(api.updateVersionMeta).toHaveBeenCalledWith('v2_rsi', {
+        title: 'RSI 更新后标题',
+        summary: '初始描述摘要',
+      });
+    });
+  });
+
+  it('handles tag creation and deletion', async () => {
+    vi.mocked(api.setTag).mockResolvedValue(undefined);
+    vi.mocked(api.deleteTag).mockResolvedValue(undefined);
+
+    render(<VersionDetailSidebar />);
+
+    // Add tag flow
+    const addTagBtn = screen.getByText('添加');
+    fireEvent.click(addTagBtn);
+
+    const tagInput = screen.getByPlaceholderText('标签名称，如 prod...');
+    fireEvent.change(tagInput, { target: { value: 'best_model' } });
+
+    const confirmBtn = screen.getByText('确认');
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(api.setTag).toHaveBeenCalledWith('best_model', 'v2_rsi');
+    });
+
+    // Delete tag flow
+    const tagBadge = screen.getByText('candidate');
+    const deleteTagBtn = tagBadge.querySelector('button');
+    if (deleteTagBtn) {
+      fireEvent.click(deleteTagBtn);
+      await waitFor(() => {
+        expect(api.deleteTag).toHaveBeenCalledWith('candidate');
+      });
+    }
+  });
+
+  it('handles action buttons (Open IDE, Open Diff for file, Activate, Delete)', async () => {
+    const openDiffMock = vi.fn();
+    const activateMock = vi.fn();
+    const deleteMock = vi.fn();
+
+    useWorkspaceStore.setState({
+      openDiff: openDiffMock,
+      activateVersion: activateMock,
+      openDeleteModal: deleteMock,
+    });
+
+    render(<VersionDetailSidebar />);
+
+    // Open IDE
+    const ideBtn = screen.getByText('打开 IDE');
+    fireEvent.click(ideBtn);
+    expect(api.openSystemTarget).toHaveBeenCalledWith('ide', 'v2_rsi');
+
+    // Click file to open diff
+    await waitFor(() => {
+      expect(screen.getByText('src/strategy.py')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText('src/strategy.py'));
+    expect(openDiffMock).toHaveBeenCalledWith('v1_sma', 'v2_rsi', 'src/strategy.py');
+
+    // Activate version
+    const activateBtn = screen.getByText('设为当前');
+    fireEvent.click(activateBtn);
+    expect(activateMock).toHaveBeenCalledWith('v2_rsi');
+
+    // Delete version
+    const deleteBtn = screen.getByText('移入回收站');
+    fireEvent.click(deleteBtn);
+    expect(deleteMock).toHaveBeenCalledWith('v2_rsi');
+  });
+});

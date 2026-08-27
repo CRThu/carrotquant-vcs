@@ -1,6 +1,7 @@
 import axios from 'axios';
 import {
   BackupItem,
+  BrowseDirsResponse,
   DiffResponse,
   FileNode,
   GlobalConfig,
@@ -237,13 +238,17 @@ export async function updateWorkspaceConfig(payload: {
   await apiClient.patch('/workspace/config', payload);
 }
 
-// ---------------- 11. 外部环境联动 ----------------
+// ---------------- 11. 外部环境联动与目录浏览 ----------------
 
 export async function openSystemTarget(target: 'ide' | 'explorer', versionId?: string): Promise<void> {
   await apiClient.post('/system/open', { target, version_id: versionId });
 }
 
-export async function pickDirectory(): Promise<string | null> {
-  const res = await apiClient.post<{ path: string | null; canceled: boolean }>('/system/pick-directory');
-  return res.data.path;
+export async function browseDirectories(path?: string): Promise<BrowseDirsResponse> {
+  const res = await apiClient.get<BrowseDirsResponse>('/system/browse-dirs', {
+    params: path ? { path } : undefined,
+  });
+  return res.data;
 }
+
+

@@ -94,7 +94,7 @@ impl IndexManager {
             .get(version_id)
             .ok_or_else(|| VcsError::VersionNotFound(version_id.to_string()))?;
 
-        let strategy_dir = workspace_root.join("strategies").join(version_id);
+        let strategy_dir = workspace_root.join(version_id);
         let is_locked = lock_manager::is_locked(&strategy_dir);
         let is_active = index.active_version.as_deref() == Some(version_id);
 
@@ -159,12 +159,14 @@ impl IndexManager {
             }
         }
 
-        // 2. 扫描磁盘 strategies/ 目录下的所有实体目录
-        let strategies_dir = workspace_root.join("strategies");
-        if let Ok(entries) = fs::read_dir(&strategies_dir) {
+        // 2. 扫描磁盘工作区根目录下的所有实体目录
+        if let Ok(entries) = fs::read_dir(workspace_root) {
             for entry in entries.filter_map(|e| e.ok()) {
                 if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                     let dir_name = entry.file_name().to_string_lossy().to_string();
+                    if dir_name.starts_with('.') || dir_name == "node_modules" || dir_name == "target" || dir_name == "bin" {
+                        continue;
+                    }
                     if let Some(num) = Self::extract_version_number(&dir_name) {
                         if num > max_id {
                             max_id = num;

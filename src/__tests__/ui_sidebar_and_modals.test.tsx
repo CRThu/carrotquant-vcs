@@ -1,0 +1,243 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { VersionDetailSidebar } from '../components/VersionDetailSidebar';
+import { EvolveModal } from '../features/modals/EvolveModal';
+import { TrashModal } from '../features/modals/TrashModal';
+import { DeleteConfirmModal } from '../features/modals/DeleteConfirmModal';
+import { useWorkspaceStore } from '../store/workspaceStore';
+import * as api from '../api/client';
+
+vi.mock('../api/client', () => ({
+  createVersion: vi.fn().mockResolvedValue({ id: 'v2_new' }),
+  mergeVersions: vi.fn().mockResolvedValue({ id: 'v3_merged' }),
+  listTrash: vi.fn().mockResolvedValue([
+    { version_id: 'v1_deleted', deleted_at: '2026-08-27 10:00:00' },
+  ]),
+  restoreTrash: vi.fn().mockResolvedValue({}),
+  purgeTrash: vi.fn().mockResolvedValue({}),
+  deleteVersion: vi.fn().mockResolvedValue({}),
+  activateVersion: vi.fn().mockResolvedValue({}),
+  lockVersion: vi.fn().mockResolvedValue({}),
+  unlockVersion: vi.fn().mockResolvedValue({}),
+  openSystemTarget: vi.fn().mockResolvedValue({}),
+  getVersionFiles: vi.fn().mockResolvedValue([
+    { path: 'src/strategy.py', size: 256, is_binary: false },
+  ]),
+  getVersionFileContent: vi.fn().mockResolvedValue({
+    path: 'src/strategy.py',
+    content: 'def initialize(context): pass',
+    mime_type: 'text/x-python',
+  }),
+  setTag: vi.fn().mockResolvedValue({}),
+  deleteTag: vi.fn().mockResolvedValue({}),
+  extractErrorMessage: vi.fn((err: any) => err?.message || 'Error'),
+}));
+
+describe('UI: VersionDetailSidebar & Operation Modals', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  describe('VersionDetailSidebar', () => {
+    it('renders selected version details and tabs', async () => {
+      useWorkspaceStore.setState({
+        selectedVersionId: 'v1_base',
+        selectedVersion: {
+          id: 'v1_base',
+          meta: {
+            parents: [],
+            branch: 'main',
+            title: 'Base Strategy',
+            created_at: '2026-08-27',
+            summary: 'Initial baseline',
+          },
+          is_locked: false,
+          is_active: true,
+          tags: ['production'],
+          metrics: { sharpe: 2.15 },
+        },
+        overview: {
+          active: true,
+          workspace_path: 'D:/Quant',
+          workspace: {
+            workspace_name: 'Quant',
+            active_version: 'v1_base',
+            active_branch: 'main',
+            next_version_id: 2,
+            branches: { main: 'v1_base' },
+            tags: { production: 'v1_base' },
+            versions: {},
+          },
+          dag: null,
+          recent_workspaces: [],
+        },
+      });
+
+      render(<VersionDetailSidebar />);
+      expect(screen.getByText('Base Strategy')).toBeInTheDocument();
+      expect(screen.getByText('v1_base')).toBeInTheDocument();
+      expect(screen.getByText('Active')).toBeInTheDocument();
+      expect(screen.getByText('production')).toBeInTheDocument();
+
+      // Automatically fetches physical files on mount
+      await waitFor(() => {
+        expect(api.getVersionFiles).toHaveBeenCalledWith('v1_base');
+      });
+    });
+
+    it('clicking lock button triggers toggleLock', async () => {
+      const toggleLockSpy = vi.fn();
+      useWorkspaceStore.setState({
+        selectedVersionId: 'v1_base',
+        selectedVersion: {
+          id: 'v1_base',
+          meta: {
+            parents: [],
+            branch: 'main',
+            title: 'Base Strategy',
+            created_at: '2026-08-27',
+            summary: '',
+          },
+          is_locked: false,
+          is_active: true,
+          tags: [],
+        },
+        toggleLock: toggleLockSpy,
+      });
+
+      render(<VersionDetailSidebar />);
+      const lockBtn = screen.getByRole('button', { name: /锁定版本/i });
+      fireEvent.click(lockBtn);
+
+      expect(toggleLockSpy).toHaveBeenCalledWith('v1_base');
+    });
+  });
+
+  describe('EvolveModal', () => {
+    it('creates a new version on form submission', async () => {
+      const loadOverviewSpy = vi.fn();
+      const selectVersionSpy = vi.fn();
+      const setEvolveModalOpenSpy = vi.fn();
+
+      useWorkspaceStore.setState({
+        isEvolveModalOpen: true,
+        selectedVersionId: 'v1_base',
+        overview: {
+          active: true,
+          workspace_path: 'D:/Quant',
+          workspace: {
+            workspace_name: 'Quant',
+            active_version: 'v1_base',
+            active_branch: 'main',
+            next_version_id: 2,
+            branches: { main: 'v1_base' },
+            tags: {},
+            versions: {
+              v1_base: {
+                parents: [],
+                branch: 'main',
+                title: 'Base Strategy',
+                created_at: '2026-08-27',
+                summary: '',
+              },
+            },
+          },
+          dag: null,
+          recent_workspaces: [],
+        },
+        loadOverview: loadOverviewSpy,
+        selectVersion: selectVersionSpy,
+        setEvolveModalOpen: setEvolveModalOpenSpy,
+      });
+
+      render(<EvolveModal />);
+      expect(screen.getByText('新建策略版本')).toBeInTheDocument();
+
+      const nameInput = screen.getByPlaceholderText(/如 rsi_filter/i);
+      fireEvent.change(nameInput, { target: { value: 'rsi_filter' } });
+
+      const titleInput = screen.getByPlaceholderText(/如 引入 RSI 震荡过滤增强/i);
+      fireEvent.change(titleInput, { target: { value: 'RSI 过滤增强' } });
+
+      const submitBtn = screen.getByRole('button', { name: /创建版本/i });
+      fireEvent.click(submitBtn);
+
+      await waitFor(() => {
+        expect(api.createVersion).toHaveBeenCalledWith(
+          expect.objectContaining({
+            name: 'rsi_filter',
+            title: 'RSI 过滤增强',
+          })
+        );
+      });
+    });
+  });
+
+  describe('TrashModal', () => {
+    it('lists trash items and triggers restore', async () => {
+      useWorkspaceStore.setState({
+        isTrashModalOpen: true,
+      });
+
+      render(<TrashModal />);
+      await waitFor(() => {
+        expect(screen.getByText('v1_deleted')).toBeInTheDocument();
+      });
+
+      const restoreBtn = screen.getByRole('button', { name: /还原/i });
+      fireEvent.click(restoreBtn);
+
+      await waitFor(() => {
+        expect(api.restoreTrash).toHaveBeenCalledWith('v1_deleted');
+      });
+    });
+  });
+
+  describe('DeleteConfirmModal', () => {
+    it('confirms version deletion and invokes deleteVersion API', async () => {
+      const loadOverviewSpy = vi.fn();
+
+      useWorkspaceStore.setState({
+        isDeleteModalOpen: true,
+        versionToDelete: 'v1_test_del',
+        loadOverview: loadOverviewSpy,
+        selectedVersionId: 'v1_test_del',
+        overview: {
+          active: true,
+          workspace_path: 'D:/Quant',
+          workspace: {
+            workspace_name: 'Quant',
+            active_version: null,
+            active_branch: 'main',
+            next_version_id: 2,
+            branches: {},
+            tags: {},
+            versions: {
+              v1_test_del: {
+                parents: [],
+                branch: 'main',
+                title: 'Test Delete',
+                created_at: '2026-08-27',
+                summary: '',
+              },
+            },
+          },
+          dag: null,
+          recent_workspaces: [],
+        },
+      });
+
+      render(<DeleteConfirmModal />);
+      expect(screen.getByText('删除版本')).toBeInTheDocument();
+      expect(screen.getByText('v1_test_del')).toBeInTheDocument();
+
+      const confirmBtn = screen.getByRole('button', { name: /确认删除/i });
+      fireEvent.click(confirmBtn);
+
+      await waitFor(() => {
+        expect(api.deleteVersion).toHaveBeenCalledWith('v1_test_del');
+        expect(useWorkspaceStore.getState().isDeleteModalOpen).toBe(false);
+      });
+    });
+  });
+});

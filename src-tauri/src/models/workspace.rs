@@ -102,3 +102,21 @@ pub struct ReindexResponse {
     pub fixed_nodes: usize,
     pub cleaned_broken_references: Vec<String>,
 }
+
+/// 目录项模型
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirEntryItem {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+/// 系统目录浏览响应
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowseDirsResponse {
+    pub current_path: String,
+    pub parent_path: Option<String>,
+    pub drives: Vec<String>,
+    pub entries: Vec<DirEntryItem>,
+}
+

@@ -14,7 +14,7 @@ impl TrashManager {
         version_id: &str,
         meta: &VersionMeta,
     ) -> Result<(), VcsError> {
-        let src_dir = workspace_root.join("strategies").join(version_id);
+        let src_dir = workspace_root.join(version_id);
         if !src_dir.is_dir() {
             return Err(VcsError::VersionNotFound(format!(
                 "策略目录不存在: {:?}",
@@ -101,15 +101,15 @@ impl TrashManager {
             )));
         }
 
-        let target_dir = workspace_root.join("strategies").join(version_id);
+        let target_dir = workspace_root.join(version_id);
         if target_dir.exists() {
             return Err(VcsError::VersionAlreadyExists(format!(
-                "strategies/ 中已存在同名版本目录: {}",
+                "工作区中已存在同名版本目录: {}",
                 version_id
             )));
         }
 
-        fs::create_dir_all(workspace_root.join("strategies"))?;
+        fs::create_dir_all(workspace_root)?;
 
         // 移回物理目录
         if let Err(_) = fs::rename(&trash_dir, &target_dir) {

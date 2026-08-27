@@ -56,28 +56,33 @@ impl BackupEngine {
             zip.write_all(&buf)?;
         }
 
-        // 3. 递归打包 strategies/
-        let strategies_dir = workspace_root.join("strategies");
-        if strategies_dir.is_dir() {
-            for entry in WalkDir::new(&strategies_dir).into_iter().filter_map(|e| e.ok()) {
-                let entry_path = entry.path();
-                let rel = entry_path.strip_prefix(workspace_root).unwrap();
-
-                // 检查忽略规则
-                if file_ops::is_ignored(rel, &ignore_rules) {
+        // 3. 递归打包工作区中所有策略版本目录
+        for entry in fs::read_dir(workspace_root)?.filter_map(|e| e.ok()) {
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                let dir_name = entry.file_name().to_string_lossy().to_string();
+                if dir_name.starts_with('.') || dir_name == "node_modules" || dir_name == "target" || dir_name == "bin" {
                     continue;
                 }
+                for sub_entry in WalkDir::new(entry.path()).into_iter().filter_map(|e| e.ok()) {
+                    let entry_path = sub_entry.path();
+                    let rel = entry_path.strip_prefix(workspace_root).unwrap();
 
-                let norm_rel = rel.to_string_lossy().replace('\\', "/");
+                    // 检查忽略规则
+                    if file_ops::is_ignored(rel, &ignore_rules) {
+                        continue;
+                    }
 
-                if entry.file_type().is_dir() {
-                    zip.add_directory(&norm_rel, options)?;
-                } else if entry.file_type().is_file() {
-                    zip.start_file(&norm_rel, options)?;
-                    let mut f = File::open(entry_path)?;
-                    let mut buf = Vec::new();
-                    f.read_to_end(&mut buf)?;
-                    zip.write_all(&buf)?;
+                    let norm_rel = rel.to_string_lossy().replace('\\', "/");
+
+                    if sub_entry.file_type().is_dir() {
+                        zip.add_directory(&norm_rel, options)?;
+                    } else if sub_entry.file_type().is_file() {
+                        zip.start_file(&norm_rel, options)?;
+                        let mut f = File::open(entry_path)?;
+                        let mut buf = Vec::new();
+                        f.read_to_end(&mut buf)?;
+                        zip.write_all(&buf)?;
+                    }
                 }
             }
         }
@@ -177,19 +182,31 @@ impl BackupEngine {
             }
         }
 
-        // 先清理当前 strategies/
-        let strategies_dir = workspace_root.join("strategies");
-        if strategies_dir.is_dir() {
-            fs::remove_dir_all(&strategies_dir)?;
+        // 先清理当前工作区所有策略版本目录
+        if let Ok(entries) = fs::read_dir(workspace_root) {
+            for entry in entries.filter_map(|e| e.ok()) {
+                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                    let dir_name = entry.file_name().to_string_lossy().to_string();
+                    if !dir_name.starts_with('.') && dir_name != "node_modules" && dir_name != "target" && dir_name != "bin" {
+                        let _ = fs::remove_dir_all(entry.path());
+                    }
+                }
+            }
         }
-        fs::create_dir_all(&strategies_dir)?;
 
         // 解压文件
         for i in 0..archive.len() {
             let mut item = archive.by_index(i).map_err(|e| VcsError::IoError(e.to_string()))?;
-            let outpath = match item.enclosed_name() {
-                Some(path) => workspace_root.join(path),
+            let enclosed = match item.enclosed_name() {
+                Some(path) => path.to_path_buf(),
                 None => continue,
+            };
+
+            // 兼容旧备份中可能包含 strategies/ 前缀的情况
+            let outpath = if let Ok(stripped) = enclosed.strip_prefix("strategies") {
+                workspace_root.join(stripped)
+            } else {
+                workspace_root.join(&enclosed)
             };
 
             if item.name().ends_with('/') {

@@ -39,17 +39,20 @@ pub fn unlock_version(strategy_dir: &Path) -> Result<(), VcsError> {
     Ok(())
 }
 
-/// 设置页全局清除所有锁定：批量遍历 strategies/ 下所有 .lock 文件并删除
+/// 设置页全局清除所有锁定：批量遍历工作区各策略目录下所有 .lock 文件并删除
 pub fn clear_all_locks(workspace_root: &Path) -> Result<usize, VcsError> {
-    let strategies_dir = workspace_root.join("strategies");
-    if !strategies_dir.exists() {
+    if !workspace_root.exists() {
         return Ok(0);
     }
 
     let mut cleared_count = 0;
-    for entry in WalkDir::new(&strategies_dir)
-        .max_depth(2)
+    for entry in WalkDir::new(workspace_root)
+        .max_depth(3)
         .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            !name.starts_with(".trash") && !name.starts_with(".backup") && !name.starts_with(".git")
+        })
         .filter_map(|e| e.ok())
     {
         if entry.file_name() == ".lock" && entry.file_type().is_file() {

@@ -1,5 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { useWorkspaceStore } from '../store/workspaceStore';
+
+vi.mock('../api/client', () => ({
+  openWorkspace: vi.fn().mockRejectedValue(new Error('路径不存在或无效')),
+  extractErrorMessage: vi.fn((err: any) => err?.message || 'Error'),
+}));
 
 describe('Workspace Zustand Store', () => {
   it('should update search query correctly', () => {
@@ -36,4 +41,11 @@ describe('Workspace Zustand Store', () => {
     useWorkspaceStore.getState().setDiffMode('source');
     expect(useWorkspaceStore.getState().diffMode).toBe('source');
   });
+
+  it('should handle openWorkspace and propagate error', async () => {
+    await expect(useWorkspaceStore.getState().openWorkspace('non_existent_invalid_path_12345')).rejects.toThrow('路径不存在或无效');
+    expect(useWorkspaceStore.getState().isLoading).toBe(false);
+    expect(useWorkspaceStore.getState().error).toBe('路径不存在或无效');
+  });
 });
+

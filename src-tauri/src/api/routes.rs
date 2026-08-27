@@ -61,9 +61,9 @@ pub fn create_router(app_state: Arc<AppState>) -> Router {
         .route("/api/v1/config", put(update_global_config_endpoint))
         .route("/api/v1/workspace/config", get(get_workspace_config_endpoint))
         .route("/api/v1/workspace/config", patch(update_workspace_config_endpoint))
-        // 11. 外部环境联动
+        // 11. 外部环境联动与目录浏览
         .route("/api/v1/system/open", post(open_system_target_endpoint))
-        .route("/api/v1/system/pick-directory", post(pick_directory_endpoint))
+        .route("/api/v1/system/browse-dirs", get(browse_directories_endpoint))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(app_state)

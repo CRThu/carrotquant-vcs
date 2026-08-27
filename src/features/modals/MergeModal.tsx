@@ -152,13 +152,13 @@ export const MergeModal: React.FC = () => {
 
           {/* 自增 ID 预览 */}
           <div className="bg-[#0b0f19] border border-slate-800 p-2.5 rounded-lg flex items-center justify-between font-mono">
-            <span className="text-slate-400">生成的物理目录:</span>
+            <span className="text-slate-400">版本目录:</span>
             <span className="text-purple-400 font-bold">{fullVersionIdPreview}</span>
           </div>
 
-          {/* 版本别名 */}
+          {/* 版本名称 */}
           <div className="space-y-1">
-            <label className="text-slate-300 font-medium">合并版本别名</label>
+            <label className="text-slate-300 font-medium">版本名称</label>
             <input
               type="text"
               value={name}
@@ -171,7 +171,7 @@ export const MergeModal: React.FC = () => {
 
           {/* 勾选多父节点 */}
           <div className="space-y-1.5">
-            <label className="text-slate-300 font-medium">选择合并父版本 (至少勾选 2 个)</label>
+            <label className="text-slate-300 font-medium">父版本 (至少选择 2 个)</label>
             <div className="bg-[#0b0f19] border border-slate-800 rounded-lg p-2 max-h-36 overflow-y-auto space-y-1 font-mono">
               {versionsList.map((v) => {
                 const isChecked = selectedParents.includes(v);
@@ -207,7 +207,7 @@ export const MergeModal: React.FC = () => {
           {/* 选择底子模板与目标分支 */}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-slate-300 font-medium">基础模板 (Seed)</label>
+              <label className="text-slate-300 font-medium">代码模板</label>
               <select
                 value={seedParent}
                 onChange={(e) => setSeedParent(e.target.value)}
@@ -215,10 +215,10 @@ export const MergeModal: React.FC = () => {
               >
                 {selectedParents.map((p) => (
                   <option key={p} value={p}>
-                    继承自 {p}
+                    {p}
                   </option>
                 ))}
-                <option value="">空白模板（手动重构）</option>
+                <option value="">空白模板</option>
               </select>
             </div>
 
@@ -242,7 +242,7 @@ export const MergeModal: React.FC = () => {
                         {b}
                       </option>
                     ))}
-                    <option value="__new__">+ 开辟新分支...</option>
+                    <option value="__new__">+ 新分支...</option>
                   </select>
                 ) : (
                   <div className="flex-1 flex space-x-1">

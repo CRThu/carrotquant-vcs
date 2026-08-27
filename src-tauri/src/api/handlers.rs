@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use walkdir::WalkDir;
 
@@ -233,7 +233,7 @@ pub async fn create_version(
 
     let next_id = state.ws_mgr.index_manager.allocate_next_version_id(&ws_path, &mut index);
     let new_ver_id = format!("v{}_{}", next_id, payload.name);
-    let target_dir = ws_path.join("strategies").join(&new_ver_id);
+    let target_dir = ws_path.join(&new_ver_id);
 
     let ignore_rules = file_ops::load_vcsignore(&ws_path);
 
@@ -250,7 +250,7 @@ pub async fn create_version(
     if payload.is_empty || parents.is_empty() {
         file_ops::create_version_skeleton(&target_dir, &payload.title, &payload.summary)?;
     } else {
-        let parent_dir = ws_path.join("strategies").join(&parents[0]);
+        let parent_dir = ws_path.join(&parents[0]);
         file_ops::clone_version_dir(&parent_dir, &target_dir, &ignore_rules)?;
     }
 
@@ -296,12 +296,12 @@ pub async fn merge_versions(
 
     let next_id = state.ws_mgr.index_manager.allocate_next_version_id(&ws_path, &mut index);
     let new_ver_id = format!("v{}_{}", next_id, payload.name);
-    let target_dir = ws_path.join("strategies").join(&new_ver_id);
+    let target_dir = ws_path.join(&new_ver_id);
 
     let ignore_rules = file_ops::load_vcsignore(&ws_path);
 
     if let Some(seed_id) = &payload.seed_parent {
-        let seed_dir = ws_path.join("strategies").join(seed_id);
+        let seed_dir = ws_path.join(seed_id);
         if seed_dir.is_dir() {
             file_ops::clone_version_dir(&seed_dir, &target_dir, &ignore_rules)?;
         } else {
@@ -343,7 +343,7 @@ pub async fn delete_version(
         .cloned()
         .ok_or_else(|| VcsError::VersionNotFound(id.clone()))?;
 
-    let strategy_dir = ws_path.join("strategies").join(&id);
+    let strategy_dir = ws_path.join(&id);
     if lock_manager::is_locked(&strategy_dir) {
         return Err(VcsError::VersionLocked(format!(
             "策略版本 '{}' 已被物理锁定，严禁删除。请先解锁再执行删除",
@@ -468,7 +468,7 @@ pub async fn get_version_files(
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<VersionFilesResponse>, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
-    let version_dir = ws_path.join("strategies").join(&id);
+    let version_dir = ws_path.join(&id);
 
     if !version_dir.is_dir() {
         return Err(VcsError::VersionNotFound(id));
@@ -511,7 +511,7 @@ pub async fn get_version_file_content(
 ) -> Result<Json<FileContentResponse>, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
     let clean_rel = file_ops::sanitize_relative_path(&query.path)?;
-    let target_file = ws_path.join("strategies").join(&id).join(&clean_rel);
+    let target_file = ws_path.join(&id).join(&clean_rel);
 
     if !target_file.is_file() {
         return Err(VcsError::FileNotFound(format!("{:?}", target_file)));
@@ -539,7 +539,7 @@ pub async fn stream_version_file_raw(
 ) -> Result<Response, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
     let clean_rel = file_ops::sanitize_relative_path(&query.path)?;
-    let target_file = ws_path.join("strategies").join(&id).join(&clean_rel);
+    let target_file = ws_path.join(&id).join(&clean_rel);
 
     if !target_file.is_file() {
         return Err(VcsError::FileNotFound(format!("{:?}", target_file)));
@@ -567,7 +567,7 @@ pub async fn lock_version_endpoint(
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<serde_json::Value>, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
-    let strategy_dir = ws_path.join("strategies").join(&id);
+    let strategy_dir = ws_path.join(&id);
     lock_manager::lock_version(&strategy_dir)?;
     Ok(Json(json!({ "success": true, "version_id": id, "is_locked": true })))
 }
@@ -577,7 +577,7 @@ pub async fn unlock_version_endpoint(
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<serde_json::Value>, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
-    let strategy_dir = ws_path.join("strategies").join(&id);
+    let strategy_dir = ws_path.join(&id);
     lock_manager::unlock_version(&strategy_dir)?;
     Ok(Json(json!({ "success": true, "version_id": id, "is_locked": false })))
 }
@@ -725,7 +725,7 @@ pub async fn update_workspace_config_endpoint(
     Ok(Json(json!({ "success": true })))
 }
 
-// ---------------- 11. 外部环境与 IDE 联动 ----------------
+// ---------------- 11. 外部环境、目录浏览与 IDE 联动 ----------------
 
 pub async fn open_system_target_endpoint(
     State(state): State<Arc<AppState>>,
@@ -733,7 +733,7 @@ pub async fn open_system_target_endpoint(
 ) -> Result<Json<serde_json::Value>, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
     let target_dir = if let Some(ver_id) = payload.version_id {
-        ws_path.join("strategies").join(ver_id)
+        ws_path.join(ver_id)
     } else {
         ws_path
     };
@@ -758,10 +758,91 @@ pub async fn open_system_target_endpoint(
     Ok(Json(json!({ "success": true })))
 }
 
-pub async fn pick_directory_endpoint() -> Result<Json<serde_json::Value>, VcsError> {
-    let path = SysLauncher::pick_directory()?;
-    Ok(Json(json!({
-        "path": path,
-        "canceled": path.is_none()
-    })))
+#[derive(Deserialize)]
+pub struct BrowseDirsQuery {
+    pub path: Option<String>,
+}
+
+pub async fn browse_directories_endpoint(
+    Query(query): Query<BrowseDirsQuery>,
+) -> Result<Json<BrowseDirsResponse>, VcsError> {
+    let drives = get_system_drives();
+
+    let target_path = match query.path.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        Some(p) => {
+            let pb = PathBuf::from(p);
+            if pb.exists() {
+                pb
+            } else {
+                dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+            }
+        }
+        None => {
+            if let Some(first_drive) = drives.first() {
+                PathBuf::from(format!("{}\\", first_drive))
+            } else {
+                dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+            }
+        }
+    };
+
+    let canonical_current = target_path
+        .canonicalize()
+        .unwrap_or_else(|_| target_path.clone());
+    let current_str = canonical_current
+        .to_string_lossy()
+        .replace(r"\\?\", "")
+        .replace('\\', "/");
+
+    let parent_path = canonical_current.parent().map(|p| {
+        p.to_string_lossy()
+            .replace(r"\\?\", "")
+            .replace('\\', "/")
+    });
+
+    let mut entries = Vec::new();
+    if let Ok(dir_entries) = fs::read_dir(&canonical_current) {
+        for entry in dir_entries.filter_map(|e| e.ok()) {
+            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if is_dir {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('$') || name == "System Volume Information" {
+                    continue;
+                }
+                let full_path = entry.path().to_string_lossy().replace(r"\\?\", "").replace('\\', "/");
+                entries.push(DirEntryItem {
+                    name,
+                    path: full_path,
+                    is_dir: true,
+                });
+            }
+        }
+    }
+
+    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+
+    Ok(Json(BrowseDirsResponse {
+        current_path: current_str,
+        parent_path,
+        drives,
+        entries,
+    }))
+}
+
+fn get_system_drives() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        let mut drives = Vec::new();
+        for c in b'A'..=b'Z' {
+            let drive = format!("{}:\\", c as char);
+            if Path::new(&drive).exists() {
+                drives.push(format!("{}:", c as char));
+            }
+        }
+        drives
+    }
+    #[cfg(not(windows))]
+    {
+        vec!["/".to_string()]
+    }
 }

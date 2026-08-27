@@ -91,7 +91,6 @@ impl WorkspaceManager {
     /// 切换/打开指定物理工作区
     pub fn open_workspace(&self, path: &Path) -> Result<WorkspaceOverview, VcsError> {
         fs::create_dir_all(path)?;
-        fs::create_dir_all(path.join("strategies"))?;
 
         let index_file = path.join("index.yaml");
         if !index_file.is_file() {
@@ -144,18 +143,22 @@ impl WorkspaceManager {
     pub fn reindex(&self) -> Result<ReindexResponse, VcsError> {
         let ws_path = self.get_active_workspace_path()?;
         let mut index = self.index_manager.read_index(&ws_path)?;
-        let strategies_dir = ws_path.join("strategies");
-        fs::create_dir_all(&strategies_dir)?;
 
         let mut scanned_count = 0;
         let mut fixed_nodes = 0;
         let mut existing_physical_dirs: HashSet<String> = HashSet::new();
 
-        // 1. 遍历 strategies/ 目录
-        for entry in fs::read_dir(&strategies_dir)?.filter_map(|e| e.ok()) {
+        // 1. 遍历工作区根目录
+        for entry in fs::read_dir(&ws_path)?.filter_map(|e| e.ok()) {
             if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                scanned_count += 1;
                 let dir_name = entry.file_name().to_string_lossy().to_string();
+
+                // 排除系统保留目录（.trash, .backup, .git, .vscode 等隐藏文件夹以及 node_modules）
+                if dir_name.starts_with('.') || dir_name == "node_modules" || dir_name == "target" || dir_name == "bin" {
+                    continue;
+                }
+
+                scanned_count += 1;
 
                 // 检查是否符合规范 v{id}_{name}
                 let is_standard = IndexManager::extract_version_number(&dir_name).is_some();
@@ -165,7 +168,7 @@ impl WorkspaceManager {
                     // 非标命名自愈：分配自增 ID 并重命名物理目录
                     let next_id = self.index_manager.allocate_next_version_id(&ws_path, &mut index);
                     let new_name = format!("v{}_{}", next_id, dir_name);
-                    let new_path = strategies_dir.join(&new_name);
+                    let new_path = ws_path.join(&new_name);
                     fs::rename(entry.path(), &new_path)?;
                     fixed_nodes += 1;
                     new_name

@@ -86,7 +86,7 @@ export const TrashModal: React.FC = () => {
           {trashItems.length === 0 ? (
             <div className="p-10 text-center text-slate-500 space-y-2 select-none">
               <Trash2 className="w-8 h-8 mx-auto text-slate-600 stroke-[1.2]" />
-              <p className="text-xs">回收站暂无任何已删除的版本</p>
+              <p className="text-xs">回收站为空</p>
             </div>
           ) : (
             <div className="space-y-2">
@@ -131,7 +131,7 @@ export const TrashModal: React.FC = () => {
               className="flex items-center space-x-1 text-rose-400 hover:text-rose-300 font-medium transition-colors"
             >
               <AlertTriangle className="w-3.5 h-3.5" />
-              <span>彻底清空</span>
+              <span>清空回收站</span>
             </button>
           ) : (
             <div />

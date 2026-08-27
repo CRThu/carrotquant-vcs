@@ -5,6 +5,7 @@ import {
   WorkspaceOverview,
 } from '../types';
 import * as api from '../api/client';
+import { registerBranches, resetBranchColorRegistry } from '../utils/branchColors';
 
 export type DiffMode = 'source' | 'table' | 'image';
 
@@ -38,7 +39,7 @@ interface WorkspaceState {
 
   // Actions
   loadOverview: () => Promise<void>;
-  openWorkspace: (path: string) => Promise<void>;
+  openWorkspace: (path: string) => Promise<WorkspaceOverview>;
   reindex: () => Promise<void>;
   setSearchQuery: (q: string) => void;
   selectVersion: (id: string | null) => Promise<void>;
@@ -89,6 +90,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const overview = await api.getWorkspaceOverview();
+      if (overview.workspace?.branches) {
+        registerBranches(Object.keys(overview.workspace.branches));
+      }
       set({ overview, isLoading: false });
 
       // 如果有激活版本但尚未选中，默认选中激活版本
@@ -104,10 +108,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   openWorkspace: async (path: string) => {
     set({ isLoading: true, error: null });
     try {
+      resetBranchColorRegistry();
       const overview = await api.openWorkspace(path);
+      if (overview.workspace?.branches) {
+        registerBranches(Object.keys(overview.workspace.branches));
+      }
       set({ overview, isLoading: false, selectedVersionId: null, selectedVersion: null });
+      return overview;
     } catch (err: any) {
-      set({ error: api.extractErrorMessage(err), isLoading: false });
+      const msg = api.extractErrorMessage(err);
+      set({ error: msg, isLoading: false });
+      throw new Error(msg);
     }
   },
 

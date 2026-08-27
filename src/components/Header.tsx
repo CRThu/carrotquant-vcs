@@ -56,20 +56,22 @@ export const Header: React.FC = () => {
             <button
               onClick={() => setSettingsModalOpen(true)}
               className="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-[#0b0f19] hover:bg-slate-800/90 border border-slate-800 text-xs font-mono text-slate-300 hover:text-white transition-colors"
-              title="工作区设置与切换"
+              title="工作区设置"
             >
               <FolderOpen className="w-3.5 h-3.5 text-slate-400" />
               <span className="max-w-[180px] truncate font-medium">{workspaceName}</span>
             </button>
 
-            <div
-              className={`flex items-center space-x-1 px-2 py-0.5 rounded border text-xs font-mono font-medium ${getBranchBadgeStyle(
+            <button
+              onClick={() => setSearchQuery(searchQuery === activeBranch ? '' : activeBranch)}
+              className={`flex items-center space-x-1 px-2 py-0.5 rounded border text-xs font-mono font-medium transition-all hover:opacity-90 active:scale-[0.98] ${getBranchBadgeStyle(
                 activeBranch
               )}`}
+              title="按当前分支过滤"
             >
               <GitBranch className="w-3 h-3" />
               <span>{activeBranch}</span>
-            </div>
+            </button>
           </>
         )}
       </div>
@@ -129,7 +131,7 @@ export const Header: React.FC = () => {
               onClick={() => reindex()}
               disabled={isLoading}
               className="p-1.5 hover:bg-slate-800 text-slate-400 hover:text-slate-200 rounded border border-transparent hover:border-slate-700/60 transition-colors"
-              title="同步索引 (重新扫描磁盘)"
+              title="重新扫描索引"
             >
               <RotateCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-emerald-400' : ''}`} />
             </button>
@@ -156,7 +158,7 @@ export const Header: React.FC = () => {
           <button
             onClick={() => setSettingsModalOpen(true)}
             className="p-1.5 hover:bg-slate-800 text-slate-400 hover:text-slate-200 rounded border border-transparent hover:border-slate-700 transition-colors"
-            title="偏好设置"
+            title="设置"
           >
             <Settings className="w-4 h-4" />
           </button>

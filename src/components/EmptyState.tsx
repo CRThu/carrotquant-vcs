@@ -1,30 +1,16 @@
 import React, { useState } from 'react';
-import { Folder, FolderOpen, History, ArrowRight, Loader2 } from 'lucide-react';
+import { Folder, FolderOpen, History, ArrowRight } from 'lucide-react';
 import { useWorkspaceStore } from '../store/workspaceStore';
-import { pickDirectory } from '../api/client';
+import { DirectoryPickerModal } from '../features/modals/DirectoryPickerModal';
 
 export const EmptyState: React.FC = () => {
-  const { overview, openWorkspace, setSettingsModalOpen } = useWorkspaceStore();
+  const { overview, openWorkspace } = useWorkspaceStore();
   const [inputPath, setInputPath] = useState('');
-  const [isPicking, setIsPicking] = useState(false);
+  const [isPickerOpen, setIsPickerOpen] = useState(false);
 
   const handleOpen = (path: string) => {
     if (path.trim()) {
       openWorkspace(path.trim());
-    }
-  };
-
-  const handleBrowse = async () => {
-    try {
-      setIsPicking(true);
-      const selected = await pickDirectory();
-      if (selected) {
-        setInputPath(selected);
-      }
-    } catch {
-      // 容错处理
-    } finally {
-      setIsPicking(false);
     }
   };
 
@@ -38,9 +24,6 @@ export const EmptyState: React.FC = () => {
           </div>
           <div>
             <h2 className="text-base font-semibold text-slate-100 tracking-tight">打开策略工作区</h2>
-            <p className="text-xs text-slate-400 font-mono mt-0.5">
-              选择或输入包含策略目录与 index.yaml 的物理路径
-            </p>
           </div>
         </div>
 
@@ -51,22 +34,16 @@ export const EmptyState: React.FC = () => {
               type="text"
               value={inputPath}
               onChange={(e) => setInputPath(e.target.value)}
-              placeholder="输入工作区物理路径，如 D:/Quant_Strategies"
+              placeholder="工作区绝对路径，如 D:/Quant_Strategies"
               className="flex-1 bg-[#0b0f19] border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500/70 focus:ring-1 focus:ring-emerald-500/30 transition-all placeholder:text-slate-600"
               onKeyDown={(e) => e.key === 'Enter' && handleOpen(inputPath)}
             />
             <button
-              onClick={handleBrowse}
-              disabled={isPicking}
-              className="px-3 py-2 bg-[#182234] hover:bg-slate-700 text-slate-200 hover:text-white rounded-lg text-xs font-medium flex items-center space-x-1.5 border border-slate-700/60 transition-colors flex-shrink-0 active:scale-[0.98]"
-              title="浏览本地目录选择文件夹"
+              onClick={() => setIsPickerOpen(true)}
+              className="px-3 py-2 bg-[#182234] hover:bg-slate-700 text-slate-200 hover:text-white rounded-lg text-xs font-mono font-medium flex items-center justify-center border border-slate-700/60 transition-colors flex-shrink-0 active:scale-[0.98]"
+              title="选择目录"
             >
-              {isPicking ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
-              ) : (
-                <FolderOpen className="w-3.5 h-3.5 text-slate-400" />
-              )}
-              <span>浏览...</span>
+              ...
             </button>
             <button
               onClick={() => handleOpen(inputPath)}
@@ -78,6 +55,13 @@ export const EmptyState: React.FC = () => {
             </button>
           </div>
         </div>
+
+        <DirectoryPickerModal
+          isOpen={isPickerOpen}
+          initialPath={inputPath || undefined}
+          onClose={() => setIsPickerOpen(false)}
+          onSelect={(selected) => setInputPath(selected)}
+        />
 
         {/* 最近工作区列表 */}
         {overview?.recent_workspaces && overview.recent_workspaces.length > 0 && (
@@ -100,16 +84,6 @@ export const EmptyState: React.FC = () => {
             </div>
           </div>
         )}
-
-        {/* 底部偏好设置 */}
-        <div className="pt-1 text-center">
-          <button
-            onClick={() => setSettingsModalOpen(true)}
-            className="text-xs text-slate-500 hover:text-slate-300 transition-colors"
-          >
-            偏好设置
-          </button>
-        </div>
       </div>
     </div>
   );
