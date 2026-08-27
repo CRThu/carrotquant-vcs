@@ -20,54 +20,83 @@ code, pre, .font-mono {
 
 /* 点阵网格背景 */
 .bg-dot-grid {
-  background-size: 24px 24px;
+  background-size: 20px 20px;
   background-image: radial-gradient(circle, #1e293b 1px, transparent 1px);
 }
 
-/* 工业级暗黑滚动条 */
+/* 精细暗黑滚动条 */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b0f19;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
   background: #1e293b;
-  border-radius: 3px;
+  border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: #334155;
 }
 
-/* ReactFlow 节点自定义聚焦 */
+/* ReactFlow 自定义节点覆盖 */
+.react-flow__node {
+  outline: none !important;
+}
+
 .react-flow__node.selected {
-  outline: 2px solid #10b981 !important;
-  box-shadow: 0 0 16px rgba(16, 185, 129, 0.3) !important;
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 .react-flow__handle {
-  width: 8px !important;
-  height: 8px !important;
+  width: 7px !important;
+  height: 7px !important;
   background: #38bdf8 !important;
-  border: 2px solid #0f172a !important;
+  border: 1.5px solid #0f172a !important;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+.react-flow__handle:hover {
+  transform: scale(1.2);
+  background: #10b981 !important;
+}
+
+/* 控制按钮美化 */
+.react-flow__controls button {
+  background: #111827 !important;
+  border-bottom: 1px solid #1e293b !important;
+  color: #94a3b8 !important;
+  fill: #94a3b8 !important;
+}
+
+.react-flow__controls button:hover {
+  background: #1e293b !important;
+  color: #f1f5f9 !important;
+  fill: #f1f5f9 !important;
+}
+
+.react-flow__controls button:last-child {
+  border-bottom: none !important;
 }
 
 /* 呼吸动画 */
-@keyframes pulse-emerald {
+@keyframes pulse-subtle {
   0%, 100% {
     opacity: 1;
     transform: scale(1);
   }
   50% {
-    opacity: 0.5;
-    transform: scale(1.15);
+    opacity: 0.6;
+    transform: scale(1.1);
   }
 }
 
-.animate-pulse-emerald {
-  animation: pulse-emerald 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+.animate-pulse-subtle {
+  animation: pulse-subtle 2.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
+

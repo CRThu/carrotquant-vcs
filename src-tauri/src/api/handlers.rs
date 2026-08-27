@@ -757,3 +757,11 @@ pub async fn open_system_target_endpoint(
 
     Ok(Json(json!({ "success": true })))
 }
+
+pub async fn pick_directory_endpoint() -> Result<Json<serde_json::Value>, VcsError> {
+    let path = SysLauncher::pick_directory()?;
+    Ok(Json(json!({
+        "path": path,
+        "canceled": path.is_none()
+    })))
+}

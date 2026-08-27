@@ -58,7 +58,7 @@ export const EvolveModal: React.FC = () => {
     }
 
     if (!/^[a-zA-Z0-9_-]+$/.test(name.trim())) {
-      setError('版本别名格式不正确，仅支持英文字母、数字、下划线(_)与短横线(-)');
+      setError('版本别名仅支持英文字母、数字、下划线(_)与短横线(-)');
       return;
     }
 
@@ -94,17 +94,17 @@ export const EvolveModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 select-none">
-      <div className="w-full max-w-lg bg-[#111827] border border-[#1e293b] rounded-xl shadow-2xl overflow-hidden flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 select-none">
+      <div className="w-full max-w-lg bg-[#111827] border border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col">
         {/* 标题栏 */}
-        <div className="h-12 bg-[#182234] border-b border-[#1e293b] px-4 flex items-center justify-between">
+        <div className="h-13 bg-[#161f30] border-b border-[#1e293b] px-4 flex items-center justify-between">
           <div className="flex items-center space-x-2 text-slate-100 font-semibold text-sm">
             <GitFork className="w-4 h-4 text-emerald-400" />
-            <span>新建策略演进 (单父派生)</span>
+            <span>新建策略版本</span>
           </div>
           <button
             onClick={() => setEvolveModalOpen(false)}
-            className="p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-700/60 rounded"
+            className="p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -120,32 +120,32 @@ export const EvolveModal: React.FC = () => {
           )}
 
           {/* 自增 ID 预览 */}
-          <div className="bg-[#0b0f19] border border-[#1e293b] p-2.5 rounded-lg flex items-center justify-between font-mono">
+          <div className="bg-[#0b0f19] border border-slate-800 p-2.5 rounded-lg flex items-center justify-between font-mono">
             <span className="text-slate-400">生成的物理目录:</span>
             <span className="text-emerald-400 font-bold">{fullVersionIdPreview}</span>
           </div>
 
-          {/* 版本别名与基准父节点 */}
+          {/* 版本别名与父版本 */}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-slate-300 font-medium">版本别名 (Name)</label>
+              <label className="text-slate-300 font-medium">版本别名</label>
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="如 rsi_filter"
-                className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
+                className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-2.5 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
                 autoFocus
               />
             </div>
 
             <div className="space-y-1">
-              <label className="text-slate-300 font-medium">基准父版本 (Parent)</label>
+              <label className="text-slate-300 font-medium">父版本 (Parent)</label>
               <select
                 value={parentVersion}
                 onChange={(e) => setParentVersion(e.target.value)}
                 disabled={versionsList.length === 0}
-                className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
+                className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-2.5 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
               >
                 {versionsList.length === 0 ? (
                   <option value="">(无父版本，作为根节点)</option>
@@ -160,18 +160,18 @@ export const EvolveModal: React.FC = () => {
             </div>
           </div>
 
-          {/* 2x2 模式矩阵选择 */}
+          {/* 分支与初始代码模式 */}
           <div className="grid grid-cols-2 gap-3">
             {/* 分支模式 */}
             <div className="space-y-1.5">
               <label className="text-slate-300 font-medium">分支归属</label>
-              <div className="grid grid-cols-2 gap-1 bg-[#0b0f19] p-1 rounded border border-[#1e293b]">
+              <div className="grid grid-cols-2 gap-1 bg-[#0b0f19] p-1 rounded-lg border border-slate-800">
                 <button
                   type="button"
                   onClick={() => setBranchMode('same')}
-                  className={`py-1 rounded text-center transition-colors ${
+                  className={`py-1 rounded text-center transition-all ${
                     branchMode === 'same'
-                      ? 'bg-slate-800 text-emerald-300 font-semibold'
+                      ? 'bg-slate-800 text-emerald-300 font-medium shadow-sm border border-slate-700/60'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -180,13 +180,13 @@ export const EvolveModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setBranchMode('new')}
-                  className={`py-1 rounded text-center transition-colors ${
+                  className={`py-1 rounded text-center transition-all ${
                     branchMode === 'new'
-                      ? 'bg-slate-800 text-emerald-300 font-semibold'
+                      ? 'bg-slate-800 text-emerald-300 font-medium shadow-sm border border-slate-700/60'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  开辟新分支
+                  新分支
                 </button>
               </div>
               {branchMode === 'new' && (
@@ -194,22 +194,22 @@ export const EvolveModal: React.FC = () => {
                   type="text"
                   value={newBranchName}
                   onChange={(e) => setNewBranchName(e.target.value)}
-                  placeholder="如 feature/rsi"
+                  placeholder="分支名，如 feature-rsi"
                   className="w-full mt-1 bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
                 />
               )}
             </div>
 
-            {/* 内容模式 */}
+            {/* 初始代码 */}
             <div className="space-y-1.5">
-              <label className="text-slate-300 font-medium">内容底子</label>
-              <div className="grid grid-cols-2 gap-1 bg-[#0b0f19] p-1 rounded border border-[#1e293b]">
+              <label className="text-slate-300 font-medium">初始代码</label>
+              <div className="grid grid-cols-2 gap-1 bg-[#0b0f19] p-1 rounded-lg border border-slate-800">
                 <button
                   type="button"
                   onClick={() => setContentMode('clone')}
-                  className={`py-1 rounded text-center flex items-center justify-center space-x-1 transition-colors ${
+                  className={`py-1 rounded text-center flex items-center justify-center space-x-1 transition-all ${
                     contentMode === 'clone'
-                      ? 'bg-slate-800 text-emerald-300 font-semibold'
+                      ? 'bg-slate-800 text-emerald-300 font-medium shadow-sm border border-slate-700/60'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -219,14 +219,14 @@ export const EvolveModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setContentMode('empty')}
-                  className={`py-1 rounded text-center flex items-center justify-center space-x-1 transition-colors ${
+                  className={`py-1 rounded text-center flex items-center justify-center space-x-1 transition-all ${
                     contentMode === 'empty'
-                      ? 'bg-slate-800 text-emerald-300 font-semibold'
+                      ? 'bg-slate-800 text-emerald-300 font-medium shadow-sm border border-slate-700/60'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   <FilePlus className="w-3 h-3" />
-                  <span>标准空白骨架</span>
+                  <span>空白策略</span>
                 </button>
               </div>
             </div>
@@ -234,24 +234,24 @@ export const EvolveModal: React.FC = () => {
 
           {/* 策略标题与说明 */}
           <div className="space-y-1">
-            <label className="text-slate-300 font-medium">策略标题 (Title)</label>
+            <label className="text-slate-300 font-medium">策略标题</label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="如 引入 RSI 震荡过滤"
-              className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+              placeholder="如 引入 RSI 震荡过滤增强"
+              className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-slate-300 font-medium">演进说明 (Summary)</label>
+            <label className="text-slate-300 font-medium">策略描述</label>
             <textarea
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
               rows={3}
               placeholder="说明参数调整、因子设计或逻辑变更..."
-              className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 resize-none leading-relaxed font-sans"
+              className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 resize-none leading-relaxed font-sans"
             />
           </div>
 
@@ -267,7 +267,7 @@ export const EvolveModal: React.FC = () => {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition-colors shadow-sm"
+              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
             >
               {isSubmitting ? '正在创建...' : '创建版本'}
             </button>
@@ -277,3 +277,4 @@ export const EvolveModal: React.FC = () => {
     </div>
   );
 };
+

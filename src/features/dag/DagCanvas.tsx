@@ -22,7 +22,7 @@ const nodeTypes = {
   strategyNode: StrategyNode,
 };
 
-const NODE_WIDTH = 290;
+const NODE_WIDTH = 316;
 const NODE_HEIGHT = 200;
 
 // Dagre 自动排版计算
@@ -35,8 +35,8 @@ function getLayoutedElements(
   dagreGraph.setDefaultEdgeLabel(() => ({}));
   dagreGraph.setGraph({
     rankdir: direction,
-    nodesep: 40,
-    ranksep: 90,
+    nodesep: 48,
+    ranksep: 100,
   });
 
   nodes.forEach((node) => {
@@ -81,12 +81,12 @@ export const DagCanvas: React.FC = () => {
       source: e.source,
       target: e.target,
       animated: false,
-      style: { stroke: '#475569', strokeWidth: 2 },
+      style: { stroke: '#334155', strokeWidth: 1.5 },
       markerEnd: {
         type: MarkerType.ArrowClosed,
         color: '#10b981',
-        width: 14,
-        height: 14,
+        width: 12,
+        height: 12,
       },
     }));
 
@@ -134,7 +134,7 @@ export const DagCanvas: React.FC = () => {
   }, [selectVersion]);
 
   return (
-    <div className="flex-1 h-full w-full bg-[#0b0f19] relative">
+    <div className="flex-1 h-full w-full bg-[#0b0f19] relative overflow-hidden">
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -153,22 +153,25 @@ export const DagCanvas: React.FC = () => {
       >
         <Background
           color="#1e293b"
-          gap={24}
-          size={1.5}
+          gap={20}
+          size={1.2}
           variant={BackgroundVariant.Dots}
         />
         <Controls
-          className="!bg-[#111827] !border-[#1e293b] !rounded-lg !overflow-hidden !shadow-lg [&>button]:!bg-[#111827] [&>button]:!border-[#1e293b] [&>button]:!text-slate-300 [&>button:hover]:!bg-slate-800"
+          position="bottom-right"
+          className="!bg-[#111827]/90 !border-[#1e293b] !rounded-lg !overflow-hidden !shadow-xl !backdrop-blur-sm [&>button]:!bg-[#111827] [&>button]:!border-[#1e293b] [&>button]:!text-slate-400 [&>button:hover]:!bg-slate-800"
         />
         <MiniMap
+          position="bottom-left"
           nodeColor={(n) => {
             if (n.id === selectedVersionId) return '#10b981';
-            return '#1e293b';
+            return '#334155';
           }}
-          maskColor="rgba(11, 15, 25, 0.7)"
-          className="!bg-[#111827] !border-[#1e293b] !rounded-lg !overflow-hidden !shadow-lg"
+          maskColor="rgba(11, 15, 25, 0.75)"
+          className="!bg-[#111827]/90 !border-[#1e293b] !rounded-lg !overflow-hidden !shadow-2xl !backdrop-blur-sm !w-44 !h-28"
         />
       </ReactFlow>
     </div>
   );
 };
+

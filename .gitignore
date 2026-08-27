@@ -12,6 +12,7 @@ dist-ssr/
 *.tsbuildinfo
 
 # 2. Rust / Cargo / Tauri 编译产物
+bin/
 src-tauri/target/
 src-tauri/gen/
 **/*.rs.bk

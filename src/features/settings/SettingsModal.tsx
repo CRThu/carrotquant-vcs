@@ -47,6 +47,7 @@ export const SettingsModal: React.FC = () => {
   const [backups, setBackups] = useState<BackupItem[]>([]);
   const [backupNote, setBackupNote] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     if (isSettingsModalOpen) {
@@ -67,24 +68,30 @@ export const SettingsModal: React.FC = () => {
   if (!isSettingsModalOpen) return null;
 
   const handleSaveWorkspaceConfig = async () => {
+    setIsSaving(true);
     try {
       await api.updateWorkspaceConfig({
         workspace_name: workspaceName,
         metric_display: metricConfig,
       });
-      setStatusMsg('工作区配置已成功更新');
+      setStatusMsg('工作区设置已保存');
       await loadOverview();
     } catch (err: any) {
       alert(`保存失败: ${api.extractErrorMessage(err)}`);
+    } finally {
+      setIsSaving(false);
     }
   };
 
   const handleSaveGlobalConfig = async () => {
+    setIsSaving(true);
     try {
       await api.updateGlobalConfig(globalConfig);
-      setStatusMsg('全局配置已成功保存');
+      setStatusMsg('全局偏好已保存');
     } catch (err: any) {
       alert(`保存失败: ${api.extractErrorMessage(err)}`);
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -92,7 +99,7 @@ export const SettingsModal: React.FC = () => {
     if (!confirm('确定批量清除全库所有策略的 .lock 锁定文件吗？')) return;
     try {
       const count = await api.clearAllLocks();
-      setStatusMsg(`已成功清除全库 ${count} 个版本的锁定标识`);
+      setStatusMsg(`已清除全库 ${count} 个版本的锁定文件`);
       await loadOverview();
     } catch (err: any) {
       alert(`清除失败: ${api.extractErrorMessage(err)}`);
@@ -103,7 +110,7 @@ export const SettingsModal: React.FC = () => {
     try {
       const item = await api.createBackup(backupNote.trim() || undefined);
       setBackupNote('');
-      setStatusMsg(`已成功创建灾备备份包: ${item.filename}`);
+      setStatusMsg(`已创建快照归档: ${item.filename}`);
       const updated = await api.listBackups();
       setBackups(updated);
     } catch (err: any) {
@@ -112,10 +119,10 @@ export const SettingsModal: React.FC = () => {
   };
 
   const handleRestoreBackup = async (filename: string) => {
-    if (!confirm(`确定要从备份包 "${filename}" 还原吗？当前未保存的修改将被覆盖！`)) return;
+    if (!confirm(`确定要从快照包 "${filename}" 还原吗？未保存的修改将被覆盖！`)) return;
     try {
       await api.restoreBackup(filename);
-      setStatusMsg(`已成功从 ${filename} 还原工作区`);
+      setStatusMsg(`已从 ${filename} 还原工作区`);
       await loadOverview();
     } catch (err: any) {
       alert(`还原失败: ${api.extractErrorMessage(err)}`);
@@ -123,70 +130,70 @@ export const SettingsModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 select-none">
-      <div className="w-full max-w-2xl bg-[#111827] border border-[#1e293b] rounded-xl shadow-2xl overflow-hidden flex flex-col h-[75vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 select-none">
+      <div className="w-full max-w-2xl bg-[#111827] border border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col h-[75vh]">
         {/* 标题栏 */}
-        <div className="h-12 bg-[#182234] border-b border-[#1e293b] px-4 flex items-center justify-between">
+        <div className="h-13 bg-[#161f30] border-b border-[#1e293b] px-4 flex items-center justify-between">
           <div className="flex items-center space-x-2 text-slate-100 font-semibold text-sm">
             <Settings className="w-4 h-4 text-emerald-400" />
-            <span>设置与配置中心</span>
+            <span>设置中心</span>
           </div>
           <button
             onClick={() => setSettingsModalOpen(false)}
-            className="p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-700/60 rounded"
+            className="p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* 导航 Tab 栏 */}
-        <div className="bg-[#0b0f19] border-b border-[#1e293b] px-4 flex space-x-4 text-xs">
+        <div className="bg-[#0b0f19] border-b border-[#1e293b] px-4 flex space-x-6 text-xs">
           <button
-            onClick={() => setActiveTab('workspace')}
-            className={`py-3 font-medium border-b-2 transition-colors ${
+            onClick={() => { setActiveTab('workspace'); setStatusMsg(null); }}
+            className={`py-3 font-medium border-b-2 transition-all ${
               activeTab === 'workspace'
                 ? 'border-emerald-400 text-emerald-300'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            工作区配置 (Workspace)
+            工作区
           </button>
           <button
-            onClick={() => setActiveTab('global')}
-            className={`py-3 font-medium border-b-2 transition-colors ${
+            onClick={() => { setActiveTab('global'); setStatusMsg(null); }}
+            className={`py-3 font-medium border-b-2 transition-all ${
               activeTab === 'global'
                 ? 'border-emerald-400 text-emerald-300'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            软件偏好 (Global)
+            偏好设置
           </button>
           <button
-            onClick={() => setActiveTab('backups')}
-            className={`py-3 font-medium border-b-2 transition-colors ${
+            onClick={() => { setActiveTab('backups'); setStatusMsg(null); }}
+            className={`py-3 font-medium border-b-2 transition-all ${
               activeTab === 'backups'
                 ? 'border-emerald-400 text-emerald-300'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            灾备归档 (.backup/)
+            快照归档
           </button>
           <button
-            onClick={() => setActiveTab('locks')}
-            className={`py-3 font-medium border-b-2 transition-colors ${
+            onClick={() => { setActiveTab('locks'); setStatusMsg(null); }}
+            className={`py-3 font-medium border-b-2 transition-all ${
               activeTab === 'locks'
                 ? 'border-emerald-400 text-emerald-300'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            锁定管理 (.lock)
+            版本锁定
           </button>
         </div>
 
         {/* 内容区域 */}
         <div className="flex-1 overflow-y-auto p-6 space-y-4 text-xs text-slate-300">
           {statusMsg && (
-            <div className="p-3 bg-emerald-950/60 border border-emerald-800/80 rounded flex items-center space-x-2 text-emerald-300 font-medium">
+            <div className="p-3 bg-emerald-950/60 border border-emerald-800/80 rounded-lg flex items-center space-x-2 text-emerald-300 font-medium">
               <Check className="w-4 h-4 flex-shrink-0" />
               <span>{statusMsg}</span>
             </div>
@@ -199,18 +206,18 @@ export const SettingsModal: React.FC = () => {
               <div className="space-y-1.5">
                 <label className="text-slate-300 font-semibold flex items-center space-x-1.5">
                   <FolderOpen className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>当前物理工作区路径</span>
+                  <span>工作区物理路径</span>
                 </label>
                 <div className="flex space-x-2 font-mono">
                   <input
                     type="text"
                     value={workspacePathInput}
                     onChange={(e) => setWorkspacePathInput(e.target.value)}
-                    className="flex-1 bg-[#0b0f19] border border-slate-700 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                    className="flex-1 bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
                   />
                   <button
                     onClick={() => openWorkspace(workspacePathInput.trim())}
-                    className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded font-medium transition-colors"
+                    className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded font-medium transition-colors"
                   >
                     切换
                   </button>
@@ -219,21 +226,21 @@ export const SettingsModal: React.FC = () => {
 
               {/* 工作区名称 */}
               <div className="space-y-1.5">
-                <label className="text-slate-300 font-semibold">工作区名称 (Workspace Name)</label>
+                <label className="text-slate-300 font-semibold">工作区名称</label>
                 <input
                   type="text"
                   value={workspaceName}
                   onChange={(e) => setWorkspaceName(e.target.value)}
-                  className="w-full bg-[#0b0f19] border border-slate-700 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                  className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
                 />
               </div>
 
               {/* 指标展示配置 */}
-              <div className="space-y-3 pt-2 border-t border-[#1e293b]">
+              <div className="space-y-3 pt-3 border-t border-[#1e293b]">
                 <div className="flex items-center justify-between">
                   <label className="text-slate-300 font-semibold flex items-center space-x-1.5">
                     <Sliders className="w-3.5 h-3.5 text-sky-400" />
-                    <span>指标卡片展示配置 (metric_display)</span>
+                    <span>策略卡片指标字段</span>
                   </label>
                   <button
                     type="button"
@@ -246,15 +253,15 @@ export const SettingsModal: React.FC = () => {
                         ],
                       });
                     }}
-                    className="flex items-center space-x-1 text-emerald-400 hover:text-emerald-300 font-medium"
+                    className="flex items-center space-x-1 text-emerald-400 hover:text-emerald-300 font-medium transition-colors"
                   >
-                    <Plus className="w-3 h-3" />
-                    <span>添加指标字段</span>
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>添加指标</span>
                   </button>
                 </div>
 
                 <div className="space-y-1">
-                  <span className="text-[11px] text-slate-400">指标来源文件路径 (从策略内提取)</span>
+                  <span className="text-[11px] text-slate-400">指标来源文件 (策略根目录下相对路径)</span>
                   <input
                     type="text"
                     value={metricConfig.source_file}
@@ -262,7 +269,7 @@ export const SettingsModal: React.FC = () => {
                       setMetricConfig({ ...metricConfig, source_file: e.target.value })
                     }
                     placeholder="artifacts/metrics.yaml"
-                    className="w-full bg-[#0b0f19] border border-slate-700 rounded px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
+                    className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
                   />
                 </div>
 
@@ -271,7 +278,7 @@ export const SettingsModal: React.FC = () => {
                   {metricConfig.fields.map((field, idx) => (
                     <div
                       key={idx}
-                      className="flex items-center space-x-2 bg-[#0b0f19] p-2 rounded border border-[#1e293b]"
+                      className="flex items-center space-x-2 bg-[#0b0f19] p-2 rounded-lg border border-slate-800"
                     >
                       <input
                         type="text"
@@ -281,8 +288,8 @@ export const SettingsModal: React.FC = () => {
                           next[idx].key = e.target.value;
                           setMetricConfig({ ...metricConfig, fields: next });
                         }}
-                        placeholder="键名 key (如 sharpe)"
-                        className="flex-1 bg-[#111827] border border-slate-700 rounded px-2 py-1 text-slate-100"
+                        placeholder="键名 (如 sharpe)"
+                        className="flex-1 bg-[#111827] border border-slate-700/80 rounded px-2.5 py-1 text-slate-100"
                       />
                       <input
                         type="text"
@@ -292,8 +299,8 @@ export const SettingsModal: React.FC = () => {
                           next[idx].label = e.target.value;
                           setMetricConfig({ ...metricConfig, fields: next });
                         }}
-                        placeholder="标签 label (如 Sharpe)"
-                        className="flex-1 bg-[#111827] border border-slate-700 rounded px-2 py-1 text-slate-100"
+                        placeholder="显示标签 (如 Sharpe)"
+                        className="flex-1 bg-[#111827] border border-slate-700/80 rounded px-2.5 py-1 text-slate-100"
                       />
                       <select
                         value={field.format || ''}
@@ -302,10 +309,10 @@ export const SettingsModal: React.FC = () => {
                           next[idx].format = e.target.value || undefined;
                           setMetricConfig({ ...metricConfig, fields: next });
                         }}
-                        className="bg-[#111827] border border-slate-700 rounded px-2 py-1 text-slate-100"
+                        className="bg-[#111827] border border-slate-700/80 rounded px-2 py-1 text-slate-200"
                       >
                         <option value="">数值 (Number)</option>
-                        <option value="percent">百分比 (Percent %)</option>
+                        <option value="percent">百分比 (%)</option>
                         <option value="currency">金额 (Currency)</option>
                       </select>
                       <button
@@ -314,22 +321,13 @@ export const SettingsModal: React.FC = () => {
                           const next = metricConfig.fields.filter((_, i) => i !== idx);
                           setMetricConfig({ ...metricConfig, fields: next });
                         }}
-                        className="p-1 text-slate-500 hover:text-rose-400"
+                        className="p-1 text-slate-500 hover:text-rose-400 transition-colors"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   ))}
                 </div>
-              </div>
-
-              <div className="pt-2 flex justify-end">
-                <button
-                  onClick={handleSaveWorkspaceConfig}
-                  className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition-colors"
-                >
-                  保存工作区设置
-                </button>
               </div>
             </div>
           )}
@@ -338,7 +336,7 @@ export const SettingsModal: React.FC = () => {
           {activeTab === 'global' && (
             <div className="space-y-4">
               <div className="space-y-1.5">
-                <label className="text-slate-300 font-semibold">外部编辑器命令 (Editor Command)</label>
+                <label className="text-slate-300 font-semibold">外部编辑器命令</label>
                 <input
                   type="text"
                   value={globalConfig.editor_command}
@@ -346,15 +344,15 @@ export const SettingsModal: React.FC = () => {
                     setGlobalConfig({ ...globalConfig, editor_command: e.target.value })
                   }
                   placeholder="code 或 pycharm"
-                  className="w-full bg-[#0b0f19] border border-slate-700 rounded px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
+                  className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
                 />
                 <p className="text-[11px] text-slate-500">
-                  点击 [ IDE ] 时调用的系统可执行指令。
+                  点击 [ IDE ] 唤起外部开发环境时调用的可执行指令 (如 code, pycharm, idea)。
                 </p>
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-slate-300 font-semibold">Axum REST 服务端口 (Server Port)</label>
+                <label className="text-slate-300 font-semibold">REST 服务端口</label>
                 <input
                   type="number"
                   value={globalConfig.server_port}
@@ -364,17 +362,8 @@ export const SettingsModal: React.FC = () => {
                       server_port: Number(e.target.value) || 28888,
                     })
                   }
-                  className="w-full bg-[#0b0f19] border border-slate-700 rounded px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
+                  className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
                 />
-              </div>
-
-              <div className="pt-4 flex justify-end">
-                <button
-                  onClick={handleSaveGlobalConfig}
-                  className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition-colors"
-                >
-                  保存全局偏好
-                </button>
               </div>
             </div>
           )}
@@ -383,22 +372,22 @@ export const SettingsModal: React.FC = () => {
           {activeTab === 'backups' && (
             <div className="space-y-4">
               {/* 立即备份 */}
-              <div className="p-3 bg-[#0b0f19] border border-[#1e293b] rounded-lg space-y-2">
-                <span className="font-semibold text-slate-200">创建全库 ZIP 灾备快照</span>
+              <div className="p-3 bg-[#0b0f19] border border-slate-800 rounded-lg space-y-2">
+                <span className="font-semibold text-slate-200">创建全库快照归档 (.backup/)</span>
                 <div className="flex space-x-2">
                   <input
                     type="text"
                     value={backupNote}
                     onChange={(e) => setBackupNote(e.target.value)}
-                    placeholder="备注（可选）"
-                    className="flex-1 bg-[#111827] border border-slate-700 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                    placeholder="备注信息（可选）"
+                    className="flex-1 bg-[#111827] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
                   />
                   <button
                     onClick={handleCreateBackup}
-                    className="flex items-center space-x-1.5 px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition-colors"
+                    className="flex items-center space-x-1.5 px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
                   >
                     <Archive className="w-3.5 h-3.5" />
-                    <span>立即备份</span>
+                    <span>立即快照</span>
                   </button>
                 </div>
               </div>
@@ -406,16 +395,16 @@ export const SettingsModal: React.FC = () => {
               {/* 历史备份列表 */}
               <div className="space-y-2">
                 <span className="font-semibold text-slate-400 uppercase tracking-wider text-[11px]">
-                  历史灾备包 ({backups.length})
+                  历史归档 ({backups.length})
                 </span>
                 <div className="space-y-1.5 max-h-56 overflow-y-auto font-mono text-xs">
                   {backups.map((b) => (
                     <div
                       key={b.filename}
-                      className="p-3 bg-[#0b0f19] border border-[#1e293b] rounded-lg flex items-center justify-between"
+                      className="p-3 bg-[#0b0f19] border border-slate-800 rounded-lg flex items-center justify-between"
                     >
                       <div className="space-y-1">
-                        <div className="font-bold text-slate-200">{b.filename}</div>
+                        <div className="font-semibold text-slate-200">{b.filename}</div>
                         {b.note && (
                           <div className="text-[11px] text-amber-300/80 font-sans">
                             备注: {b.note}
@@ -428,15 +417,15 @@ export const SettingsModal: React.FC = () => {
 
                       <button
                         onClick={() => handleRestoreBackup(b.filename)}
-                        className="flex items-center space-x-1 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded font-sans font-medium transition-colors"
+                        className="flex items-center space-x-1 px-3 py-1.5 bg-[#182234] hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700/60 rounded-md font-sans font-medium transition-colors"
                       >
                         <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>一键还原</span>
+                        <span>还原</span>
                       </button>
                     </div>
                   ))}
                   {backups.length === 0 && (
-                    <div className="p-4 text-center text-slate-500">暂无历史备份包</div>
+                    <div className="p-4 text-center text-slate-500">暂无历史归档快照</div>
                   )}
                 </div>
               </div>
@@ -446,21 +435,21 @@ export const SettingsModal: React.FC = () => {
           {/* Tab 4: 锁定管理 */}
           {activeTab === 'locks' && (
             <div className="space-y-4">
-              <div className="p-4 bg-[#0b0f19] border border-[#1e293b] rounded-lg space-y-3">
+              <div className="p-4 bg-[#0b0f19] border border-slate-800 rounded-lg space-y-3">
                 <div>
-                  <h4 className="font-bold text-slate-100 mb-1">物理锁定机制 (.lock)</h4>
+                  <h4 className="font-semibold text-slate-100 mb-1">物理锁定管理 (.lock)</h4>
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    版本锁定由策略目录下的物理 <code className="text-emerald-400 font-mono">.lock</code> 文件控制。锁定后禁止修改与删除。
+                    策略锁定状态完全由目录下的物理 <code className="text-emerald-400 font-mono">.lock</code> 文件控制。锁定版本受写保护，禁止覆盖或删除。
                   </p>
                 </div>
 
-                <div className="pt-2">
+                <div className="pt-1">
                   <button
                     onClick={handleClearAllLocks}
-                    className="flex items-center space-x-2 px-4 py-2 bg-amber-950/60 hover:bg-amber-900/80 text-amber-300 border border-amber-800/80 rounded font-medium transition-colors"
+                    className="flex items-center space-x-2 px-4 py-2 bg-amber-950/60 hover:bg-amber-900/80 text-amber-300 border border-amber-800/80 rounded-lg font-medium transition-colors active:scale-[0.98]"
                   >
                     <Unlock className="w-4 h-4 text-amber-400" />
-                    <span>一键清除全库所有锁定标识 (.lock)</span>
+                    <span>一键清除全库所有锁定文件</span>
                   </button>
                 </div>
               </div>
@@ -468,16 +457,35 @@ export const SettingsModal: React.FC = () => {
           )}
         </div>
 
-        {/* 底部关闭 */}
-        <div className="p-3 bg-[#182234] border-t border-[#1e293b] flex items-center justify-end text-xs">
+        {/* 常驻底部操作栏 */}
+        <div className="p-3 bg-[#161f30] border-t border-[#1e293b] flex items-center justify-end space-x-2 text-xs">
           <button
             onClick={() => setSettingsModalOpen(false)}
             className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded font-medium transition-colors"
           >
             关闭
           </button>
+          {activeTab === 'workspace' && (
+            <button
+              onClick={handleSaveWorkspaceConfig}
+              disabled={isSaving}
+              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
+            >
+              {isSaving ? '正在保存...' : '保存工作区设置'}
+            </button>
+          )}
+          {activeTab === 'global' && (
+            <button
+              onClick={handleSaveGlobalConfig}
+              disabled={isSaving}
+              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
+            >
+              {isSaving ? '正在保存...' : '保存偏好设置'}
+            </button>
+          )}
         </div>
       </div>
     </div>
   );
 };
+

@@ -13,6 +13,17 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    watch: {
+      // 忽略 Rust 构建产物与测试策略目录，防止 Windows 独占锁 (EBUSY) 冲突
+      ignored: [
+        '**/src-tauri/**',
+        '**/bin/**',
+        '**/target/**',
+        '**/.trash/**',
+        '**/.backup/**',
+        '**/strategies/**',
+      ],
+    },
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:28888',

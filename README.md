@@ -10,188 +10,155 @@
 ![Axum](https://img.shields.io/badge/Axum-0.7-black?style=flat-square)
 ![License](https://img.shields.io/badge/License-Apache_2.0-blue?style=flat-square)
 
-**物理平铺式量化策略版本控制系统**  
-*物理单一事实来源 (Physical SSOT) · Git-like DAG 演进拓扑 · Monaco / Table / Image 三维比对 · 物理文件锁定 · 原生 ZIP 灾备*
+**基于物理文件夹与 DAG 拓扑的量化策略版本控制系统**
 
-[核心机制](#-核心机制) • [工作区结构](#-工作区物理结构) • [快速开始](#-快速开始) • [API 端点体系](#-api-端点体系) • [生态集成](#-生态协同)
+[功能特性](#-功能特性) • [目录结构](#-工作区目录结构) • [快速开始](#-快速开始) • [REST API](#-rest-api) • [生态项目](#-生态项目)
+
+<br/>
+
+![CarrotQuant VCS Preview](docs/images/preview.png)
 
 </div>
 
 ---
 
-## 📖 系统概述
+## 📌 项目介绍
 
-CarrotQuant VCS 采用**“物理平铺存储 + 单一 YAML 契约 + Git-like DAG 拓扑”**的架构设计：
-1. **物理平铺存储**：每个版本对应独立文件夹 `strategies/v{id}_{name}/`，支持外部文件系统直读、拷贝与归档；
-2. **人工主导演进与比对**：支持 DAG 分支演进、版本派生、多父 Merge 声明、Monaco 源码/参数表格/图表流式三维比对，不进行隐式代码合并；
-3. **REST-First 底座**：Rust Axum 后端提供全量标准 REST API，同时驱动 Tauri 2.0 桌面端、Web 端与自动化脚本。
+CarrotQuant VCS 是一个面向策略研究员的轻量级版本控制工具。系统采用物理平铺目录存储策略代码与回测产物，通过单个 `index.yaml` 文件记录演进拓扑与元数据，并提供 DAG 可视化画布、多模式差异比对和独立 RESTful API 服务。
 
 ---
 
-## 🌲 核心机制
+## ✨ 功能特性
 
-```
-                               ┌─────────────────────────────┐
-                               │   v1_dual_ma (Baseline)     │
-                               │   Sharpe: 1.85 | MaxDD: 12.4%   │
-                               └──────────────┬──────────────┘
-                                              │
-                      ┌───────────────────────┴───────────────────────┐
-                      ▼                                               ▼
-       ┌─────────────────────────────┐                 ┌─────────────────────────────┐
-       │   v2_rsi_filter             │                 │   v3_atr_stop               │
-       │   Sharpe: 2.15 | MaxDD: 8.2%    │                 │   Sharpe: 2.05 | MaxDD: 6.5%    │
-       └──────────────┬──────────────┘                 └──────────────┬──────────────┘
-                      │                                               │
-                      └───────────────────────┬───────────────────────┘
-                                              ▼ (Merge)
-                               ┌─────────────────────────────┐
-                               │   v4_combo_merge            │
-                               │   Sharpe: 2.42 | MaxDD: 5.1%    │
-                               └─────────────────────────────┘
-```
-
-### 1. 物理单一事实来源 (Physical SSOT)
-- 每个策略版本对应独立目录（如 `strategies/v1_baseline/`），包含 4 层标准骨架：
-  - `src/strategy.py`：策略主逻辑代码
-  - `docs/README.md`：策略设计与说明文档
-  - `configs/default.yaml`：参数配置清单
-  - `artifacts/metrics.yaml`：回测指标与产物
-- 全局使用单个 `index.yaml` 记录拓扑关系，支持多行中文 Unicode 与结构化字段。
-
-### 2. DAG 拓扑与血统桥接继承
-- **单父派生**：支持在当前分支演进或开辟新分支，支持源码克隆或空白骨架初始化；
-- **多父 Merge 声明**：记录跨分支策略融合血统，指定基准克隆模板；
-- **祖父节点血统桥接 (Parent Adoption)**：删除节点时，下游子版本自动继承被删除节点的父节点（祖父节点），保证 DAG 连线不中断。
-
-### 3. 三维差异比对模式
-- **源码比对**：内置 Monaco Editor 双栏对比，支持 Python / YAML / Markdown 语法高亮与行号对齐；
-- **表格比对**：YAML / JSON 参数自动扁平化比对，展示属性增删改状态与数值差值；
-- **图表比对**：通过 `/api/v1/versions/:id/files/raw` 流式渲染净值曲线与收益分布图。
-
-### 4. 物理锁定机制 (`.lock`)
-- 策略目录下存在 `.lock` 物理文件即判定为锁定状态，禁止修改与删除；支持一键批量清除全库锁定。
-
-### 5. 安全回收站与灾备归档
-- **回收站 (`.trash/`)**：删除未锁定版本时自动移入回收站，支持一键还原与彻底清空；
-- **灾备归档 (`.backup/`)**：原生纯 Rust ZIP 压缩归档，支持全库快照生成与还原。
+- **物理平铺存储**：每个策略版本对应一个独立文件夹（如 `strategies/v1_baseline/`），不依赖黑盒数据库，支持直接使用文件管理器或外部 IDE 读写。
+- **DAG 演进拓扑**：支持新建版本、开辟分支与多父分支合并，拓扑画布自动排版并展示策略回测指标（Sharpe、MaxDD 等）。
+- **多模式差异比对**：
+  - **代码对比**：内置 Monaco Editor 双栏代码比对；
+  - **参数对比**：结构化 YAML / JSON 参数表格增删改及数值差值比对；
+  - **图表比对**：支持净值曲线等图片产物流式渲染比对。
+- **保护与灾备**：
+  - **物理锁定**：通过 `.lock` 文件防止重要版本被修改或删除；
+  - **回收站**：删除版本进入 `.trash/`，下游节点自动继承祖父节点保持拓扑连贯；
+  - **快照备份**：支持将工作区一键打包为 `.backup/*.zip` 归档并支持完整还原。
+- **双运行模式**：支持以 Tauri 桌面应用运行，也可作为独立 Axum REST 服务运行，供 Python 脚本或 Web 端直接调用。
 
 ---
 
-## 📁 工作区物理结构
+## 📁 工作区目录结构
 
 ```text
-D:/Quant_CTA_Strategies/             # 工作区根目录
-├── index.yaml                       # 全局索引契约 (拓扑、分支、标签、指标配置)
-├── .vcsignore                       # 忽略规则配置
+CTA_Alpha_Trend_Portfolio/          # 工作区根目录
+├── index.yaml                       # 索引文件 (记录版本拓扑、分支、标签与指标映射)
+├── .vcsignore                       # 文件忽略规则
 ├── .trash/                          # 回收站目录
-├── .backup/                         # ZIP 灾备快照归档
-│   └── 20260826_160000_snapshot.zip
-└── strategies/                      # 物理策略版本目录
-    ├── v1_baseline/                 # 基准版本 (v1)
-    │   ├── .lock                    # 物理锁定标识
-    │   ├── src/strategy.py
-    │   ├── docs/README.md
-    │   ├── configs/default.yaml
-    │   └── artifacts/metrics.yaml
-    ├── v2_rsi_filter/               # 分支版本 (v2)
-    └── v3_combo_merge/              # 合并版本 (v3)
+├── .backup/                         # ZIP 备份归档目录
+│   └── 20260827_113000_snapshot.zip
+└── strategies/                      # 策略版本物理目录
+    ├── v1_sma_cross_baseline/       # 版本 1
+    │   ├── .lock                    # 锁定标识文件 (可选)
+    │   ├── src/strategy.py          # 策略主代码
+    │   ├── docs/README.md           # 说明文档
+    │   ├── configs/default.yaml     # 参数配置
+    │   └── artifacts/metrics.yaml   # 回测指标产物
+    ├── v2_rsi_filter/               # 版本 2 (从 v1 派生)
+    ├── v3_bollinger_breakout/       # 版本 3 (从 v1 派生)
+    ├── v4_combo_alpha/              # 版本 4 (合并 v2 + v3)
+    └── v5_ml_regime_switch/         # 版本 5 (从 v4 派生)
 ```
 
 ---
 
 ## 🚀 快速开始
 
-### 依赖要求
-- Rust (1.78+)
-- Bun 或 Node.js (18+)
-- Tauri 2.0 系统依赖
+### 环境依赖
+- Rust 1.78+
+- Node.js 18+ 或 Bun
+- WebView2 / 系统桌面运行环境 (仅桌面端需要)
 
-### 1. 本地安装与桌面端启动
+### 1. 本地开发与调试
 
 ```bash
-# 安装前端依赖
-bun install
+# 启动 Web 联调模式 (Vite 前端 + Axum 后端)
+dev.bat
+# 或使用 Bun 命令
+bun run dev
 
-# 启动桌面端开发环境 (Tauri 2.0 + Vite)
-bun run tauri dev
+# 启动桌面窗口调试 (Tauri 2.0)
+dev.bat desktop
+# 或使用 Bun 命令
+bun run dev:desktop
+
+# 仅启动后端 REST API 服务 (端口 28888)
+dev.bat server
+# 或使用 Bun 命令
+bun run dev:server
 ```
 
-### 2. 独立 REST 服务端运行
+### 2. 独立 REST 服务端运行 (CLI)
 
 ```bash
-# 启动 Axum 后端服务 (默认端口 28888)
+# 启动独立后端服务
 cargo run --manifest-path src-tauri/Cargo.toml -- --server-only
 
-# 指定端口启动
+# 指定监听端口
 cargo run --manifest-path src-tauri/Cargo.toml -- --server-only --port 28888
 ```
 
-### 3. 执行测试套件
+### 3. 生产构建打包
 
 ```bash
-# 1. 运行 Rust 核心单元测试与 API 集成测试
+# 执行打包脚本 (输出至 bin/)
+build.bat
+```
+
+编译产物：
+- `bin/carrotquant-vcs.exe`：桌面独立可执行程序
+- `bin/carrotquant-vcs-server.exe`：独立 REST 控制台服务端
+
+### 4. 自动化测试
+
+```bash
+# 运行后端 Rust 单元测试与集成测试
 cargo test --manifest-path src-tauri/Cargo.toml -- --nocapture
 
-# 2. 运行前端 Vitest 单元测试
+# 运行前端 Vitest 测试
 bun run test
 
-# 3. 前端生产构建校验
+# 检查前端类型并构建
 bun run build
 ```
 
 ---
 
-## 🔌 API 端点体系
+## 🔌 REST API
 
-系统对外提供 11 类标准 RESTful 资源端点（统一前缀 `/api/v1`）：
+Axum 后端对外提供 11 类标准 RESTful API 端点（默认前缀 `/api/v1`）：
 
-| 分类 | 方法与路由 | 功能说明 |
-| :--- | :--- | :--- |
-| **工作区** | `GET /api/v1/workspace` | 获取工作区索引与 DAG 拓扑 |
-| | `PUT /api/v1/workspace` | 打开指定物理工作区路径 |
-| | `POST /api/v1/workspace/reindex` | 物理目录扫描自愈与非标命名重整 |
-| | `GET /api/v1/workspace/recent` | 获取最近打开的工作区路径列表 |
-| **分支管理** | `GET /api/v1/branches` | 获取分支表与对应版本映射 |
-| | `POST /api/v1/branches` | 创建新分支指针 |
-| | `PATCH /api/v1/branches/:name` | 重命名分支 |
-| | `DELETE /api/v1/branches/:name` | 删除分支指针 |
-| **版本管理** | `GET /api/v1/versions` | 获取版本列表（支持 `?branch=` 过滤） |
-| | `POST /api/v1/versions` | 2x2 矩阵单父派生演进 |
-| | `POST /api/v1/versions/merge` | 多父节点 Merge 演进声明 |
-| | `GET /api/v1/versions/:id` | 获取单版本详情与元数据 |
-| | `PATCH /api/v1/versions/:id` | 更新策略标题与演进说明 |
-| | `DELETE /api/v1/versions/:id` | 移入回收站并执行祖父节点血统桥接 |
-| | `POST /api/v1/versions/:id/activate`| 设为工作区活动版本 |
-| **业务标签** | `GET /api/v1/tags` | 获取业务标签列表 |
-| | `POST /api/v1/tags` | 绑定标签至指定版本 |
-| | `DELETE /api/v1/tags/:name` | 移除业务标签 |
-| **差异比对** | `GET /api/v1/diff` | 提取两版本间变动清单与 Monaco Diff 源码 |
-| **文件流** | `GET /api/v1/versions/:id/files` | 获取版本 4 层物理文件树 |
-| | `GET /api/v1/versions/:id/files/content` | 读取指定文本文件内容 |
-| | `GET /api/v1/versions/:id/files/raw` | 静态流式输出二进制图片与图表产物 |
-| **物理锁定** | `POST / DELETE /api/v1/versions/:id/lock` | 锁定 / 解除锁定 (`.lock`) |
-| | `DELETE /api/v1/locks` | 批量清除全库锁定标识 |
-| **回收站** | `GET /api/v1/trash` | 获取回收站暂存列表 |
-| | `POST /api/v1/trash/:id/restore` | 一键还原暂存版本 |
-| | `DELETE /api/v1/trash` | 彻底清空回收站 |
-| **灾备归档** | `GET /api/v1/backups` | 查看备份清单 |
-| | `POST /api/v1/backups` | 创建全库 ZIP 快照归档 |
-| | `POST /api/v1/backups/:filename/restore` | 从 ZIP 快照全库还原 |
-| **设置与配置** | `GET / PUT /api/v1/config` | 读取 / 更新全局配置 |
-| | `GET / PATCH /api/v1/workspace/config` | 读取 / 更新当前工作区指标展示配置 |
-| **系统交互** | `POST /api/v1/system/open` | 唤起外部 VS Code / PyCharm / 文件资源管理器 |
+- **工作区**：`GET /workspace` · `PUT /workspace` · `POST /workspace/reindex`
+- **分支**：`GET /branches` · `POST /branches` · `DELETE /branches/:name`
+- **版本**：`GET /versions` · `POST /versions` · `POST /versions/merge` · `DELETE /versions/:id`
+- **标签**：`GET /tags` · `POST /tags` · `DELETE /tags/:name`
+- **差异比对**：`GET /diff`
+- **文件读取**：`GET /versions/:id/files` · `GET /versions/:id/files/content` · `GET /versions/:id/files/raw`
+- **锁定管理**：`POST/DELETE /versions/:id/lock` · `DELETE /locks`
+- **回收站**：`GET /trash` · `POST /trash/:id/restore` · `DELETE /trash`
+- **备份归档**：`GET /backups` · `POST /backups` · `POST /backups/:filename/restore`
+- **配置管理**：`GET/PUT /config` · `GET/PATCH /workspace/config`
+- **系统调用**：`POST /system/open` · `POST /system/pick-directory`
+
+详细请求参数、JSON Schema 与错误码定义请参阅：[**API 契约手册 (API.md)**](API.md)。
 
 ---
 
-## 🌐 生态协同
+## 🌐 生态项目
 
-- **`carrotquant-engine`**：回测完成后通过 HTTP API 自动提交指标与产物；
-- **`carrotquant-analytics`**：直接读取各版本 `artifacts/metrics.yaml` 进行跨版本收益与回撤绩效归因；
-- **`CarrotQuant Studio`**：支持作为 RESTful 子服务嵌入统一工作台视窗。
+- **[CarrotQuant (主仓库)](https://github.com/CRThu/carrotquant)**：CarrotQuant 量化平台核心框架
+- **[carrotquant-data](https://github.com/CRThu/carrotquant-data)**：行情数据与特征中枢
+- **[carrotquant-engine](https://github.com/CRThu/carrotquant-engine)**：事件驱动回测与交易执行引擎
+- **[carrotquant-annalytics](https://github.com/CRThu/carrotquant-annalytics)**：组合分析与绩效归因工具
 
 ---
 
-## 📄 许可证
+## 📄 开源许可
 
-本项目基于 [Apache License 2.0](LICENSE) 开源。
+本项目采用 [Apache License 2.0](LICENSE) 许可证。

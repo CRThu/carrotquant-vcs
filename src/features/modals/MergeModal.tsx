@@ -31,11 +31,11 @@ export const MergeModal: React.FC = () => {
   useEffect(() => {
     if (isMergeModalOpen) {
       setError(null);
-      setName('combo_merge');
-      setTitle('双特性合并演进');
-      setSummary('人工重构融合多个父策略特性');
+      setName('');
+      setTitle('');
+      setSummary('');
 
-      // 默认勾选当前选中节点及其可能的相关节点
+      // 默认勾选当前选中节点及其相关节点
       if (selectedVersionId) {
         const otherVers = versionsList.filter((v) => v !== selectedVersionId);
         const second = otherVers.length > 0 ? [otherVers[0]] : [];
@@ -79,7 +79,7 @@ export const MergeModal: React.FC = () => {
     setError(null);
 
     if (!name.trim()) {
-      setError('请输入版本别名');
+      setError('请输入合并版本别名');
       return;
     }
 
@@ -89,17 +89,17 @@ export const MergeModal: React.FC = () => {
     }
 
     if (selectedParents.length < 2) {
-      setError('多父合并必须至少选择 2 个父版本节点');
+      setError('多父合并必须至少选择 2 个父版本');
       return;
     }
 
     if (!finalBranch) {
-      setError('请选择或输入合并的目标分支');
+      setError('请选择或输入目标分支');
       return;
     }
 
     if (!title.trim()) {
-      setError('请输入合并策略标题');
+      setError('请输入策略标题');
       return;
     }
 
@@ -125,17 +125,17 @@ export const MergeModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 select-none">
-      <div className="w-full max-w-lg bg-[#111827] border border-[#1e293b] rounded-xl shadow-2xl overflow-hidden flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 select-none">
+      <div className="w-full max-w-lg bg-[#111827] border border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col">
         {/* 标题栏 */}
-        <div className="h-12 bg-[#182234] border-b border-[#1e293b] px-4 flex items-center justify-between">
+        <div className="h-13 bg-[#161f30] border-b border-[#1e293b] px-4 flex items-center justify-between">
           <div className="flex items-center space-x-2 text-slate-100 font-semibold text-sm">
             <GitMerge className="w-4 h-4 text-purple-400" />
-            <span>合并分支策略演进</span>
+            <span>分支合并</span>
           </div>
           <button
             onClick={() => setMergeModalOpen(false)}
-            className="p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-700/60 rounded"
+            className="p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -151,25 +151,38 @@ export const MergeModal: React.FC = () => {
           )}
 
           {/* 自增 ID 预览 */}
-          <div className="bg-[#0b0f19] border border-[#1e293b] p-2.5 rounded-lg flex items-center justify-between font-mono">
-            <span className="text-slate-400">生成的合并版本:</span>
+          <div className="bg-[#0b0f19] border border-slate-800 p-2.5 rounded-lg flex items-center justify-between font-mono">
+            <span className="text-slate-400">生成的物理目录:</span>
             <span className="text-purple-400 font-bold">{fullVersionIdPreview}</span>
+          </div>
+
+          {/* 版本别名 */}
+          <div className="space-y-1">
+            <label className="text-slate-300 font-medium">合并版本别名</label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="如 combo_merge 或 rsi_atr"
+              className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-2.5 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-purple-500"
+              autoFocus
+            />
           </div>
 
           {/* 勾选多父节点 */}
           <div className="space-y-1.5">
             <label className="text-slate-300 font-medium">选择合并父版本 (至少勾选 2 个)</label>
-            <div className="bg-[#0b0f19] border border-[#1e293b] rounded-lg p-2.5 max-h-36 overflow-y-auto space-y-1 font-mono">
+            <div className="bg-[#0b0f19] border border-slate-800 rounded-lg p-2 max-h-36 overflow-y-auto space-y-1 font-mono">
               {versionsList.map((v) => {
                 const isChecked = selectedParents.includes(v);
                 return (
                   <div
                     key={v}
                     onClick={() => toggleParent(v)}
-                    className={`flex items-center justify-between px-2.5 py-1.5 rounded cursor-pointer transition-colors ${
+                    className={`flex items-center justify-between px-2.5 py-1.5 rounded-md cursor-pointer transition-colors ${
                       isChecked
-                        ? 'bg-purple-950/50 text-purple-300 border border-purple-800/60'
-                        : 'hover:bg-slate-800/60 text-slate-400'
+                        ? 'bg-purple-950/40 text-purple-200 border border-purple-800/60'
+                        : 'hover:bg-slate-800/60 text-slate-400 border border-transparent'
                     }`}
                   >
                     <div className="flex items-center space-x-2">
@@ -194,23 +207,23 @@ export const MergeModal: React.FC = () => {
           {/* 选择底子模板与目标分支 */}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-slate-300 font-medium">物理底子来源 (Seed Parent)</label>
+              <label className="text-slate-300 font-medium">基础模板 (Seed)</label>
               <select
                 value={seedParent}
                 onChange={(e) => setSeedParent(e.target.value)}
-                className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-purple-500"
+                className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-2.5 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-purple-500"
               >
                 {selectedParents.map((p) => (
                   <option key={p} value={p}>
-                    以 {p} 为基础拷贝
+                    继承自 {p}
                   </option>
                 ))}
-                <option value="">空白模板（完全手动重构）</option>
+                <option value="">空白模板（手动重构）</option>
               </select>
             </div>
 
             <div className="space-y-1">
-              <label className="text-slate-300 font-medium">目标合并分支</label>
+              <label className="text-slate-300 font-medium">目标分支</label>
               <div className="flex space-x-1">
                 {!isCustomBranch ? (
                   <select
@@ -222,7 +235,7 @@ export const MergeModal: React.FC = () => {
                         setTargetBranch(e.target.value);
                       }
                     }}
-                    className="flex-1 bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-purple-500"
+                    className="flex-1 bg-[#0b0f19] border border-slate-700/80 rounded px-2.5 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-purple-500"
                   >
                     {branchesList.map((b) => (
                       <option key={b} value={b}>
@@ -237,7 +250,7 @@ export const MergeModal: React.FC = () => {
                       type="text"
                       value={customBranchName}
                       onChange={(e) => setCustomBranchName(e.target.value)}
-                      placeholder="如 main"
+                      placeholder="分支名，如 main"
                       className="flex-1 bg-[#0b0f19] border border-slate-700 rounded px-2 py-1 text-xs text-slate-100 font-mono focus:outline-none focus:border-purple-500"
                       autoFocus
                     />
@@ -256,24 +269,24 @@ export const MergeModal: React.FC = () => {
 
           {/* 策略标题与说明 */}
           <div className="space-y-1">
-            <label className="text-slate-300 font-medium">合并策略标题 (Title)</label>
+            <label className="text-slate-300 font-medium">策略标题</label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="如 双特性合并：RSI 过滤 + ATR 止损"
-              className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-purple-500"
+              placeholder="如 多分支合并：双均线 + RSI 震荡过滤"
+              className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-purple-500"
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-slate-300 font-medium">合并说明 (Summary)</label>
+            <label className="text-slate-300 font-medium">合并描述</label>
             <textarea
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
               rows={3}
               placeholder="说明特性融合要点与参数组合..."
-              className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-purple-500 resize-none leading-relaxed font-sans"
+              className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-purple-500 resize-none leading-relaxed font-sans"
             />
           </div>
 
@@ -289,7 +302,7 @@ export const MergeModal: React.FC = () => {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-4 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded font-medium transition-colors shadow-sm"
+              className="px-4 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
             >
               {isSubmitting ? '正在合并...' : '创建合并版本'}
             </button>
@@ -299,3 +312,4 @@ export const MergeModal: React.FC = () => {
     </div>
   );
 };
+

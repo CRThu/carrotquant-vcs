@@ -28,8 +28,10 @@
    - 涉及创建、克隆、Merge、写索引与还原时，使用临时目录/临时文件操作完成后执行原子重命名 (`rename`)，任一步骤失败立即物理回滚。
 4. **祖父节点血统桥接继承 (Parent Adoption & Lineage Bridging)**：
    - 当删除节点 `X` 时，所有以 `X` 为父节点的下游版本 `Y`，其 `parents` 自动继承 `X.parents`（即祖父节点），保证演进血统与连线不中断；若 `X` 为根节点，子版本平滑成为新根节点 (`parents: []`)。
-5. **极简暗黑工业级交互**：
-   - 严格遵循 Linear / VS Code 暗黑工业风设计 (`#0b0f19`, `#111827`, `#1e293b`)，文案保持精炼高密度短词，严禁 AI 营销浮夸套话。
+5. **极简暗黑工业级交互与零 AI 营销味 (Modern Dark Industrial UI/UX)**：
+   - **配色与质感**：严格遵循 Linear / VS Code 暗黑工业风设计 (`#0b0f19`, `#111827`, `#161f30`, `#1e293b`)，严禁粗糙廉价的霓虹荧光辉光与刺眼投影，采用精细暗边框与柔和微光聚焦 (`ring-1 ring-emerald-500/50`)。
+   - **文案零 AI 味道**：文案保持精炼、专业、高信息密度短词，严禁 AI 营销感、技术堆砌与原型感套话（如“单父派生”、“物理底子来源”、“双特性合并演进”等均属违规；必须统一采用“新建版本”、“分支合并”、“初始代码”、“基础模板”等标准量化工程词汇）。
+   - **版式与空间容错**：卡片宽度、按钮文案、徽章需确保无折行或文本截断；模态弹窗统一采用常驻底部操作栏 (Sticky Footer) 确保提交按钮永不被长内容挤出视窗；MiniMap 与侧边抽屉物理隔离，严禁布局碰撞。
 
 ---
 
@@ -40,6 +42,8 @@ carrotquant-vcs/
 ├── AGENTS.md                        # 本指南：Agent 架构契约与规范
 ├── README.md                        # 生产级 GitHub 风格项目介绍
 ├── vcs-plan.md                      # 初始实施计划文档
+├── build.bat                        # 一键自动化生产构建脚本 (输出至 bin/)
+├── dev.bat                          # 一键全栈实时热重载本地开发脚本 (Tauri/Web/Server)
 ├── .gitignore                       # 完整忽略规则 (Node, Cargo, Python, IDE)
 ├── package.json                     # Bun 前端工程配置
 ├── vite.config.ts                   # Vite 6 构建与 /api 代理配置
@@ -65,12 +69,12 @@ carrotquant-vcs/
 │   │   │   ├── TableDiffView.tsx    # 结构化 YAML/JSON/CSV 表格比对
 │   │   │   └── ImageDiffView.tsx    # 收益净值曲线/回撤图流式直出比对
 │   │   ├── modals/
-│   │   │   ├── EvolveModal.tsx      # 2x2 单父派生弹窗（正则校验、ID 预填）
-│   │   │   ├── MergeModal.tsx       # 多父 Merge 声明向导
-│   │   │   ├── TrashModal.tsx       # 安全回收站管理面板
-│   │   │   └── DeleteConfirmModal.tsx # 删除确认与血统桥接继承提示
+│   │   │   ├── EvolveModal.tsx      # 新建策略版本弹窗
+│   │   │   ├── MergeModal.tsx       # 多父分支合并向导弹窗
+│   │   │   ├── TrashModal.tsx       # 回收站管理面板
+│   │   │   └── DeleteConfirmModal.tsx # 删除确认与拓扑继承说明
 │   │   └── settings/
-│   │       └── SettingsModal.tsx    # 设置中心（工作区指标配置、IDE 命令、灾备备份、全清锁）
+│   │       └── SettingsModal.tsx    # 设置中心（工作区、偏好设置、快照归档、版本锁定）
 │   ├── hooks/
 │   │   └── useHotkeys.ts            # Ctrl+F 搜索、Esc 退出
 │   ├── store/
@@ -93,6 +97,8 @@ carrotquant-vcs/
     │   │   ├── handlers.rs          # 11 类 REST API 控制器 Handler 实现
     │   │   ├── routes.rs            # Axum 路由树装配与 CORS 中间件
     │   │   └── mod.rs
+    │   ├── bin/
+    │   │   └── server.rs            # 独立 REST API 控制台后端服务入口
     │   ├── core/
     │   │   ├── backup_engine.rs     # .backup/ 原生 zip 灾备归档与解压
     │   │   ├── dag_engine.rs        # DAG 环路检测、血统桥接继承与排版
@@ -107,7 +113,7 @@ carrotquant-vcs/
     │   ├── models/                  # 强类型 Rust 实体模型
     │   ├── errors.rs                # VcsError 统一业务错误与 HTTP 状态码映射
     │   ├── lib.rs                   # 库入口与 start_server 导出
-    │   └── main.rs                  # 服务启动入口 (Tauri App + --server-only CLI 模式)
+    │   └── main.rs                  # 桌面端主入口 (Tauri App + --server-only CLI 模式)
     └── tests/
         ├── unit_tests.rs            # 12 项 Rust 单元测试 (覆盖核心算法与物理边界)
         └── integration_tests.rs     # 4 大套件 Axum REST API 全端点与异常断言集成测试
@@ -127,8 +133,8 @@ carrotquant-vcs/
    - `GET / POST / PATCH / DELETE /api/v1/branches`
 3. **策略版本**：
    - `GET /api/v1/versions`：获取版本列表（支持 `?branch=...` 过滤）
-   - `POST /api/v1/versions`：2x2 单父派生（名称格式 `^[a-zA-Z0-9_-]+$`）
-   - `POST /api/v1/versions/merge`：多父 Merge 演进声明
+   - `POST /api/v1/versions`：新建策略版本（名称格式 `^[a-zA-Z0-9_-]+$`）
+   - `POST /api/v1/versions/merge`：多父分支合并声明
    - `DELETE /api/v1/versions/:id`：自动快照至 `.backup/`，移入 `.trash/` 并执行祖父血统桥接
    - `POST /api/v1/versions/:id/activate`：设为活动版本
 4. **差异比对**：
@@ -143,32 +149,48 @@ carrotquant-vcs/
 7. **回收站与灾备**：
    - `GET / POST / DELETE /api/v1/trash`
    - `GET / POST /api/v1/backups`
+8. **系统交互与原生对话框**：
+   - `POST /api/v1/system/open`：唤起外部 IDE 或资源管理器
+   - `POST /api/v1/system/pick-directory`：唤起原生 Win32 COM `IFileOpenDialog` (OFD) 目录选择框
 
 ---
 
-## 五、 测试与验证常用指令
+## 五、 常用开发、测试与构建指令
 
 接手 Agent 在修改任何代码后，**必须执行全量测试确保 100% 通过**：
 
 ```bash
-# 1. 运行 Rust 核心单元测试与 API 集成测试
+# 1. 一键全量前后端测试闭环 (Vitest + Cargo)
+bun run test:all
+
+# 2. 独立运行 Rust 核心单元测试与 API 集成测试
 cargo test --manifest-path src-tauri/Cargo.toml -- --nocapture
 
-# 2. 运行前端 Vitest 单元测试
+# 3. 独立运行前端 Vitest 单元测试
 bun run test
 
-# 3. 运行 TypeScript 强类型校验与 Vite 生产构建
+# 4. 前端 TypeScript 类型检查与 Vite 生产构建
 bun run build
 
-# 4. 独立启动 Axum REST 服务 (无桌面窗口，适合调试与服务器环境)
-cargo run --manifest-path src-tauri/Cargo.toml -- --server-only
+# 5. 一键本地全栈开发调试 (默认 Web 极速模式，自动拉起 Axum 后端)
+.\dev.bat
+# 或桌面 Tauri 窗口模式:
+.\dev.bat desktop
+
+# 6. 一键生产打包 (输出独立 GUI 与独立控制台 Server 至 bin/)
+.\build.bat
 ```
 
 ---
 
-## 六、 给后续 Agent 的开发准则
+## 六、 给后续 Agent 的开发与 UI/UX 准则
 
-- **修改代码前**：先通读相关模块与已有测试用例，严格遵循最小可行改动原则，禁止引入多余抽象别名。
-- **添加新特性后**：同步补齐 `tests/unit_tests.rs` 或 `tests/integration_tests.rs`，并同步更新 `README.md` 与 `AGENTS.md`。
-- **Python 脚本依赖**：严禁使用 `pip install`，统一使用 `uv` 工具链。
-- **Git 提交限制**：严禁自动未经允许执行 `git add` / `git commit` / `git push`。
+1. **修改代码前**：先通读相关模块与已有测试用例，严格遵循最小可行改动原则，禁止引入多余抽象别名。
+2. **UI/UX 与文案规范 (零 AI 味道)**：
+   - 界面所有标签、按钮与说明文案保持**极简、概要、精准、专业、高信息密度**；
+   - 严禁加入任何 AI 营销修饰词（如“强大”、“无缝”、“智能”、“演进底子”、“单父派生”等）；
+   - 所有按钮文字严禁发生折行或截断，长表单模态弹窗必须保持底部保存栏常驻可见。
+3. **添加新特性后**：同步补齐 `tests/unit_tests.rs` 或 `tests/integration_tests.rs` 以及前端 Vitest 单元测试，并同步更新 `README.md` 与 `AGENTS.md`。
+4. **Python 脚本依赖**：严禁使用 `pip install`，统一使用 `uv` 工具链。
+5. **Git 提交限制**：严禁自动未经允许执行 `git add` / `git commit` / `git push`。
+

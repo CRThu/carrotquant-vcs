@@ -242,3 +242,8 @@ export async function updateWorkspaceConfig(payload: {
 export async function openSystemTarget(target: 'ide' | 'explorer', versionId?: string): Promise<void> {
   await apiClient.post('/system/open', { target, version_id: versionId });
 }
+
+export async function pickDirectory(): Promise<string | null> {
+  const res = await apiClient.post<{ path: string | null; canceled: boolean }>('/system/pick-directory');
+  return res.data.path;
+}

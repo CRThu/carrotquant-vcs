@@ -5,10 +5,16 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --open",
+    "dev:desktop": "tauri dev",
+    "dev:server": "cargo run --bin carrotquant-vcs-server --manifest-path src-tauri/Cargo.toml",
     "build": "tsc && vite build",
-    "preview": "vite preview",
+    "build:bin": "cmd /c build.bat",
+    "build:desktop": "tauri build --no-bundle",
     "test": "vitest run",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "test:all": "vitest run && cargo test --manifest-path src-tauri/Cargo.toml",
+    "preview": "vite preview",
     "tauri": "tauri"
   },
   "dependencies": {
