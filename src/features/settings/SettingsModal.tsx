@@ -10,6 +10,11 @@ import {
   Check,
   Plus,
   Trash2,
+  History,
+  AlertTriangle,
+  LogOut,
+  RefreshCw,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import * as api from '../../api/client';
@@ -22,10 +27,11 @@ export const SettingsModal: React.FC = () => {
     setSettingsModalOpen,
     overview,
     openWorkspace,
+    closeWorkspace,
     loadOverview,
   } = useWorkspaceStore();
 
-  const [activeTab, setActiveTab] = useState<'workspace' | 'global' | 'backups' | 'locks'>('workspace');
+  const [activeTab, setActiveTab] = useState<'workspace' | 'metrics' | 'global' | 'backups' | 'danger'>('workspace');
 
   // 工作区设置
   const [workspacePathInput, setWorkspacePathInput] = useState('');
@@ -38,7 +44,6 @@ export const SettingsModal: React.FC = () => {
   // 全局设置
   const [globalConfig, setGlobalConfig] = useState<GlobalConfig>({
     recent_workspaces: [],
-    default_workspace: null,
     editor_command: 'code',
     server_port: 28888,
     theme: 'dark',
@@ -50,12 +55,23 @@ export const SettingsModal: React.FC = () => {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isSwitching, setIsSwitching] = useState(false);
+  const [isReindexing, setIsReindexing] = useState(false);
   const [isCreatingBackup, setIsCreatingBackup] = useState(false);
   const [isPickerOpen, setIsPickerOpen] = useState(false);
+
+  // 统一内部确认弹窗状态 (替换原生 window.confirm)
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    description: string;
+    confirmText: string;
+    danger?: boolean;
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
 
   useEffect(() => {
     if (isSettingsModalOpen) {
       setStatusMsg(null);
+      setConfirmDialog(null);
       setWorkspacePathInput(overview?.workspace_path || '');
       setWorkspaceName(overview?.workspace?.workspace_name || '');
 
@@ -78,12 +94,57 @@ export const SettingsModal: React.FC = () => {
     setStatusMsg(null);
     try {
       const newOverview = await openWorkspace(targetPath);
-      setStatusMsg(`已成功切换工作区: ${targetPath}`);
+      setStatusMsg(`已切换工作区: ${targetPath}`);
       setWorkspaceName(newOverview?.workspace?.workspace_name || '');
     } catch (err: any) {
-      alert(`切换工作区失败: ${api.extractErrorMessage(err)}`);
+      setStatusMsg(`切换工作区失败: ${api.extractErrorMessage(err)}`);
     } finally {
       setIsSwitching(false);
+    }
+  };
+
+  const handleCloseActiveWorkspace = async () => {
+    try {
+      await closeWorkspace();
+      setSettingsModalOpen(false);
+    } catch (err: any) {
+      setStatusMsg(`关闭工作区失败: ${api.extractErrorMessage(err)}`);
+    }
+  };
+
+  const handleReindexWorkspace = async () => {
+    setIsReindexing(true);
+    setStatusMsg(null);
+    try {
+      const res = await api.reindexWorkspace();
+      setStatusMsg(`自愈扫描完成: 扫描 ${res.scanned_count} 个版本，自愈修复 ${res.fixed_nodes} 项`);
+      await loadOverview();
+    } catch (err: any) {
+      setStatusMsg(`自愈失败: ${api.extractErrorMessage(err)}`);
+    } finally {
+      setIsReindexing(false);
+    }
+  };
+
+  const handleRemoveRecent = async (path: string) => {
+    try {
+      const updated = await api.removeRecentWorkspace(path);
+      setGlobalConfig((prev) => ({ ...prev, recent_workspaces: updated }));
+      await loadOverview();
+      setStatusMsg(`已从历史记录移除: ${path}`);
+    } catch (err: any) {
+      setStatusMsg(`移除失败: ${api.extractErrorMessage(err)}`);
+    }
+  };
+
+  const handleCleanInvalidRecent = async () => {
+    try {
+      const updated = await api.removeRecentWorkspace(undefined, true);
+      setGlobalConfig((prev) => ({ ...prev, recent_workspaces: updated }));
+      await loadOverview();
+      setStatusMsg('已清理所有物理失效路径');
+    } catch (err: any) {
+      setStatusMsg(`清理失败: ${api.extractErrorMessage(err)}`);
     }
   };
 
@@ -97,7 +158,23 @@ export const SettingsModal: React.FC = () => {
       setStatusMsg('工作区设置已保存');
       await loadOverview();
     } catch (err: any) {
-      alert(`保存失败: ${api.extractErrorMessage(err)}`);
+      setStatusMsg(`保存失败: ${api.extractErrorMessage(err)}`);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSaveMetricsConfig = async () => {
+    setIsSaving(true);
+    try {
+      await api.updateWorkspaceConfig({
+        workspace_name: workspaceName || undefined,
+        metric_display: metricConfig,
+      });
+      setStatusMsg('展示指标配置已保存');
+      await loadOverview();
+    } catch (err: any) {
+      setStatusMsg(`保存失败: ${api.extractErrorMessage(err)}`);
     } finally {
       setIsSaving(false);
     }
@@ -107,23 +184,30 @@ export const SettingsModal: React.FC = () => {
     setIsSaving(true);
     try {
       await api.updateGlobalConfig(globalConfig);
-      setStatusMsg('全局偏好已保存');
+      setStatusMsg('全局偏好设置已保存');
     } catch (err: any) {
-      alert(`保存失败: ${api.extractErrorMessage(err)}`);
+      setStatusMsg(`保存失败: ${api.extractErrorMessage(err)}`);
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleClearAllLocks = async () => {
-    if (!confirm('确定批量清除全库所有策略的 .lock 锁定文件吗？')) return;
-    try {
-      const count = await api.clearAllLocks();
-      setStatusMsg(`已清除全库 ${count} 个版本的锁定文件`);
-      await loadOverview();
-    } catch (err: any) {
-      alert(`清除失败: ${api.extractErrorMessage(err)}`);
-    }
+  const triggerClearAllLocks = () => {
+    setConfirmDialog({
+      title: '一键清除全库锁定',
+      description: '确定批量清除工作区内所有版本的 .lock 物理锁定文件吗？清除后所有版本将恢复可写与可派生状态。',
+      confirmText: '确认清除全部锁定',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          const count = await api.clearAllLocks();
+          setStatusMsg(`已清除全库 ${count} 个版本的锁定文件`);
+          await loadOverview();
+        } catch (err: any) {
+          setStatusMsg(`清除失败: ${api.extractErrorMessage(err)}`);
+        }
+      },
+    });
   };
 
   const handleCreateBackup = async () => {
@@ -135,26 +219,33 @@ export const SettingsModal: React.FC = () => {
       const updated = await api.listBackups();
       setBackups(updated);
     } catch (err: any) {
-      alert(`备份失败: ${api.extractErrorMessage(err)}`);
+      setStatusMsg(`备份失败: ${api.extractErrorMessage(err)}`);
     } finally {
       setIsCreatingBackup(false);
     }
   };
 
-  const handleRestoreBackup = async (filename: string) => {
-    if (!confirm(`确定要从快照包 "${filename}" 还原吗？未保存的修改将被覆盖！`)) return;
-    try {
-      await api.restoreBackup(filename);
-      setStatusMsg(`已从 ${filename} 还原工作区`);
-      await loadOverview();
-    } catch (err: any) {
-      alert(`还原失败: ${api.extractErrorMessage(err)}`);
-    }
+  const triggerRestoreBackup = (filename: string) => {
+    setConfirmDialog({
+      title: '从快照还原工作区',
+      description: `确定要从快照包 "${filename}" 覆盖还原工作区吗？当前所有未保存修改将被完全覆盖，请谨慎操作。`,
+      confirmText: '确认还原快照',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          await api.restoreBackup(filename);
+          setStatusMsg(`已从 ${filename} 还原工作区`);
+          await loadOverview();
+        } catch (err: any) {
+          setStatusMsg(`还原失败: ${api.extractErrorMessage(err)}`);
+        }
+      },
+    });
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 select-none">
-      <div className="w-full max-w-2xl bg-[#111827] border border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col h-[75vh]">
+      <div className="w-full max-w-2xl bg-[#111827] border border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col h-[80vh] relative">
         {/* 标题栏 */}
         <div className="h-13 bg-[#161f30] border-b border-[#1e293b] px-4 flex items-center justify-between">
           <div className="flex items-center space-x-2 text-slate-100 font-semibold text-sm">
@@ -173,43 +264,58 @@ export const SettingsModal: React.FC = () => {
         <div className="bg-[#0b0f19] border-b border-[#1e293b] px-4 flex space-x-6 text-xs">
           <button
             onClick={() => { setActiveTab('workspace'); setStatusMsg(null); }}
-            className={`py-3 font-medium border-b-2 transition-all ${
+            className={`py-3 font-medium border-b-2 transition-all flex items-center space-x-1.5 ${
               activeTab === 'workspace'
                 ? 'border-emerald-400 text-emerald-300'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            工作区
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span>工作区</span>
+          </button>
+          <button
+            onClick={() => { setActiveTab('metrics'); setStatusMsg(null); }}
+            className={`py-3 font-medium border-b-2 transition-all flex items-center space-x-1.5 ${
+              activeTab === 'metrics'
+                ? 'border-emerald-400 text-emerald-300'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>展示指标</span>
           </button>
           <button
             onClick={() => { setActiveTab('global'); setStatusMsg(null); }}
-            className={`py-3 font-medium border-b-2 transition-all ${
+            className={`py-3 font-medium border-b-2 transition-all flex items-center space-x-1.5 ${
               activeTab === 'global'
                 ? 'border-emerald-400 text-emerald-300'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            偏好设置
+            <Sliders className="w-3.5 h-3.5" />
+            <span>偏好设置</span>
           </button>
           <button
             onClick={() => { setActiveTab('backups'); setStatusMsg(null); }}
-            className={`py-3 font-medium border-b-2 transition-all ${
+            className={`py-3 font-medium border-b-2 transition-all flex items-center space-x-1.5 ${
               activeTab === 'backups'
                 ? 'border-emerald-400 text-emerald-300'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            快照归档
+            <Archive className="w-3.5 h-3.5" />
+            <span>快照归档</span>
           </button>
           <button
-            onClick={() => { setActiveTab('locks'); setStatusMsg(null); }}
-            className={`py-3 font-medium border-b-2 transition-all ${
-              activeTab === 'locks'
-                ? 'border-emerald-400 text-emerald-300'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+            onClick={() => { setActiveTab('danger'); setStatusMsg(null); }}
+            className={`py-3 font-medium border-b-2 transition-all flex items-center space-x-1.5 ${
+              activeTab === 'danger'
+                ? 'border-rose-500 text-rose-400 font-semibold'
+                : 'border-transparent text-slate-400 hover:text-rose-400/80'
             }`}
           >
-            版本锁定
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+            <span>危险区</span>
           </button>
         </div>
 
@@ -225,11 +331,48 @@ export const SettingsModal: React.FC = () => {
           {/* Tab 1: 工作区配置 */}
           {activeTab === 'workspace' && (
             <div className="space-y-5">
+              {/* 当前激活状态与快捷关闭 */}
+              {overview?.active ? (
+                <div className="p-3.5 bg-[#0b0f19] border border-slate-800 rounded-lg flex items-center justify-between">
+                  <div className="space-y-0.5 max-w-[400px]">
+                    <div className="text-[10px] text-slate-400 uppercase font-semibold tracking-wider">当前工作区</div>
+                    <div className="text-slate-200 font-mono text-xs truncate" title={overview.workspace_path || ''}>
+                      {overview.workspace_path}
+                    </div>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <button
+                      type="button"
+                      onClick={handleReindexWorkspace}
+                      disabled={isReindexing}
+                      className="px-2.5 py-1.5 bg-[#182234] hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700/60 rounded flex items-center space-x-1 transition-colors"
+                      title="扫描物理目录并修复索引"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isReindexing ? 'animate-spin text-emerald-400' : ''}`} />
+                      <span>{isReindexing ? '正在重建...' : '重建索引'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCloseActiveWorkspace}
+                      className="px-2.5 py-1.5 bg-slate-800 hover:bg-rose-950/80 text-slate-300 hover:text-rose-300 border border-slate-700 hover:border-rose-800/60 rounded flex items-center space-x-1 transition-colors"
+                      title="关闭当前工作区回到欢迎页"
+                    >
+                      <LogOut className="w-3 h-3 text-rose-400" />
+                      <span>关闭工作区</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-3 bg-[#0b0f19] border border-slate-800 rounded-lg text-slate-400 text-xs">
+                  当前未打开工作区
+                </div>
+              )}
+
               {/* 切换工作区路径 */}
               <div className="space-y-1.5">
                 <label className="text-slate-300 font-semibold flex items-center space-x-1.5">
                   <FolderOpen className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>工作区路径</span>
+                  <span>打开/切换工作区</span>
                 </label>
                 <div className="flex space-x-2 font-mono">
                   <input
@@ -253,7 +396,7 @@ export const SettingsModal: React.FC = () => {
                     disabled={isSwitching || !workspacePathInput.trim()}
                     className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded font-sans font-medium transition-colors"
                   >
-                    {isSwitching ? '正在切换...' : '切换'}
+                    {isSwitching ? '正在切换...' : '打开'}
                   </button>
                 </div>
               </div>
@@ -272,16 +415,85 @@ export const SettingsModal: React.FC = () => {
                   type="text"
                   value={workspaceName}
                   onChange={(e) => setWorkspaceName(e.target.value)}
-                  placeholder="如 CTA_Alpha_Portfolio"
+                  placeholder="工作区名称"
                   className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
                 />
               </div>
 
-              {/* 指标展示配置 */}
-              <div className="space-y-3 pt-3 border-t border-[#1e293b]">
+              {/* 历史工作区管理 */}
+              <div className="space-y-2 pt-3 border-t border-[#1e293b]">
                 <div className="flex items-center justify-between">
                   <label className="text-slate-300 font-semibold flex items-center space-x-1.5">
-                    <Sliders className="w-3.5 h-3.5 text-sky-400" />
+                    <History className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>历史工作区 ({globalConfig.recent_workspaces.length})</span>
+                  </label>
+                  {globalConfig.recent_workspaces.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleCleanInvalidRecent}
+                      className="text-[11px] text-slate-400 hover:text-amber-400 transition-colors"
+                    >
+                      清理失效路径
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-1.5 max-h-40 overflow-y-auto font-mono text-xs pr-1">
+                  {globalConfig.recent_workspaces.map((p) => {
+                    const isCurrent =
+                      p.replace(/\\/g, '/') === (overview?.workspace_path || '').replace(/\\/g, '/');
+                    return (
+                      <div
+                        key={p}
+                        className={`p-2 rounded-lg border flex items-center justify-between transition-colors ${
+                          isCurrent
+                            ? 'bg-emerald-950/50 border-emerald-800/60 text-emerald-300'
+                            : 'bg-[#0b0f19] border-slate-800 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        <span className="truncate flex-1 pr-2" title={p}>
+                          {p}
+                        </span>
+                        <div className="flex items-center space-x-1.5 flex-shrink-0">
+                          {!isCurrent && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setWorkspacePathInput(p);
+                                openWorkspace(p);
+                              }}
+                              className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded text-[11px] font-sans transition-colors"
+                            >
+                              打开
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveRecent(p)}
+                            className="p-1 text-slate-500 hover:text-rose-400 hover:bg-rose-950/60 rounded transition-colors"
+                            title="从历史记录移除"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {globalConfig.recent_workspaces.length === 0 && (
+                    <div className="p-3 text-center text-slate-500 text-[11px]">暂无历史工作区记录</div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Tab 2: 展示指标配置 (独立 Tab) */}
+          {activeTab === 'metrics' && (
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-slate-300 font-semibold flex items-center space-x-1.5">
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-400" />
                     <span>展示指标</span>
                   </label>
                   <button
@@ -291,110 +503,117 @@ export const SettingsModal: React.FC = () => {
                         ...metricConfig,
                         fields: [
                           ...metricConfig.fields,
-                          { key: 'total_return', label: 'Return', format: 'percent' },
+                          { key: '', label: '', format: 'number' },
                         ],
                       });
                     }}
-                    className="flex items-center space-x-1 text-emerald-400 hover:text-emerald-300 font-medium transition-colors"
+                    className="text-xs text-emerald-400 hover:text-emerald-300 flex items-center space-x-1 transition-colors font-medium"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>添加指标</span>
                   </button>
                 </div>
+                <p className="text-[11px] text-slate-400">
+                  配置拓扑卡片展示的关键指标来源及格式。
+                </p>
+              </div>
 
-                <div className="space-y-1">
-                  <span className="text-[11px] text-slate-400">指标文件路径</span>
-                  <input
-                    type="text"
-                    value={metricConfig.source_file}
-                    onChange={(e) =>
-                      setMetricConfig({ ...metricConfig, source_file: e.target.value })
-                    }
-                    placeholder="artifacts/metrics.yaml"
-                    className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
+              {/* 指标文件相对路径 */}
+              <div className="space-y-1">
+                <label className="text-slate-400 text-[11px]">指标文件路径</label>
+                <input
+                  type="text"
+                  value={metricConfig.source_file}
+                  onChange={(e) =>
+                    setMetricConfig({ ...metricConfig, source_file: e.target.value })
+                  }
+                  placeholder="指标文件路径"
+                  className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
+                />
+              </div>
 
-                {/* 字段列表 */}
-                <div className="space-y-2 font-mono text-xs">
-                  {metricConfig.fields.map((field, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center space-x-2 bg-[#0b0f19] p-2 rounded-lg border border-slate-800"
+              {/* 字段列表 */}
+              <div className="space-y-2">
+                {metricConfig.fields.map((field, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center space-x-2 bg-[#0b0f19] p-2 rounded-lg border border-slate-800"
+                  >
+                    <input
+                      type="text"
+                      value={field.key}
+                      onChange={(e) => {
+                        const next = [...metricConfig.fields];
+                        next[idx].key = e.target.value;
+                        setMetricConfig({ ...metricConfig, fields: next });
+                      }}
+                      placeholder="键名"
+                      className="flex-1 bg-[#111827] border border-slate-700/80 rounded px-2.5 py-1 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
+                    />
+                    <input
+                      type="text"
+                      value={field.label}
+                      onChange={(e) => {
+                        const next = [...metricConfig.fields];
+                        next[idx].label = e.target.value;
+                        setMetricConfig({ ...metricConfig, fields: next });
+                      }}
+                      placeholder="标签"
+                      className="flex-1 bg-[#111827] border border-slate-700/80 rounded px-2.5 py-1 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                    />
+                    <select
+                      value={field.format || 'number'}
+                      onChange={(e) => {
+                        const next = [...metricConfig.fields];
+                        next[idx].format = e.target.value;
+                        setMetricConfig({ ...metricConfig, fields: next });
+                      }}
+                      className="bg-[#111827] border border-slate-700/80 rounded px-2 py-1 text-xs text-slate-300 focus:outline-none focus:border-emerald-500"
                     >
-                      <input
-                        type="text"
-                        value={field.key}
-                        onChange={(e) => {
-                          const next = [...metricConfig.fields];
-                          next[idx].key = e.target.value;
-                          setMetricConfig({ ...metricConfig, fields: next });
-                        }}
-                        placeholder="键名 (如 sharpe)"
-                        className="flex-1 bg-[#111827] border border-slate-700/80 rounded px-2.5 py-1 text-slate-100"
-                      />
-                      <input
-                        type="text"
-                        value={field.label}
-                        onChange={(e) => {
-                          const next = [...metricConfig.fields];
-                          next[idx].label = e.target.value;
-                          setMetricConfig({ ...metricConfig, fields: next });
-                        }}
-                        placeholder="标签 (如 Sharpe)"
-                        className="flex-1 bg-[#111827] border border-slate-700/80 rounded px-2.5 py-1 text-slate-100"
-                      />
-                      <select
-                        value={field.format || ''}
-                        onChange={(e) => {
-                          const next = [...metricConfig.fields];
-                          next[idx].format = e.target.value || undefined;
-                          setMetricConfig({ ...metricConfig, fields: next });
-                        }}
-                        className="bg-[#111827] border border-slate-700/80 rounded px-2 py-1 text-slate-200"
-                      >
-                        <option value="">数值</option>
-                        <option value="percent">百分比</option>
-                        <option value="currency">金额</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = metricConfig.fields.filter((_, i) => i !== idx);
-                          setMetricConfig({ ...metricConfig, fields: next });
-                        }}
-                        className="p-1 text-slate-500 hover:text-rose-400 transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
+                      <option value="number">数值</option>
+                      <option value="percent">百分比</option>
+                      <option value="currency">金额</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = metricConfig.fields.filter((_, i) => i !== idx);
+                        setMetricConfig({ ...metricConfig, fields: next });
+                      }}
+                      className="p-1 text-slate-500 hover:text-rose-400 hover:bg-rose-950/60 rounded transition-colors"
+                      title="删除字段"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+                {metricConfig.fields.length === 0 && (
+                  <div className="p-4 text-center text-slate-500 bg-[#0b0f19] rounded-lg border border-slate-850">
+                    暂未配置展示指标字段
+                  </div>
+                )}
               </div>
             </div>
           )}
 
-          {/* Tab 2: 全局偏好配置 */}
+          {/* Tab 3: 全局偏好配置 */}
           {activeTab === 'global' && (
             <div className="space-y-4">
               <div className="space-y-1.5">
-                <label className="text-slate-300 font-semibold">外部编辑器指令</label>
+                <label className="text-slate-300 font-semibold">外部编辑器命令</label>
                 <input
                   type="text"
                   value={globalConfig.editor_command}
                   onChange={(e) =>
                     setGlobalConfig({ ...globalConfig, editor_command: e.target.value })
                   }
-                  placeholder="code"
+                  placeholder="编辑器启动命令"
                   className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
                 />
-                <p className="text-[11px] text-slate-500">
-                  IDE 唤起指令 (如 code, pycharm)。
-                </p>
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-slate-300 font-semibold">REST 服务端口</label>
+                <label className="text-slate-300 font-semibold">服务端口</label>
                 <input
                   type="number"
                   value={globalConfig.server_port}
@@ -407,10 +626,23 @@ export const SettingsModal: React.FC = () => {
                   className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
                 />
               </div>
+
+              <div className="space-y-1.5">
+                <label className="text-slate-300 font-semibold">界面主题</label>
+                <select
+                  value={globalConfig.theme}
+                  onChange={(e) =>
+                    setGlobalConfig({ ...globalConfig, theme: e.target.value })
+                  }
+                  className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="dark">Dark Industrial (暗黑工业)</option>
+                </select>
+              </div>
             </div>
           )}
 
-          {/* Tab 3: 灾备归档 */}
+          {/* Tab 4: 灾备归档 */}
           {activeTab === 'backups' && (
             <div className="space-y-4">
               <div className="p-4 bg-[#0b0f19] border border-slate-800 rounded-lg space-y-3">
@@ -420,8 +652,8 @@ export const SettingsModal: React.FC = () => {
                     type="text"
                     value={backupNote}
                     onChange={(e) => setBackupNote(e.target.value)}
-                    placeholder="备注 (可选)"
-                    className="flex-1 bg-[#111827] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                    placeholder="备份备注"
+                    className="flex-1 bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
                   />
                   <button
                     onClick={handleCreateBackup}
@@ -457,7 +689,7 @@ export const SettingsModal: React.FC = () => {
                       </div>
 
                       <button
-                        onClick={() => handleRestoreBackup(b.filename)}
+                        onClick={() => triggerRestoreBackup(b.filename)}
                         className="flex items-center space-x-1 px-3 py-1.5 bg-[#182234] hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700/60 rounded-md font-sans font-medium transition-colors"
                       >
                         <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
@@ -473,24 +705,30 @@ export const SettingsModal: React.FC = () => {
             </div>
           )}
 
-          {/* Tab 4: 锁定管理 */}
-          {activeTab === 'locks' && (
+          {/* Tab 5: 危险区 (Danger Zone) */}
+          {activeTab === 'danger' && (
             <div className="space-y-4">
-              <div className="p-4 bg-[#0b0f19] border border-slate-800 rounded-lg space-y-3">
-                <div>
-                  <h4 className="font-semibold text-slate-100 mb-1">版本锁定</h4>
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    锁定版本受写保护，禁止修改、覆盖或删除。
-                  </p>
+              <div className="border border-rose-900/60 bg-rose-950/20 rounded-xl p-4 space-y-4">
+                <div className="flex items-center space-x-2 text-rose-400 font-semibold text-xs border-b border-rose-900/40 pb-2">
+                  <AlertTriangle className="w-4 h-4" />
+                  <span>危险操作区 (Danger Zone)</span>
                 </div>
 
-                <div className="pt-1">
+                {/* 一键清除全库锁定 */}
+                <div className="flex items-center justify-between pt-1">
+                  <div className="space-y-0.5 max-w-[360px]">
+                    <div className="text-slate-200 font-medium">清除全库版本锁定</div>
+                    <div className="text-slate-400 text-[11px]">
+                      批量删除工作区内所有版本的 .lock 物理锁定文件，恢复全部版本的可写状态。
+                    </div>
+                  </div>
                   <button
-                    onClick={handleClearAllLocks}
-                    className="flex items-center space-x-2 px-4 py-2 bg-amber-950/60 hover:bg-amber-900/80 text-amber-300 border border-amber-800/80 rounded-lg font-medium transition-colors active:scale-[0.98]"
+                    type="button"
+                    onClick={triggerClearAllLocks}
+                    className="flex items-center space-x-1.5 px-3 py-1.5 bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800/80 rounded-lg font-medium transition-colors active:scale-[0.98] flex-shrink-0"
                   >
-                    <Unlock className="w-4 h-4 text-amber-400" />
-                    <span>一键清除全部锁定</span>
+                    <Unlock className="w-3.5 h-3.5" />
+                    <span>清除全库锁定</span>
                   </button>
                 </div>
               </div>
@@ -515,6 +753,15 @@ export const SettingsModal: React.FC = () => {
               {isSaving ? '正在保存...' : '保存工作区设置'}
             </button>
           )}
+          {activeTab === 'metrics' && (
+            <button
+              onClick={handleSaveMetricsConfig}
+              disabled={isSaving}
+              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
+            >
+              {isSaving ? '正在保存...' : '保存指标设置'}
+            </button>
+          )}
           {activeTab === 'global' && (
             <button
               onClick={handleSaveGlobalConfig}
@@ -525,8 +772,45 @@ export const SettingsModal: React.FC = () => {
             </button>
           )}
         </div>
+
+        {/* 内部高品质暗黑确认弹窗 */}
+        {confirmDialog && (
+          <div className="absolute inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 z-50 animate-in fade-in duration-150">
+            <div className="w-full max-w-md bg-[#161f30] border border-rose-900/80 rounded-xl shadow-2xl p-5 space-y-4">
+              <div className="flex items-start space-x-3">
+                <div className="p-2 bg-rose-950/80 border border-rose-800/80 rounded-lg text-rose-400 flex-shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="font-semibold text-slate-100 text-sm">{confirmDialog.title}</h4>
+                  <p className="text-slate-400 text-xs leading-relaxed">{confirmDialog.description}</p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDialog(null)}
+                  className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-xs font-medium transition-colors"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const action = confirmDialog.onConfirm;
+                    setConfirmDialog(null);
+                    await action();
+                  }}
+                  className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded text-xs font-medium transition-colors shadow-sm active:scale-[0.98]"
+                >
+                  {confirmDialog.confirmText}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
 };
-

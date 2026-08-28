@@ -16,11 +16,16 @@ pub fn create_router(app_state: Arc<AppState>) -> Router {
         .allow_headers(Any);
 
     Router::new()
+        // 0. 系统健康检测
+        .route("/api/v1/health", get(health_check))
         // 1. 工作区与拓扑资源
-        .route("/api/v1/workspace", get(get_workspace_overview))
-        .route("/api/v1/workspace", put(open_workspace))
+        .route("/api/v1/workspace", get(get_workspace_overview).put(open_workspace))
+        .route("/api/v1/workspace/close", post(close_workspace))
         .route("/api/v1/workspace/reindex", post(reindex_workspace))
-        .route("/api/v1/workspace/recent", get(get_recent_workspaces))
+        .route(
+            "/api/v1/workspace/recent",
+            get(get_recent_workspaces).delete(delete_recent_workspaces),
+        )
         // 2. 分支指针资源
         .route("/api/v1/branches", get(get_branches))
         .route("/api/v1/branches", post(create_branch))

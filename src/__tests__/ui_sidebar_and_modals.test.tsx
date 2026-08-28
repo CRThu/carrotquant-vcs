@@ -151,12 +151,12 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
       });
 
       render(<EvolveModal />);
-      expect(screen.getByText('新建策略版本')).toBeInTheDocument();
+      expect(screen.getByText('新建版本')).toBeInTheDocument();
 
-      const nameInput = screen.getByPlaceholderText(/如 rsi_filter/i);
+      const nameInput = screen.getByPlaceholderText('版本名称');
       fireEvent.change(nameInput, { target: { value: 'rsi_filter' } });
 
-      const titleInput = screen.getByPlaceholderText(/如 引入 RSI 震荡过滤增强/i);
+      const titleInput = screen.getByPlaceholderText('策略标题');
       fireEvent.change(titleInput, { target: { value: 'RSI 过滤增强' } });
 
       const submitBtn = screen.getByRole('button', { name: /创建版本/i });

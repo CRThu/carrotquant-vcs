@@ -99,7 +99,7 @@ describe('UI: VersionDetailSidebar Actions & Tags & Metadata', () => {
     const addTagBtn = screen.getByText('添加');
     fireEvent.click(addTagBtn);
 
-    const tagInput = screen.getByPlaceholderText('标签名称，如 prod...');
+    const tagInput = screen.getByPlaceholderText('标签名称');
     fireEvent.change(tagInput, { target: { value: 'best_model' } });
 
     const confirmBtn = screen.getByText('确认');

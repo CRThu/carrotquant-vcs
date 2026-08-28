@@ -50,6 +50,13 @@ pub async fn open_workspace(
     })))
 }
 
+pub async fn close_workspace(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<WorkspaceOverview>, VcsError> {
+    let overview = state.ws_mgr.close_workspace()?;
+    Ok(Json(overview))
+}
+
 pub async fn reindex_workspace(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<ReindexResponse>, VcsError> {
@@ -62,6 +69,30 @@ pub async fn get_recent_workspaces(
 ) -> Result<Json<Vec<String>>, VcsError> {
     let cfg = WorkspaceManager::load_global_config().unwrap_or_default();
     Ok(Json(cfg.recent_workspaces))
+}
+
+#[derive(Deserialize, Default)]
+pub struct DeleteRecentWorkspacesQuery {
+    pub path: Option<String>,
+    pub clean_invalid: Option<bool>,
+}
+
+pub async fn delete_recent_workspaces(
+    State(_state): State<Arc<AppState>>,
+    Query(params): Query<DeleteRecentWorkspacesQuery>,
+) -> Result<Json<Vec<String>>, VcsError> {
+    let updated = WorkspaceManager::remove_recent_workspace(
+        params.path.as_deref(),
+        params.clean_invalid.unwrap_or(false),
+    )?;
+    Ok(Json(updated))
+}
+
+pub async fn health_check() -> Json<serde_json::Value> {
+    Json(json!({
+        "status": "ok",
+        "version": env!("CARGO_PKG_VERSION"),
+    }))
 }
 
 // ---------------- 2. 分支指针资源 ----------------
@@ -226,14 +257,26 @@ pub async fn create_version(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<CreateVersionRequest>,
 ) -> Result<Json<VersionDetail>, VcsError> {
-    file_ops::validate_version_name(&payload.name)?;
-
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
     let mut index = state.ws_mgr.index_manager.read_index(&ws_path)?;
 
     let next_id = state.ws_mgr.index_manager.allocate_next_version_id(&ws_path, &mut index);
-    let new_ver_id = format!("v{}_{}", next_id, payload.name);
+    let raw_name = payload.name.trim();
+    let final_name = if raw_name.is_empty() {
+        format!("v{}", next_id)
+    } else {
+        file_ops::validate_version_name(raw_name)?;
+        raw_name.to_string()
+    };
+
+    let new_ver_id = format!("v{}_{}", next_id, final_name);
     let target_dir = ws_path.join(&new_ver_id);
+
+    let final_title = if payload.title.trim().is_empty() {
+        format!("未命名版本v{}", next_id)
+    } else {
+        payload.title.trim().to_string()
+    };
 
     let ignore_rules = file_ops::load_vcsignore(&ws_path);
 
@@ -248,7 +291,7 @@ pub async fn create_version(
     };
 
     if payload.is_empty || parents.is_empty() {
-        file_ops::create_version_skeleton(&target_dir, &payload.title, &payload.summary)?;
+        file_ops::create_version_skeleton(&target_dir, &final_title, &payload.summary)?;
     } else {
         let parent_dir = ws_path.join(&parents[0]);
         file_ops::clone_version_dir(&parent_dir, &target_dir, &ignore_rules)?;
@@ -257,7 +300,7 @@ pub async fn create_version(
     let meta = VersionMeta {
         parents,
         branch: payload.branch.clone(),
-        title: payload.title,
+        title: final_title,
         created_at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
         summary: payload.summary,
     };
@@ -277,7 +320,6 @@ pub async fn merge_versions(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<MergeVersionRequest>,
 ) -> Result<Json<VersionDetail>, VcsError> {
-    file_ops::validate_version_name(&payload.name)?;
     if payload.parents.len() < 2 {
         return Err(VcsError::InvalidOperation("Merge 操作至少需要选择 2 个父版本".to_string()));
     }
@@ -295,8 +337,22 @@ pub async fn merge_versions(
     let _ = BackupEngine::create_backup(&ws_path, &index.workspace_name, Some("合并前自动快照"));
 
     let next_id = state.ws_mgr.index_manager.allocate_next_version_id(&ws_path, &mut index);
-    let new_ver_id = format!("v{}_{}", next_id, payload.name);
+    let raw_name = payload.name.trim();
+    let final_name = if raw_name.is_empty() {
+        format!("merge_v{}", next_id)
+    } else {
+        file_ops::validate_version_name(raw_name)?;
+        raw_name.to_string()
+    };
+
+    let new_ver_id = format!("v{}_{}", next_id, final_name);
     let target_dir = ws_path.join(&new_ver_id);
+
+    let final_title = if payload.title.trim().is_empty() {
+        format!("未命名版本v{}", next_id)
+    } else {
+        payload.title.trim().to_string()
+    };
 
     let ignore_rules = file_ops::load_vcsignore(&ws_path);
 
@@ -305,16 +361,16 @@ pub async fn merge_versions(
         if seed_dir.is_dir() {
             file_ops::clone_version_dir(&seed_dir, &target_dir, &ignore_rules)?;
         } else {
-            file_ops::create_version_skeleton(&target_dir, &payload.title, &payload.summary)?;
+            file_ops::create_version_skeleton(&target_dir, &final_title, &payload.summary)?;
         }
     } else {
-        file_ops::create_version_skeleton(&target_dir, &payload.title, &payload.summary)?;
+        file_ops::create_version_skeleton(&target_dir, &final_title, &payload.summary)?;
     }
 
     let meta = VersionMeta {
         parents: payload.parents,
         branch: payload.branch.clone(),
-        title: payload.title,
+        title: final_title,
         created_at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
         summary: payload.summary,
     };
@@ -681,9 +737,6 @@ pub async fn update_global_config_endpoint(
     }
     if let Some(th) = payload.theme {
         cfg.theme = th;
-    }
-    if let Some(def_ws) = payload.default_workspace {
-        cfg.default_workspace = Some(def_ws);
     }
 
     WorkspaceManager::save_global_config(&cfg)?;

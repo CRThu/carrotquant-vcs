@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Folder, FolderOpen, History, ArrowRight } from 'lucide-react';
+import { Folder, FolderOpen, History, ArrowRight, X } from 'lucide-react';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import { DirectoryPickerModal } from '../features/modals/DirectoryPickerModal';
 
 export const EmptyState: React.FC = () => {
-  const { overview, openWorkspace } = useWorkspaceStore();
+  const { overview, openWorkspace, removeRecentWorkspace } = useWorkspaceStore();
   const [inputPath, setInputPath] = useState('');
   const [isPickerOpen, setIsPickerOpen] = useState(false);
 
@@ -12,6 +12,15 @@ export const EmptyState: React.FC = () => {
     if (path.trim()) {
       openWorkspace(path.trim());
     }
+  };
+
+  const handleRemove = async (e: React.MouseEvent, path: string) => {
+    e.stopPropagation();
+    await removeRecentWorkspace(path);
+  };
+
+  const handleCleanInvalid = async () => {
+    await removeRecentWorkspace(undefined, true);
   };
 
   return (
@@ -23,7 +32,7 @@ export const EmptyState: React.FC = () => {
             <Folder className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-base font-semibold text-slate-100 tracking-tight">打开策略工作区</h2>
+            <h2 className="text-base font-semibold text-slate-100 tracking-tight">打开工作区</h2>
           </div>
         </div>
 
@@ -34,7 +43,7 @@ export const EmptyState: React.FC = () => {
               type="text"
               value={inputPath}
               onChange={(e) => setInputPath(e.target.value)}
-              placeholder="工作区绝对路径，如 D:/Quant_Strategies"
+              placeholder="工作区绝对路径"
               className="flex-1 bg-[#0b0f19] border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500/70 focus:ring-1 focus:ring-emerald-500/30 transition-all placeholder:text-slate-600"
               onKeyDown={(e) => e.key === 'Enter' && handleOpen(inputPath)}
             />
@@ -64,26 +73,50 @@ export const EmptyState: React.FC = () => {
         />
 
         {/* 最近工作区列表 */}
-        {overview?.recent_workspaces && overview.recent_workspaces.length > 0 && (
-          <div className="space-y-2 pt-3 border-t border-[#1e293b]">
-            <div className="flex items-center space-x-1.5 text-xs text-slate-400 font-medium">
+        <div className="space-y-2 pt-3 border-t border-[#1e293b]">
+          <div className="flex items-center justify-between text-xs text-slate-400 font-medium">
+            <div className="flex items-center space-x-1.5">
               <History className="w-3.5 h-3.5 text-slate-500" />
               <span>最近工作区</span>
             </div>
+            {overview?.recent_workspaces && overview.recent_workspaces.length > 0 && (
+              <button
+                onClick={handleCleanInvalid}
+                className="text-[11px] text-slate-500 hover:text-amber-400 transition-colors"
+                title="清除不存在的物理路径"
+              >
+                清理失效路径
+              </button>
+            )}
+          </div>
+          {overview?.recent_workspaces && overview.recent_workspaces.length > 0 ? (
             <div className="space-y-1.5 max-h-48 overflow-y-auto font-mono text-xs pr-1">
               {overview.recent_workspaces.map((p) => (
-                <button
+                <div
                   key={p}
                   onClick={() => handleOpen(p)}
-                  className="w-full text-left px-3 py-2 bg-[#0b0f19] hover:bg-slate-800/80 border border-slate-800/80 hover:border-slate-700 rounded-lg truncate text-slate-300 hover:text-white transition-colors flex items-center justify-between group"
+                  className="w-full text-left px-3 py-2 bg-[#0b0f19] hover:bg-slate-800/80 border border-slate-800/80 hover:border-slate-700 rounded-lg truncate text-slate-300 hover:text-white transition-colors flex items-center justify-between group cursor-pointer"
                 >
-                  <span className="truncate">{p}</span>
-                  <FolderOpen className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400 ml-2 flex-shrink-0 transition-colors" />
-                </button>
+                  <span className="truncate flex-1 pr-2">{p}</span>
+                  <div className="flex items-center space-x-1.5 flex-shrink-0">
+                    <button
+                      onClick={(e) => handleRemove(e, p)}
+                      className="opacity-0 group-hover:opacity-100 p-1 text-slate-500 hover:text-rose-400 hover:bg-rose-950/60 rounded transition-all"
+                      title="从历史记录移除"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                    <FolderOpen className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400 transition-colors" />
+                  </div>
+                </div>
               ))}
             </div>
-          </div>
-        )}
+          ) : (
+            <div className="py-2.5 text-center text-slate-500 font-sans text-xs bg-[#0b0f19] rounded-lg border border-slate-800/60">
+              暂无历史工作区
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

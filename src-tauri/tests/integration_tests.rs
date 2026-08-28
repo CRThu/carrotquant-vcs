@@ -11,20 +11,28 @@ use carrotquant_vcs_lib::api::AppState;
 use carrotquant_vcs_lib::api::create_router;
 use carrotquant_vcs_lib::core::workspace::WorkspaceManager;
 
-async fn setup_test_app() -> (axum::Router, tempfile::TempDir) {
+use std::sync::Mutex;
+static TEST_MUTEX: Mutex<()> = Mutex::new(());
+
+async fn setup_test_app() -> (axum::Router, tempfile::TempDir, std::sync::MutexGuard<'static, ()>) {
+    let guard = TEST_MUTEX.lock().unwrap();
     let tmp = tempdir().unwrap();
+    // 环境变量隔离测试配置，确保不会污染宿主机 ~/.carrotquant/vcs/config.yaml
+    let test_config_path = tmp.path().join("test_config.yaml");
+    std::env::set_var("CARROTQUANT_VCS_CONFIG_PATH", test_config_path.to_str().unwrap());
+
     let ws_mgr = Arc::new(WorkspaceManager::new());
     // 打开测试工作区
     ws_mgr.open_workspace(tmp.path()).unwrap();
 
     let state = Arc::new(AppState { ws_mgr });
     let app = create_router(state);
-    (app, tmp)
+    (app, tmp, guard)
 }
 
 #[tokio::test]
 async fn test_api_workspace_and_branches_flow() {
-    let (app, _tmp) = setup_test_app().await;
+    let (app, _tmp, _guard) = setup_test_app().await;
 
     // 1. GET /api/v1/workspace
     let req = Request::builder()
@@ -145,11 +153,61 @@ async fn test_api_workspace_and_branches_flow() {
     assert_eq!(diff["base_version"], "v1_base");
     assert_eq!(diff["target_version"], "v4_combo");
     assert!(diff["file_diff"].is_object());
+
+    // 7. POST /api/v1/versions (留空名称与标题自动 Fallback 测试)
+    let req = Request::builder()
+        .uri("/api/v1/versions")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "",
+                "branch": "main",
+                "parent": "v4_combo",
+                "is_empty": false,
+                "title": "",
+                "summary": ""
+            })
+            .to_string(),
+        ))
+        .unwrap();
+
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let fallback_ver: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(fallback_ver["id"], "v5_v5");
+    assert_eq!(fallback_ver["meta"]["title"], "未命名版本v5");
+
+    // 8. POST /api/v1/versions/merge (合并模式下留空名称与标题自动 Fallback 测试)
+    let req = Request::builder()
+        .uri("/api/v1/versions/merge")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "",
+                "branch": "main",
+                "parents": ["v4_combo", "v5_v5"],
+                "seed_parent": "v5_v5",
+                "title": "",
+                "summary": ""
+            })
+            .to_string(),
+        ))
+        .unwrap();
+
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let fallback_merge: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(fallback_merge["id"], "v6_merge_v6");
+    assert_eq!(fallback_merge["meta"]["title"], "未命名版本v6");
 }
 
 #[tokio::test]
 async fn test_api_locks_and_trash_and_tags_lifecycle() {
-    let (app, _tmp) = setup_test_app().await;
+    let (app, _tmp, _guard) = setup_test_app().await;
 
     // 1. 创建 v1_test
     let req = Request::builder()
@@ -265,7 +323,7 @@ async fn test_api_locks_and_trash_and_tags_lifecycle() {
 
 #[tokio::test]
 async fn test_api_backups_and_raw_files_and_settings() {
-    let (app, tmp) = setup_test_app().await;
+    let (app, tmp, _guard) = setup_test_app().await;
 
     // 创建策略版本
     let req = Request::builder()
@@ -383,7 +441,7 @@ async fn test_api_backups_and_raw_files_and_settings() {
 
 #[tokio::test]
 async fn test_api_error_responses_and_edge_cases() {
-    let (app, _tmp) = setup_test_app().await;
+    let (app, _tmp, _guard) = setup_test_app().await;
 
     // 1. 查询不存在的版本 -> 404 NOT_FOUND
     let req = Request::builder()
@@ -442,5 +500,118 @@ async fn test_api_error_responses_and_edge_cases() {
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn test_api_health_and_recent_workspaces_management() {
+    let (app, tmp, _guard) = setup_test_app().await;
+
+    // 1. GET /api/v1/health
+    let req = Request::builder()
+        .uri("/api/v1/health")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let val: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(val["status"], "ok");
+
+    // 2. GET /api/v1/workspace/recent
+    let req = Request::builder()
+        .uri("/api/v1/workspace/recent")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let val: Value = serde_json::from_slice(&body).unwrap();
+    assert!(val.as_array().unwrap().len() >= 1);
+
+    // 3. DELETE /api/v1/workspace/recent?path=... (单条删除)
+    let ws_path = tmp.path().to_string_lossy().replace('\\', "/");
+    let req = Request::builder()
+        .uri(format!("/api/v1/workspace/recent?path={}", ws_path))
+        .method("DELETE")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let val: Value = serde_json::from_slice(&body).unwrap();
+    assert!(!val.as_array().unwrap().iter().any(|v| v.as_str() == Some(&ws_path)));
+
+    // 4. DELETE /api/v1/workspace/recent (清空全部)
+    let req = Request::builder()
+        .uri("/api/v1/workspace/recent")
+        .method("DELETE")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let val: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(val.as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn test_api_global_config_full_lifecycle_and_persistence() {
+    let (app, _tmp, _guard) = setup_test_app().await;
+
+    // 1. GET /api/v1/config (读取全部 5 个字段初始状态)
+    let req = Request::builder()
+        .uri("/api/v1/config")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let initial_cfg: Value = serde_json::from_slice(&body).unwrap();
+    assert!(initial_cfg["recent_workspaces"].is_array());
+    assert_eq!(initial_cfg["editor_command"], "code");
+    assert_eq!(initial_cfg["server_port"], 28888);
+    assert_eq!(initial_cfg["theme"], "dark");
+
+    // 2. PUT /api/v1/config (全量更新配置各项)
+    let req = Request::builder()
+        .uri("/api/v1/config")
+        .method("PUT")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "editor_command": "pycharm64.exe",
+                "server_port": 29999,
+                "theme": "light"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 3. GET /api/v1/config (验证更新后的每一项)
+    let req = Request::builder()
+        .uri("/api/v1/config")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let updated_cfg: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(updated_cfg["editor_command"], "pycharm64.exe");
+    assert_eq!(updated_cfg["server_port"], 29999);
+    assert_eq!(updated_cfg["theme"], "light");
+
+    // 4. 物理磁盘真相校验 (从物理 YAML 文件直读反序列化)
+    let config_file_path = std::env::var("CARROTQUANT_VCS_CONFIG_PATH").unwrap();
+    let yaml_raw = std::fs::read_to_string(&config_file_path).unwrap();
+    let disk_cfg: carrotquant_vcs_lib::models::GlobalConfig = serde_yaml::from_str(&yaml_raw).unwrap();
+    assert_eq!(disk_cfg.editor_command, "pycharm64.exe");
+    assert_eq!(disk_cfg.server_port, 29999);
+    assert_eq!(disk_cfg.theme, "light");
 }
 

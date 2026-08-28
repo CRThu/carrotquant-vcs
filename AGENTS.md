@@ -126,12 +126,19 @@ carrotquant-vcs/
 
 统一前缀为 `/api/v1/`：
 
-1. **工作区概览与自愈**：
+1. **工作区概览与健康探针**：
+   - `GET /api/v1/health`：服务健康检测与版本探针
    - `GET /api/v1/workspace`：获取工作区索引与 DAG 图谱
    - `PUT /api/v1/workspace`：打开物理路径
+   - `POST /api/v1/workspace/close`：关闭当前工作区，返回未激活状态概览
    - `POST /api/v1/workspace/reindex`：物理遍历扫描、非标命名自愈与悬空引用清洗
-2. **分支指针**：
-   - `GET / POST / PATCH / DELETE /api/v1/branches`
+   - `GET /api/v1/workspace/recent`：获取最近打开的工作区列表
+   - `DELETE /api/v1/workspace/recent`：单条移除 (`?path=...`)、清理失效路径 (`?clean_invalid=true`) 或清空历史记录
+2. **分支管理**：
+   - `GET /api/v1/branches`：获取分支字典与指针
+   - `POST /api/v1/branches`：新建分支
+   - `PATCH /api/v1/branches/:name`：重命名分支
+   - `DELETE /api/v1/branches/:name`：删除分支
 3. **策略版本**：
    - `GET /api/v1/versions`：获取版本列表（支持 `?branch=...` 过滤）
    - `POST /api/v1/versions`：新建策略版本（名称格式 `^[a-zA-Z0-9_-]+$`）
@@ -145,12 +152,22 @@ carrotquant-vcs/
    - `GET /api/v1/versions/:id/files/content?path=...`：文本读取
    - `GET /api/v1/versions/:id/files/raw?path=artifacts/curve.png`：二进制直出
 6. **物理锁定**：
-   - `POST / DELETE /api/v1/versions/:id/lock`
+   - `POST /api/v1/versions/:id/lock`：锁定指定版本
+   - `DELETE /api/v1/versions/:id/lock`：解锁指定版本
    - `DELETE /api/v1/locks`：全局批量清除所有 `.lock`
 7. **回收站与灾备**：
-   - `GET / POST / DELETE /api/v1/trash`
-   - `GET / POST /api/v1/backups`
-8. **系统交互与原生对话框**：
+   - `GET /api/v1/trash`：获取回收站列表
+   - `POST /api/v1/trash/:id/restore`：还原已删除版本
+   - `DELETE /api/v1/trash`：彻底清空回收站
+   - `GET /api/v1/backups`：获取备份列表
+   - `POST /api/v1/backups`：创建全库备份
+   - `POST /api/v1/backups/:filename/restore`：还原备份
+8. **全局与工作区配置**：
+   - `GET /api/v1/config`：读取全局配置（编辑器、端口、主题及默认工作区）
+   - `PUT /api/v1/config`：更新全局配置
+   - `GET /api/v1/workspace/config`：读取工作区指标展示字段配置
+   - `PATCH /api/v1/workspace/config`：更新工作区指标展示字段配置
+9. **系统交互与原生对话框**：
    - `POST /api/v1/system/open`：唤起外部 IDE 或资源管理器
    - `POST /api/v1/system/pick-directory`：唤起原生 Win32 COM `IFileOpenDialog` (OFD) 目录选择框
 
@@ -187,12 +204,13 @@ bun run build
 ## 六、 给后续 Agent 的开发与 UI/UX 准则
 
 1. **修改代码前**：先通读相关模块与已有测试用例，严格遵循最小可行改动原则，禁止引入多余抽象别名。
-2. **UI/UX 与文案规范 (零 AI 味道与极致精炼)**：
-   - **文案保持极简、概要、精准、专业、高信息密度**（参考 Linear / VS Code 设计规范）；
-   - **严禁重复的微操作提示**：严禁在文件/目录列表每一项右侧重复堆砌如“双击进入”等视觉噪音提示；
-   - **严禁主标签带括号注解**：Label 必须直接、精简，严禁写成如“工作区名称（顶栏展示别名）”或“指标来源文件 (策略根目录下相对路径)”，统一精炼为“工作区名称”、“指标文件路径”等；
-   - **严禁冗余长副标题与说教文本**：模态弹窗与卡片去除“浏览并指定包含策略演进版本的目标物理文件夹”等啰嗦说明，仅保留清晰标题与极简表单；
-   - **动作按钮精炼利落**：统一采用短动词（如“确认选择”、“清空回收站”、“一键清除全部锁定”、“设为当前”、“新建版本”等），严禁夸张浮夸词汇；
+2. **UI/UX 与布局设计原则 (Core Design Principles)**：
+   - **会话解耦与幂等可逆 (Session Lifecycle & Reversibility)**：全局宿主与项目上下文物理隔离，冷启动保持纯净空态；任何进入操作必有对等、非破坏性的无损退出通道。
+   - **信息分层与动线收敛 (Progressive Disclosure & Frequency Hierarchy)**：顶层仅暴露高频核心动线；低频维护与运维操作收敛至次级专有容器，杜绝平铺冗余与视觉噪音。
+   - **职责正交与危险分级 (Orthogonal Separation & Danger Zoning)**：复合面板按领域严格正交划分；高危破坏性操作建立物理与视觉隔离区 (Danger Zone)，配合确定性双向反馈。
+   - **零阻断与自洽体验 (Zero Disruption & In-App Cohesion)**：严禁调用破坏视觉与流程上下文的原生阻塞式弹窗 (`alert`/`confirm`)，全量采用自洽的暗黑工业风内置反馈组件。
+   - **即时直达与非侵入避让 (Instant Access & Non-Intrusive Guidance)**：检索提供即时流式匹配与直达定位；辅助提示与快捷键徽标动态自愈避让，保证核心输入区零空间挤占。
+   - **中立抽象与极致精炼 (Domain-Neutral & Concise Lexicon)**：拒绝 AI 原型感与解释性废话（零括号注解、零举例、短动词驱动）；统一采用中立抽象术语，严禁业务特定硬编码。
 3. **添加新特性后**：同步补齐 `tests/unit_tests.rs` 或 `tests/integration_tests.rs` 以及前端 Vitest 单元测试，并同步更新 `README.md` 与 `AGENTS.md`。
 4. **Python 脚本依赖**：严禁使用 `pip install`，统一使用 `uv` 工具链。
 5. **Git 提交限制**：严禁自动未经允许执行 `git add` / `git commit` / `git push`。

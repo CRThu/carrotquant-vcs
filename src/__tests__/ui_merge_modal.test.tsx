@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MergeModal } from '../features/modals/MergeModal';
+import { EvolveModal } from '../features/modals/EvolveModal';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import * as api from '../api/client';
 
@@ -26,43 +26,50 @@ const mockOverview = {
   dag: null,
 };
 
-describe('UI: MergeModal Component', () => {
+describe('UI: Unified Version Creation & Multi-Parent Merge (EvolveModal)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useWorkspaceStore.setState({
       overview: mockOverview as any,
-      isMergeModalOpen: true,
+      isEvolveModalOpen: true,
       selectedVersionId: 'v2',
     });
   });
 
-  it('renders merge modal header and allows toggling parent versions', () => {
-    render(<MergeModal />);
+  it('renders unified modal, toggles parent versions into merge mode', () => {
+    render(<EvolveModal />);
 
-    expect(screen.getByText('分支合并')).toBeInTheDocument();
+    expect(screen.getByText('新建版本')).toBeInTheDocument();
     expect(screen.getAllByText('v2').length).toBeGreaterThan(0);
     expect(screen.getAllByText('v3').length).toBeGreaterThan(0);
 
-    // Toggle parent v3
-    const v3Elements = screen.getAllByText('v3');
-    fireEvent.click(v3Elements[0]);
-    expect(screen.getByText('创建合并版本')).toBeInTheDocument();
+    // Toggle parent v3 to make it a multi-parent merge (v2 + v3)
+    const v3Btn = screen.getByRole('button', { name: /v3/i });
+    fireEvent.click(v3Btn);
+
+    // 应该自适应进入多父合并模式
+    expect(screen.getByText('分支合并')).toBeInTheDocument();
+    expect(screen.getByText(/代码基础来源/i)).toBeInTheDocument();
   });
 
-  it('validates and submits merge request', async () => {
+  it('validates and submits merge request in multi-parent mode', async () => {
     (api.mergeVersions as any).mockResolvedValueOnce({
-      version_id: 'v4_combo_test',
+      id: 'v4_combo_test',
     });
 
-    render(<MergeModal />);
+    render(<EvolveModal />);
 
-    const nameInput = screen.getByPlaceholderText('如 combo_merge 或 rsi_atr');
+    // Toggle v3 to make it multi-parent
+    const v3Btn = screen.getByRole('button', { name: /v3/i });
+    fireEvent.click(v3Btn);
+
+    const nameInput = screen.getByPlaceholderText('版本名称');
     fireEvent.change(nameInput, { target: { value: 'combo_test' } });
 
-    const titleInput = screen.getByPlaceholderText('如 多分支合并：双均线 + RSI 震荡过滤');
+    const titleInput = screen.getByPlaceholderText('策略标题');
     fireEvent.change(titleInput, { target: { value: '双均线+RSI合并模型' } });
 
-    const submitBtn = screen.getByText('创建合并版本');
+    const submitBtn = screen.getByText('创建版本');
     fireEvent.click(submitBtn);
 
     await waitFor(() => {
@@ -70,17 +77,42 @@ describe('UI: MergeModal Component', () => {
         expect.objectContaining({
           name: 'combo_test',
           title: '双均线+RSI合并模型',
+          parents: expect.arrayContaining(['v2', 'v3']),
         })
       );
     });
   });
 
-  it('closes modal when cancel or close button is clicked', () => {
-    render(<MergeModal />);
+  it('closes modal when cancel button is clicked', () => {
+    render(<EvolveModal />);
 
     const cancelBtn = screen.getByText('取消');
     fireEvent.click(cancelBtn);
 
-    expect(useWorkspaceStore.getState().isMergeModalOpen).toBe(false);
+    expect(useWorkspaceStore.getState().isEvolveModalOpen).toBe(false);
+  });
+
+  it('filters parent versions by search query and supports chips removal', () => {
+    render(<EvolveModal />);
+
+    // 默认当前选中卡片为 v2
+    expect(screen.getByText('当前卡片')).toBeInTheDocument();
+
+    // 搜索 boll
+    const searchInput = screen.getByPlaceholderText('搜索版本或分支...');
+    fireEvent.change(searchInput, { target: { value: 'boll' } });
+
+    expect(screen.getByText('v3')).toBeInTheDocument();
+    expect(screen.queryByText('v1')).not.toBeInTheDocument();
+
+    // 清空搜索输入框
+    fireEvent.change(searchInput, { target: { value: '' } });
+
+    // 测试移除 Chip
+    const removeChipBtn = screen.getByTitle('移除此父版本');
+    fireEvent.click(removeChipBtn);
+
+    expect(screen.getByText(/初始版本（不继承前序代码）/)).toBeInTheDocument();
+    expect(screen.getByText('初始版本')).toBeInTheDocument();
   });
 });

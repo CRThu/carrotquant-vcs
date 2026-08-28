@@ -5,13 +5,11 @@ export function useHotkeys() {
   const {
     isDiffOpen,
     isEvolveModalOpen,
-    isMergeModalOpen,
     isTrashModalOpen,
     isSettingsModalOpen,
     isDeleteModalOpen,
     closeDiff,
     setEvolveModalOpen,
-    setMergeModalOpen,
     setTrashModalOpen,
     setSettingsModalOpen,
     closeDeleteModal,
@@ -35,8 +33,6 @@ export function useHotkeys() {
           closeDiff();
         } else if (isEvolveModalOpen) {
           setEvolveModalOpen(false);
-        } else if (isMergeModalOpen) {
-          setMergeModalOpen(false);
         } else if (isTrashModalOpen) {
           setTrashModalOpen(false);
         } else if (isSettingsModalOpen) {
@@ -54,7 +50,6 @@ export function useHotkeys() {
   }, [
     isDiffOpen,
     isEvolveModalOpen,
-    isMergeModalOpen,
     isTrashModalOpen,
     isSettingsModalOpen,
     isDeleteModalOpen,

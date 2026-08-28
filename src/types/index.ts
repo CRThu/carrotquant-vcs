@@ -121,7 +121,6 @@ export interface BackupItem {
 
 export interface GlobalConfig {
   recent_workspaces: string[];
-  default_workspace: string | null;
   editor_command: string;
   server_port: number;
   theme: string;

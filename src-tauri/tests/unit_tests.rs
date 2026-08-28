@@ -9,6 +9,7 @@ use carrotquant_vcs_lib::core::index_manager::IndexManager;
 use carrotquant_vcs_lib::core::lock_manager;
 use carrotquant_vcs_lib::core::trash_manager::TrashManager;
 use carrotquant_vcs_lib::core::backup_engine::BackupEngine;
+use carrotquant_vcs_lib::core::workspace::WorkspaceManager;
 use carrotquant_vcs_lib::models::{FileChangeStatus, VersionMeta, WorkspaceIndex};
 
 // ==================== 1. DAG 引擎与版本拓扑测试 ====================
@@ -461,5 +462,103 @@ fn test_branch_management_and_tag_operations() {
 
     index.tags.remove("v1.0.0");
     assert!(!index.tags.contains_key("v1.0.0"));
+}
+
+static TEST_CFG_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn test_recent_workspace_add_remove_and_clean() {
+    let _lock = TEST_CFG_MUTEX.lock().unwrap();
+    let tmp = tempdir().unwrap();
+    let test_cfg = tmp.path().join("isolated_config.yaml");
+    std::env::set_var("CARROTQUANT_VCS_CONFIG_PATH", test_cfg.to_str().unwrap());
+
+    // 1. 添加记录
+    let ws1 = tmp.path().join("ws1");
+    let ws2 = tmp.path().join("ws2");
+    fs::create_dir_all(&ws1).unwrap();
+    fs::write(ws1.join("index.yaml"), "workspace_name: ws1").unwrap();
+
+    let ws1_str = ws1.to_string_lossy().replace('\\', "/");
+    let ws2_str = ws2.to_string_lossy().replace('\\', "/");
+
+    WorkspaceManager::add_recent_workspace(&ws1_str).unwrap();
+    WorkspaceManager::add_recent_workspace(&ws2_str).unwrap();
+
+    let cfg = WorkspaceManager::load_global_config().unwrap();
+    assert_eq!(cfg.recent_workspaces.len(), 2);
+    assert_eq!(cfg.recent_workspaces[0], ws2_str);
+
+    // 2. 清理无效路径（ws2 并没有 index.yaml）
+    let cleaned = WorkspaceManager::remove_recent_workspace(None, true).unwrap();
+    assert_eq!(cleaned.len(), 1);
+    assert_eq!(cleaned[0], ws1_str);
+
+    // 3. 精确单条删除 ws1
+    let after_delete = WorkspaceManager::remove_recent_workspace(Some(&ws1_str), false).unwrap();
+    assert_eq!(after_delete.len(), 0);
+
+    // 4. 清理环境变量
+    std::env::remove_var("CARROTQUANT_VCS_CONFIG_PATH");
+}
+
+#[test]
+fn test_global_config_model_and_persistence_fields() {
+    let _lock = TEST_CFG_MUTEX.lock().unwrap();
+    let tmp = tempdir().unwrap();
+    let test_cfg = tmp.path().join("global_config_test.yaml");
+    std::env::set_var("CARROTQUANT_VCS_CONFIG_PATH", test_cfg.to_str().unwrap());
+
+    // 1. 默认值加载
+    let default_cfg = WorkspaceManager::load_global_config().unwrap();
+    assert_eq!(default_cfg.editor_command, "code");
+    assert_eq!(default_cfg.server_port, 28888);
+    assert_eq!(default_cfg.theme, "dark");
+    assert_eq!(default_cfg.recent_workspaces.len(), 0);
+
+    // 2. 修改并持久化
+    let mut custom_cfg = default_cfg;
+    custom_cfg.editor_command = "cursor".to_string();
+    custom_cfg.server_port = 30000;
+    custom_cfg.theme = "light".to_string();
+    custom_cfg.recent_workspaces = vec!["D:/MyStrategies/Main".to_string(), "D:/MyStrategies/Alpha".to_string()];
+
+    WorkspaceManager::save_global_config(&custom_cfg).unwrap();
+
+    // 3. 重新加载并严格对比
+    let loaded = WorkspaceManager::load_global_config().unwrap();
+    assert_eq!(loaded, custom_cfg);
+
+    // 4. 验证磁盘上的 YAML 格式
+    let raw_content = fs::read_to_string(&test_cfg).unwrap();
+    assert!(raw_content.contains("server_port: 30000"));
+    assert!(raw_content.contains("editor_command: cursor"));
+    assert!(raw_content.contains("theme: light"));
+
+    std::env::remove_var("CARROTQUANT_VCS_CONFIG_PATH");
+}
+
+#[test]
+fn test_open_and_close_workspace_flow() {
+    let _lock = TEST_CFG_MUTEX.lock().unwrap();
+    let tmp = tempdir().unwrap();
+    let ws_path = tmp.path().join("my_workspace");
+    fs::create_dir_all(&ws_path).unwrap();
+
+    let ws_mgr = WorkspaceManager::new();
+    // 1. 默认未激活状态
+    let init_overview = ws_mgr.get_overview().unwrap();
+    assert!(!init_overview.active);
+    assert_eq!(init_overview.workspace, None);
+
+    // 2. 打开工作区
+    let open_overview = ws_mgr.open_workspace(&ws_path).unwrap();
+    assert!(open_overview.active);
+    assert!(open_overview.workspace.is_some());
+
+    // 3. 关闭工作区
+    let closed_overview = ws_mgr.close_workspace().unwrap();
+    assert!(!closed_overview.active);
+    assert_eq!(closed_overview.workspace, None);
 }
 

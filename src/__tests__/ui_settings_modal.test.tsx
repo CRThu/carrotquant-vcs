@@ -14,7 +14,6 @@ vi.mock('../api/client', () => ({
   updateWorkspaceConfig: vi.fn().mockResolvedValue({}),
   getGlobalConfig: vi.fn().mockResolvedValue({
     recent_workspaces: [],
-    default_workspace: null,
     editor_command: 'code',
     server_port: 28888,
     theme: 'dark',
@@ -23,13 +22,19 @@ vi.mock('../api/client', () => ({
   listBackups: vi.fn().mockResolvedValue([
     { filename: '20260827_backup.zip', created_at: '2026-08-27 10:00:00', size_bytes: 1024, note: 'Daily backup' },
   ]),
+  removeRecentWorkspace: vi.fn().mockResolvedValue([]),
   createBackup: vi.fn().mockResolvedValue({}),
   restoreBackup: vi.fn().mockResolvedValue({}),
   clearAllLocks: vi.fn().mockResolvedValue(3),
+  reindexWorkspace: vi.fn().mockResolvedValue({
+    scanned_count: 5,
+    fixed_nodes: 1,
+    cleaned_broken_references: [],
+  }),
   extractErrorMessage: vi.fn((err: any) => err?.message || 'Error'),
 }));
 
-describe('UI: SettingsModal Component (Tabs & Actions)', () => {
+describe('UI: SettingsModal Component (5 Tabs & Actions & In-Modal Confirm)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useWorkspaceStore.setState({
@@ -56,15 +61,19 @@ describe('UI: SettingsModal Component (Tabs & Actions)', () => {
     });
   });
 
-  it('switches tabs between Workspace, Global, Backups, and Locks', async () => {
+  it('switches between all 5 tabs: Workspace, Metrics, Global, Backups, and Danger Zone', async () => {
     render(<SettingsModal />);
 
     expect(screen.getByText('设置中心')).toBeInTheDocument();
-    expect(screen.getByText('工作区路径')).toBeInTheDocument();
+    expect(screen.getByText('打开/切换工作区')).toBeInTheDocument();
+
+    // Switch to 展示指标
+    fireEvent.click(screen.getByRole('button', { name: '展示指标' }));
+    expect(screen.getByText('指标文件路径')).toBeInTheDocument();
 
     // Switch to 偏好设置
     fireEvent.click(screen.getByRole('button', { name: '偏好设置' }));
-    expect(screen.getByText('外部编辑器指令')).toBeInTheDocument();
+    expect(screen.getByText('外部编辑器命令')).toBeInTheDocument();
 
     // Switch to 快照归档
     fireEvent.click(screen.getByRole('button', { name: '快照归档' }));
@@ -72,9 +81,10 @@ describe('UI: SettingsModal Component (Tabs & Actions)', () => {
       expect(screen.getByText('20260827_backup.zip')).toBeInTheDocument();
     });
 
-    // Switch to 版本锁定
-    fireEvent.click(screen.getByRole('button', { name: '版本锁定' }));
-    expect(screen.getAllByText('版本锁定').length).toBeGreaterThanOrEqual(1);
+    // Switch to 危险区
+    fireEvent.click(screen.getByRole('button', { name: '危险区' }));
+    expect(screen.getByText('危险操作区 (Danger Zone)')).toBeInTheDocument();
+    expect(screen.getByText('清除全库版本锁定')).toBeInTheDocument();
   });
 
   it('triggers workspace switch and displays feedback message', async () => {
@@ -84,31 +94,55 @@ describe('UI: SettingsModal Component (Tabs & Actions)', () => {
     useWorkspaceStore.setState({ openWorkspace: openWorkspaceSpy });
 
     render(<SettingsModal />);
-    const switchBtn = screen.getByRole('button', { name: '切换' });
+    const switchBtn = screen.getByRole('button', { name: '打开' });
     fireEvent.click(switchBtn);
 
     await waitFor(() => {
       expect(openWorkspaceSpy).toHaveBeenCalledWith('D:/Quant_Strategies');
-      expect(screen.getByText(/已成功切换工作区/)).toBeInTheDocument();
+      expect(screen.getByText(/已切换工作区/)).toBeInTheDocument();
     });
   });
 
-  it('saves workspace configuration changes', async () => {
-    render(<SettingsModal />);
+  it('triggers close workspace from settings modal', async () => {
+    const closeWorkspaceSpy = vi.fn().mockImplementation(async () => {
+      useWorkspaceStore.setState({ isSettingsModalOpen: false });
+    });
+    useWorkspaceStore.setState({ closeWorkspace: closeWorkspaceSpy });
 
-    const saveBtn = screen.getByRole('button', { name: '保存工作区设置' });
-    fireEvent.click(saveBtn);
+    render(<SettingsModal />);
+    const closeWsBtn = screen.getByRole('button', { name: '关闭工作区' });
+    fireEvent.click(closeWsBtn);
+
+    expect(closeWorkspaceSpy).toHaveBeenCalled();
+    expect(useWorkspaceStore.getState().isSettingsModalOpen).toBe(false);
+  });
+
+  it('triggers reindex from settings modal', async () => {
+    render(<SettingsModal />);
+    const reindexBtn = screen.getByRole('button', { name: '重建索引' });
+    fireEvent.click(reindexBtn);
+
+    await waitFor(() => {
+      expect(api.reindexWorkspace).toHaveBeenCalled();
+      expect(screen.getByText(/自愈扫描完成/)).toBeInTheDocument();
+    });
+  });
+
+  it('saves metrics configuration in metrics tab', async () => {
+    render(<SettingsModal />);
+    fireEvent.click(screen.getByRole('button', { name: '展示指标' }));
+
+    const saveMetricsBtn = screen.getByRole('button', { name: '保存指标设置' });
+    fireEvent.click(saveMetricsBtn);
 
     await waitFor(() => {
       expect(api.updateWorkspaceConfig).toHaveBeenCalled();
-      expect(screen.getByText('工作区设置已保存')).toBeInTheDocument();
+      expect(screen.getByText('展示指标配置已保存')).toBeInTheDocument();
     });
   });
 
-  it('saves global configuration changes', async () => {
+  it('saves global configuration changes in global tab', async () => {
     render(<SettingsModal />);
-
-    // Switch to 偏好设置
     fireEvent.click(screen.getByRole('button', { name: '偏好设置' }));
 
     const saveGlobalBtn = screen.getByRole('button', { name: '保存偏好设置' });
@@ -116,18 +150,24 @@ describe('UI: SettingsModal Component (Tabs & Actions)', () => {
 
     await waitFor(() => {
       expect(api.updateGlobalConfig).toHaveBeenCalled();
-      expect(screen.getByText('全局偏好已保存')).toBeInTheDocument();
+      expect(screen.getByText('全局偏好设置已保存')).toBeInTheDocument();
     });
   });
 
-  it('clears all locks when confirmed in Locks tab', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-
+  it('clears all locks with custom internal confirm modal in Danger Zone', async () => {
     render(<SettingsModal />);
-    fireEvent.click(screen.getByRole('button', { name: '版本锁定' }));
+    fireEvent.click(screen.getByRole('button', { name: '危险区' }));
 
-    const clearLocksBtn = screen.getByRole('button', { name: /一键清除全部锁定/ });
+    const clearLocksBtn = screen.getByRole('button', { name: '清除全库锁定' });
     fireEvent.click(clearLocksBtn);
+
+    // 验证内部高品质暗黑确认弹窗弹出
+    expect(screen.getByText('一键清除全库锁定')).toBeInTheDocument();
+    expect(screen.getByText(/确定批量清除工作区内所有版本的 .lock/)).toBeInTheDocument();
+
+    // 点击弹窗内的确认按钮
+    const confirmBtn = screen.getByRole('button', { name: '确认清除全部锁定' });
+    fireEvent.click(confirmBtn);
 
     await waitFor(() => {
       expect(api.clearAllLocks).toHaveBeenCalled();

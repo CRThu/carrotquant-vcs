@@ -131,11 +131,11 @@ export const VersionDetailSidebar: React.FC = () => {
 
       {/* 内容区域 */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs text-slate-300">
-        {/* 策略说明 */}
+        {/* 版本描述 */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-              策略描述
+              版本描述
             </span>
             {!isEditingMeta ? (
               <button
@@ -170,14 +170,14 @@ export const VersionDetailSidebar: React.FC = () => {
                 value={titleInput}
                 onChange={(e) => setTitleInput(e.target.value)}
                 className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-100 focus:outline-none focus:border-emerald-500 font-medium"
-                placeholder="策略标题"
+                placeholder="版本标题"
               />
               <textarea
                 value={summaryInput}
                 onChange={(e) => setSummaryInput(e.target.value)}
                 rows={4}
                 className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 resize-none leading-relaxed font-sans"
-                placeholder="说明参数调整、因子设计或逻辑变更..."
+                placeholder="版本描述..."
               />
             </div>
           ) : (
@@ -259,7 +259,7 @@ export const VersionDetailSidebar: React.FC = () => {
                 type="text"
                 value={newTagInput}
                 onChange={(e) => setNewTagInput(e.target.value)}
-                placeholder="标签名称，如 prod..."
+                placeholder="标签名称"
                 className="flex-1 bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 font-mono"
                 autoFocus
                 onKeyDown={(e) => e.key === 'Enter' && handleAddTag()}
@@ -280,13 +280,12 @@ export const VersionDetailSidebar: React.FC = () => {
           )}
         </div>
 
-        {/* 物理文件列表 */}
+        {/* 文件列表 */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[10px]">
             <span className="font-semibold text-slate-400 uppercase tracking-wider">
-              物理文件 ({files.length})
+              文件列表 ({files.length})
             </span>
-            <span className="text-slate-500">点击比对</span>
           </div>
           <div className="bg-[#0b0f19] border border-[#1e293b] rounded-lg max-h-48 overflow-y-auto divide-y divide-slate-800/60 font-mono text-[11px]">
             {files.map((f) => (

@@ -18,26 +18,19 @@ pub struct WorkspaceManager {
 
 impl WorkspaceManager {
     pub fn new() -> Self {
-        let mgr = Self {
+        Self {
             current_workspace: Arc::new(RwLock::new(None)),
             index_manager: Arc::new(IndexManager::new()),
-        };
-
-        // 尝试从全局配置加载默认工作区
-        if let Ok(config) = Self::load_global_config() {
-            if let Some(def_ws) = config.default_workspace {
-                let p = PathBuf::from(def_ws);
-                if p.is_dir() && p.join("index.yaml").is_file() {
-                    *mgr.current_workspace.write().unwrap() = Some(p);
-                }
-            }
         }
-
-        mgr
     }
 
-    /// 获取全局配置文件路径 (~/.carrotquant/vcs/config.yaml)
+    /// 获取全局配置文件路径 (~/.carrotquant/vcs/config.yaml 或 CARROTQUANT_VCS_CONFIG_PATH 环境变量)
     pub fn get_global_config_path() -> PathBuf {
+        if let Ok(custom) = std::env::var("CARROTQUANT_VCS_CONFIG_PATH") {
+            if !custom.trim().is_empty() {
+                return PathBuf::from(custom.trim());
+            }
+        }
         if let Some(home) = dirs::home_dir() {
             home.join(".carrotquant").join("vcs").join("config.yaml")
         } else {
@@ -70,14 +63,36 @@ impl WorkspaceManager {
     /// 记录最近打开的工作区
     pub fn add_recent_workspace(path_str: &str) -> Result<(), VcsError> {
         let mut config = Self::load_global_config().unwrap_or_default();
-        config.recent_workspaces.retain(|p| p != path_str);
-        config.recent_workspaces.insert(0, path_str.to_string());
+        let normalized = path_str.replace('\\', "/");
+        config.recent_workspaces.retain(|p| p.replace('\\', "/") != normalized);
+        config.recent_workspaces.insert(0, normalized);
         if config.recent_workspaces.len() > 10 {
             config.recent_workspaces.truncate(10);
         }
-        config.default_workspace = Some(path_str.to_string());
         Self::save_global_config(&config)?;
         Ok(())
+    }
+
+    /// 移除指定的最近工作区，或清空全部 / 清理无效物理路径
+    pub fn remove_recent_workspace(
+        path_opt: Option<&str>,
+        clean_invalid: bool,
+    ) -> Result<Vec<String>, VcsError> {
+        let mut config = Self::load_global_config().unwrap_or_default();
+        if let Some(target) = path_opt {
+            let normalized_target = target.replace('\\', "/");
+            config.recent_workspaces.retain(|p| p.replace('\\', "/") != normalized_target);
+        } else if clean_invalid {
+            config.recent_workspaces.retain(|p| {
+                let path = PathBuf::from(p);
+                path.is_dir() && path.join("index.yaml").is_file()
+            });
+        } else {
+            // 清空全部
+            config.recent_workspaces.clear();
+        }
+        Self::save_global_config(&config)?;
+        Ok(config.recent_workspaces)
     }
 
     /// 获取当前活动工作区根路径
@@ -106,6 +121,12 @@ impl WorkspaceManager {
         let _ = Self::add_recent_workspace(&path_str);
 
         *self.current_workspace.write().unwrap() = Some(path_buf);
+        self.get_overview()
+    }
+
+    /// 关闭当前工作区，重置为未激活状态并返回空态概览
+    pub fn close_workspace(&self) -> Result<WorkspaceOverview, VcsError> {
+        *self.current_workspace.write().unwrap() = None;
         self.get_overview()
     }
 

@@ -8,7 +8,6 @@ describe('useHotkeys Hook Suite', () => {
     useWorkspaceStore.setState({
       isDiffOpen: false,
       isEvolveModalOpen: false,
-      isMergeModalOpen: false,
       isTrashModalOpen: false,
       isSettingsModalOpen: false,
       isDeleteModalOpen: false,

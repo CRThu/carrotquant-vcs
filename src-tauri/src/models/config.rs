@@ -5,8 +5,6 @@ use serde::{Deserialize, Serialize};
 pub struct GlobalConfig {
     #[serde(default)]
     pub recent_workspaces: Vec<String>,
-    #[serde(default)]
-    pub default_workspace: Option<String>,
     #[serde(default = "default_editor_command")]
     pub editor_command: String, // e.g. "code", "pycharm64.exe"
     #[serde(default = "default_server_port")]
@@ -31,7 +29,6 @@ impl Default for GlobalConfig {
     fn default() -> Self {
         Self {
             recent_workspaces: Vec::new(),
-            default_workspace: None,
             editor_command: default_editor_command(),
             server_port: default_server_port(),
             theme: default_theme(),
@@ -45,7 +42,6 @@ pub struct UpdateGlobalConfigRequest {
     pub editor_command: Option<String>,
     pub server_port: Option<u16>,
     pub theme: Option<String>,
-    pub default_workspace: Option<String>,
 }
 
 /// 唤起外部工具请求 (POST /api/v1/system/open)

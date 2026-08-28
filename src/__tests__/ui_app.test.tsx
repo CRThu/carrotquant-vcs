@@ -42,7 +42,6 @@ describe('UI: Root App Component', () => {
       selectedVersion: null,
       isDiffOpen: false,
       isEvolveModalOpen: false,
-      isMergeModalOpen: false,
       isTrashModalOpen: false,
       isSettingsModalOpen: false,
       isDeleteModalOpen: false,
@@ -53,7 +52,7 @@ describe('UI: Root App Component', () => {
     vi.mocked(api.getWorkspaceOverview).mockReturnValue(new Promise(() => {}));
     useWorkspaceStore.setState({ isLoading: true, overview: null });
     render(<App />);
-    expect(screen.getByText('正在加载量化工作区...')).toBeInTheDocument();
+    expect(screen.getByText('正在加载工作区...')).toBeInTheDocument();
   });
 
   it('renders EmptyState when workspace is not active', async () => {
@@ -74,7 +73,7 @@ describe('UI: Root App Component', () => {
     vi.mocked(api.getWorkspaceOverview).mockResolvedValue(mockOverview as any);
 
     render(<App />);
-    expect(await screen.findByText('打开策略工作区')).toBeInTheDocument();
+    expect(await screen.findByText('打开工作区')).toBeInTheDocument();
   });
 
   it('renders DagCanvas and VersionDetailSidebar when workspace is active', async () => {

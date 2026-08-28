@@ -32,4 +32,17 @@ describe('Version & Model Validation Tests', () => {
     expect(validateParents(['v1_base', 'v2_rsi'])).toBeNull();
     expect(validateParents(['v1_base', 'v2_rsi', 'v3_atr'])).toBeNull();
   });
+
+  it('should generate valid neutral code pairs with adjective and noun', async () => {
+    const { generateNeutralCode } = await import('../utils/generators');
+    for (let i = 0; i < 50; i++) {
+      const code = generateNeutralCode();
+      expect(code).toMatch(/^[a-z]+_[a-z]+$/);
+      expect(ALIAS_REGEX.test(code)).toBe(true);
+      const parts = code.split('_');
+      expect(parts.length).toBe(2);
+      expect(parts[0].length).toBeGreaterThan(0);
+      expect(parts[1].length).toBeGreaterThan(0);
+    }
+  });
 });

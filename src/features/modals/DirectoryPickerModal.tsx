@@ -165,7 +165,7 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
                   type="text"
                   value={manualInput}
                   onChange={(e) => setManualInput(e.target.value)}
-                  placeholder="输入或粘贴路径，按回车导航..."
+                  placeholder="输入路径..."
                   className="w-full bg-slate-950 border border-slate-700 focus:border-emerald-500/60 focus:ring-1 focus:ring-emerald-500/30 rounded-lg px-3 py-1.5 text-xs text-slate-200 font-mono transition-colors outline-none"
                 />
               </div>

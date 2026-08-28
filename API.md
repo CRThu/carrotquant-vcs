@@ -79,12 +79,17 @@
   ```
 - **响应示例 (200 OK)**：返回最新工作区概览模型。
 
-### 1.3 物理目录扫描与索引自愈 (Reindex)
+### 1.3 关闭当前工作区
+- **方法与路径**：`POST /workspace/close`
+- **说明**：关闭当前打开的工作区会话，重置为未激活状态并返回包含最近历史工作区的空态概览。
+- **响应示例 (200 OK)**：`{ "active": false, "workspace_path": null, "workspace": null, "dag": null, "recent_workspaces": [...] }`
+
+### 1.4 物理目录扫描与索引自愈 (Reindex)
 - **方法与路径**：`POST /workspace/reindex`
-- **说明**：遍历物理磁盘 `strategies/` 文件夹，自动分配自增序号、修复非标命名，并清理无效的悬空引用。
+- **说明**：遍历物理磁盘文件夹，自动分配自增序号、修复非标命名，并清理无效的悬空引用。
 - **响应示例 (200 OK)**：返回自愈重构后的工作区概览。
 
-### 1.4 获取最近打开的工作区
+### 1.5 获取最近打开的工作区
 - **方法与路径**：`GET /workspace/recent`
 - **响应示例 (200 OK)**：
   ```json
@@ -92,6 +97,25 @@
     "D:/Projects/carrotquant-vcs/demo_workspace",
     "D:/Quant_CTA_Strategies"
   ]
+  ```
+
+### 1.6 移除/清理最近工作区记录
+- **方法与路径**：`DELETE /workspace/recent`
+- **查询参数 (Query Params)**：
+  - `path` (可选)：指定要移除的单个工作区绝对物理路径；
+  - `clean_invalid` (可选，布尔值)：设为 `true` 时自动探测并剔除磁盘上已不存在的失效目录；
+  - 若未带任何参数，则清空所有历史工作区列表。
+- **响应示例 (200 OK)**：返回清理后剩余的最近工作区列表。
+
+### 1.7 服务健康检测探针
+- **方法与路径**：`GET /health`
+- **说明**：用于 Vite 前端启动探针、微服务网关存活监测与版本对齐。
+- **响应示例 (200 OK)**：
+  ```json
+  {
+    "status": "ok",
+    "version": "1.0.0"
+  }
   ```
 
 ---
@@ -361,11 +385,32 @@
 
 ## 10. 配置与指标展示 (Config)
 
-### 10.1 全局配置
-- `GET /config`：获取全局编辑器指令与端口设置；
-- `PUT /config`：更新全局配置。
+### 10.1 获取全局系统配置
+- **方法与路径**：`GET /config`
+- **说明**：读取全局持久化配置文件（`~/.carrotquant/vcs/config.yaml`）。
+- **响应示例 (200 OK)**：
+  ```json
+  {
+    "recent_workspaces": ["D:/Projects/carrotquant-vcs/demo_workspace"],
+    "editor_command": "code",
+    "server_port": 28888,
+    "theme": "dark"
+  }
+  ```
 
-### 10.2 工作区指标展示配置
+### 10.2 更新全局系统配置
+- **方法与路径**：`PUT /config`
+- **请求体 (全量或增量可选)**：
+  ```json
+  {
+    "editor_command": "pycharm64.exe",
+    "server_port": 29999,
+    "theme": "dark"
+  }
+  ```
+- **响应示例 (200 OK)**：`{ "success": true }`
+
+### 10.3 工作区指标展示配置
 - `GET /workspace/config`：读取策略卡片指标字段映射；
 - `PATCH /workspace/config`：更新指标展示字段（如夏普比率、最大回撤等）。
 

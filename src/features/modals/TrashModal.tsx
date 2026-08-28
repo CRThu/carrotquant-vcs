@@ -34,7 +34,7 @@ export const TrashModal: React.FC = () => {
   const handleRestore = async (id: string) => {
     try {
       await api.restoreTrash(id);
-      setStatusMsg(`已还原策略版本: ${id}`);
+      setStatusMsg(`已还原版本: ${id}`);
       await fetchTrash();
       await loadOverview();
       await selectVersion(id);
@@ -44,7 +44,7 @@ export const TrashModal: React.FC = () => {
   };
 
   const handlePurge = async () => {
-    if (!confirm('确定彻底清空回收站吗？此操作将永久物理删除所有暂存策略！')) return;
+    if (!confirm('确定彻底清空回收站吗？此操作将永久物理删除所有暂存版本！')) return;
     try {
       await api.purgeTrash();
       setStatusMsg('已彻底清空回收站');
@@ -105,7 +105,7 @@ export const TrashModal: React.FC = () => {
                       )}
                     </div>
                     <div className="text-[11px] text-slate-400 font-sans truncate max-w-xs">
-                      {item.original_meta?.title || '未命名策略'}
+                      {item.original_meta?.title || '未命名版本'}
                     </div>
                     <div className="text-[10px] text-slate-500 font-mono">删除时间: {item.deleted_at}</div>
                   </div>

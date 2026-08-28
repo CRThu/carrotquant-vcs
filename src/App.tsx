@@ -7,7 +7,6 @@ import { DagCanvas } from './features/dag/DagCanvas';
 import { VersionDetailSidebar } from './components/VersionDetailSidebar';
 import { DiffWindow } from './features/diff/DiffWindow';
 import { EvolveModal } from './features/modals/EvolveModal';
-import { MergeModal } from './features/modals/MergeModal';
 import { TrashModal } from './features/modals/TrashModal';
 import { DeleteConfirmModal } from './features/modals/DeleteConfirmModal';
 import { SettingsModal } from './features/settings/SettingsModal';
@@ -34,7 +33,7 @@ export const App: React.FC = () => {
           </>
         ) : isLoading ? (
           <div className="flex-1 flex items-center justify-center text-slate-500 text-xs font-mono">
-            正在加载量化工作区...
+            正在加载工作区...
           </div>
         ) : (
           <EmptyState />
@@ -44,7 +43,6 @@ export const App: React.FC = () => {
       {/* 全局弹窗视窗 */}
       <DiffWindow />
       <EvolveModal />
-      <MergeModal />
       <TrashModal />
       <DeleteConfirmModal />
       <SettingsModal />

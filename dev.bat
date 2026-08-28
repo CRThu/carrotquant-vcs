@@ -55,6 +55,15 @@ echo.
 echo [*] Starting Axum REST Backend in background...
 start "CarrotQuant VCS Backend" cmd /k "cargo run --bin carrotquant-vcs-server --manifest-path ""%SRC_TAURI_DIR%\Cargo.toml"""
 
+echo [*] Waiting for Axum Backend to be ready on port 28888...
+:wait_backend
+curl.exe -s -f http://127.0.0.1:28888/api/v1/health >nul 2>nul
+if %errorlevel% neq 0 (
+    timeout /t 1 /nobreak >nul
+    goto :wait_backend
+)
+echo [*] Axum Backend is live and healthy!
+
 echo [*] Starting Vite Frontend Dev Server [HMR in Browser]...
 echo [*] Press Ctrl+C in this terminal to stop Vite.
 echo ============================================================

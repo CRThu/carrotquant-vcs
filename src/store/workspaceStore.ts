@@ -31,7 +31,6 @@ interface WorkspaceState {
 
   // 弹窗状态
   isEvolveModalOpen: boolean;
-  isMergeModalOpen: boolean;
   isTrashModalOpen: boolean;
   isSettingsModalOpen: boolean;
   isDeleteModalOpen: boolean;
@@ -40,6 +39,8 @@ interface WorkspaceState {
   // Actions
   loadOverview: () => Promise<void>;
   openWorkspace: (path: string) => Promise<WorkspaceOverview>;
+  closeWorkspace: () => Promise<void>;
+  removeRecentWorkspace: (path?: string, cleanInvalid?: boolean) => Promise<void>;
   reindex: () => Promise<void>;
   setSearchQuery: (q: string) => void;
   selectVersion: (id: string | null) => Promise<void>;
@@ -54,7 +55,6 @@ interface WorkspaceState {
 
   // Modal Actions
   setEvolveModalOpen: (open: boolean) => void;
-  setMergeModalOpen: (open: boolean) => void;
   setTrashModalOpen: (open: boolean) => void;
   setSettingsModalOpen: (open: boolean) => void;
   openDeleteModal: (id: string) => void;
@@ -80,7 +80,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   isDiffLoading: false,
 
   isEvolveModalOpen: false,
-  isMergeModalOpen: false,
   isTrashModalOpen: false,
   isSettingsModalOpen: false,
   isDeleteModalOpen: false,
@@ -119,6 +118,44 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       const msg = api.extractErrorMessage(err);
       set({ error: msg, isLoading: false });
       throw new Error(msg);
+    }
+  },
+
+  closeWorkspace: async () => {
+    set({ isLoading: true, error: null });
+    try {
+      resetBranchColorRegistry();
+      const overview = await api.closeWorkspace();
+      set({
+        overview,
+        isLoading: false,
+        selectedVersionId: null,
+        selectedVersion: null,
+        isDiffOpen: false,
+        isEvolveModalOpen: false,
+        isTrashModalOpen: false,
+        isSettingsModalOpen: false,
+        isDeleteModalOpen: false,
+      });
+    } catch (err: any) {
+      set({ error: api.extractErrorMessage(err), isLoading: false });
+    }
+  },
+
+  removeRecentWorkspace: async (path?: string, cleanInvalid?: boolean) => {
+    try {
+      const updated = await api.removeRecentWorkspace(path, cleanInvalid);
+      const currentOverview = get().overview;
+      if (currentOverview) {
+        set({
+          overview: {
+            ...currentOverview,
+            recent_workspaces: updated,
+          },
+        });
+      }
+    } catch (err: any) {
+      set({ error: api.extractErrorMessage(err) });
     }
   },
 
@@ -219,7 +256,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   setEvolveModalOpen: (open: boolean) => set({ isEvolveModalOpen: open }),
-  setMergeModalOpen: (open: boolean) => set({ isMergeModalOpen: open }),
   setTrashModalOpen: (open: boolean) => set({ isTrashModalOpen: open }),
   setSettingsModalOpen: (open: boolean) => set({ isSettingsModalOpen: open }),
 

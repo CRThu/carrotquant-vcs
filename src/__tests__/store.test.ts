@@ -3,6 +3,13 @@ import { useWorkspaceStore } from '../store/workspaceStore';
 
 vi.mock('../api/client', () => ({
   openWorkspace: vi.fn().mockRejectedValue(new Error('路径不存在或无效')),
+  closeWorkspace: vi.fn().mockResolvedValue({
+    active: false,
+    workspace_path: null,
+    workspace: null,
+    dag: null,
+    recent_workspaces: ['D:/Old'],
+  }),
   extractErrorMessage: vi.fn((err: any) => err?.message || 'Error'),
 }));
 
@@ -46,6 +53,14 @@ describe('Workspace Zustand Store', () => {
     await expect(useWorkspaceStore.getState().openWorkspace('non_existent_invalid_path_12345')).rejects.toThrow('路径不存在或无效');
     expect(useWorkspaceStore.getState().isLoading).toBe(false);
     expect(useWorkspaceStore.getState().error).toBe('路径不存在或无效');
+  });
+
+  it('should handle closeWorkspace and reset workspace state', async () => {
+    useWorkspaceStore.setState({ selectedVersionId: 'v1', isDiffOpen: true });
+    await useWorkspaceStore.getState().closeWorkspace();
+    expect(useWorkspaceStore.getState().overview?.active).toBe(false);
+    expect(useWorkspaceStore.getState().selectedVersionId).toBe(null);
+    expect(useWorkspaceStore.getState().isDiffOpen).toBe(false);
   });
 });
 

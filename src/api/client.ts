@@ -29,6 +29,13 @@ export function extractErrorMessage(err: any): string {
   return err.message || '未知网络或服务器错误';
 }
 
+// ---------------- 0. 系统健康检测 ----------------
+
+export async function checkHealth(): Promise<{ status: string; version: string }> {
+  const res = await apiClient.get<{ status: string; version: string }>('/health');
+  return res.data;
+}
+
 // ---------------- 1. 工作区与拓扑资源 ----------------
 
 export async function getWorkspaceOverview(): Promise<WorkspaceOverview> {
@@ -41,6 +48,11 @@ export async function openWorkspace(path: string): Promise<WorkspaceOverview> {
   return res.data.workspace;
 }
 
+export async function closeWorkspace(): Promise<WorkspaceOverview> {
+  const res = await apiClient.post<WorkspaceOverview>('/workspace/close');
+  return res.data;
+}
+
 export async function reindexWorkspace(): Promise<ReindexResponse> {
   const res = await apiClient.post<ReindexResponse>('/workspace/reindex');
   return res.data;
@@ -48,6 +60,17 @@ export async function reindexWorkspace(): Promise<ReindexResponse> {
 
 export async function getRecentWorkspaces(): Promise<string[]> {
   const res = await apiClient.get<string[]>('/workspace/recent');
+  return res.data;
+}
+
+export async function removeRecentWorkspace(
+  path?: string,
+  cleanInvalid?: boolean
+): Promise<string[]> {
+  const params: Record<string, any> = {};
+  if (path) params.path = path;
+  if (cleanInvalid) params.clean_invalid = true;
+  const res = await apiClient.delete<string[]>('/workspace/recent', { params });
   return res.data;
 }
 

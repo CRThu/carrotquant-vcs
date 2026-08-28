@@ -31,6 +31,7 @@ pub struct CreateVersionRequest {
     pub parent: Option<String>,
     #[serde(default)]
     pub is_empty: bool,
+    #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub summary: String,
@@ -43,6 +44,7 @@ pub struct MergeVersionRequest {
     pub branch: String,
     pub parents: Vec<String>,
     pub seed_parent: Option<String>, // 作为物理底子拷贝的父版本 ID（如果为 None 则使用空白模板）
+    #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub summary: String,
