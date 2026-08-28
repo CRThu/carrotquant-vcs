@@ -302,11 +302,10 @@ export const Header: React.FC = () => {
           <div className="flex items-center space-x-2">
             <button
               onClick={() => setEvolveModalOpen(true)}
-              className="flex items-center space-x-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-md text-xs font-medium transition-colors shadow-sm active:scale-[0.98]"
+              className="p-1.5 hover:bg-slate-800 text-slate-400 hover:text-emerald-400 rounded-md border border-slate-800 hover:border-slate-700 transition-colors"
               title="新建版本"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>新建</span>
+              <Plus className="w-4 h-4" />
             </button>
 
             <button

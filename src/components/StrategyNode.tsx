@@ -90,26 +90,18 @@ export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
           className="!w-2.5 !h-2.5 !bg-emerald-400 !border-2 !border-[#0b0f19] !-right-[5px]"
         />
 
-        {/* 顶部栏：版本 ID、Active 标识与分支 */}
+        {/* 顶部栏：版本 ID、策略名与分支 */}
         <div className="bg-[#161f30] px-2.5 py-1.5 border-b border-[#1e293b] flex items-center justify-between">
-          <div className="flex items-center space-x-1.5 truncate">
-            <span className="font-mono text-[11px] font-bold text-slate-100 truncate">{version.id}</span>
-            {isActive && (
-              <span className="inline-flex items-center space-x-1 text-[9px] text-emerald-400 bg-emerald-950/70 border border-emerald-800/80 px-1 py-0.2 rounded font-mono font-medium shrink-0">
-                <span className="w-1 h-1 rounded-full bg-emerald-400 animate-pulse-subtle" />
-                <span>Active</span>
+          <div className="flex items-center space-x-1.5 truncate mr-1.5">
+            <span className="font-mono text-[11px] font-bold text-slate-100 shrink-0">{version.id}</span>
+            {meta?.name && (
+              <span className="font-mono text-[10px] text-slate-400 truncate" title={meta.name}>
+                {meta.name}
               </span>
             )}
           </div>
 
-          <div className="flex items-center space-x-1 shrink-0 ml-1">
-            {isLocked ? (
-              <span className="inline-flex items-center text-[9px] text-amber-300 bg-amber-950/60 border border-amber-800/60 px-1 py-0.2 rounded font-mono" title="已锁定">
-                <Lock className="w-2.5 h-2.5 mr-0.5 text-amber-400" />
-                锁定
-              </span>
-            ) : null}
-
+          <div className="shrink-0">
             <span className={`text-[9px] px-1 py-0.2 rounded border font-mono font-medium ${getBranchBadgeClass(branch)}`}>
               {branch}
             </span>
@@ -185,46 +177,62 @@ export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
             </div>
 
             <div className="flex items-center space-x-0.5">
+              {/* 锁定状态与切换 */}
               <button
                 onClick={(e) => {
                   e.stopPropagation();
                   toggleLock(version.id);
                 }}
-                className="p-1 hover:bg-slate-800 text-slate-400 hover:text-slate-200 rounded transition-colors"
+                className="p-1 hover:bg-slate-800 rounded transition-colors"
                 title={version.is_locked ? '解除锁定' : '锁定版本'}
               >
                 {version.is_locked ? (
                   <Lock className="w-3 h-3 text-amber-400" />
                 ) : (
-                  <Unlock className="w-3 h-3" />
+                  <Unlock className="w-3 h-3 text-slate-500 hover:text-slate-300" />
                 )}
               </button>
 
-              {!version.is_active && (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
+              {/* Active 状态与切换 */}
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!version.is_active) {
                     activateVersion(version.id);
-                  }}
-                  className="p-1 hover:bg-slate-800 text-slate-400 hover:text-emerald-400 rounded transition-colors"
-                  title="设为当前"
-                >
-                  <CheckCircle2 className="w-3 h-3" />
-                </button>
-              )}
+                  }
+                }}
+                className="p-1 hover:bg-slate-800 rounded transition-colors"
+                title={version.is_active ? '当前活动版本' : '设为活动版本'}
+              >
+                {version.is_active ? (
+                  <span className="inline-flex items-center justify-center w-3 h-3">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse-subtle shadow-sm shadow-emerald-400/80" />
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center justify-center w-3 h-3">
+                    <span className="w-1.5 h-1.5 rounded-full border border-slate-600 hover:border-emerald-400" />
+                  </span>
+                )}
+              </button>
 
-              {!version.is_locked && (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
+              {/* 回收站 */}
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!version.is_locked) {
                     openDeleteModal(version.id);
-                  }}
-                  className="p-1 hover:bg-slate-800 text-slate-400 hover:text-rose-400 rounded transition-colors"
-                  title="移入回收站"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
-              )}
+                  }
+                }}
+                disabled={version.is_locked}
+                className={`p-1 rounded transition-colors ${
+                  version.is_locked
+                    ? 'text-slate-700 cursor-not-allowed opacity-40'
+                    : 'text-slate-500 hover:text-rose-400 hover:bg-slate-800'
+                }`}
+                title={version.is_locked ? '已锁定版本不可删除，请先解锁' : '移入回收站'}
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
             </div>
           </div>
         </div>

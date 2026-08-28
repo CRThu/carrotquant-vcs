@@ -16,14 +16,13 @@ vi.mock('../api/client', () => ({
 
 describe('UI: VersionDetailSidebar Actions & Tags & Metadata', () => {
   const mockVersion = {
-    id: 'v2_rsi',
-    name: 'v2_rsi',
+    id: 'v2',
     meta: {
-      name: 'v2_rsi',
+      name: 'rsi_adaptive',
       title: 'RSI 自适应策略',
       summary: '初始描述摘要',
       branch: 'feature/rsi',
-      parents: ['v1_sma'],
+      parents: ['v1'],
       created_at: '2026-08-27 10:00:00',
     },
     is_locked: false,
@@ -41,7 +40,7 @@ describe('UI: VersionDetailSidebar Actions & Tags & Metadata', () => {
     vi.mocked(api.getVersionFiles).mockResolvedValue(mockVersion.files as any);
     useWorkspaceStore.setState({
       selectedVersion: mockVersion as any,
-      selectedVersionId: 'v2_rsi',
+      selectedVersionId: 'v2',
       openDiff: vi.fn(),
       setEvolveModalOpen: vi.fn(),
       openDeleteModal: vi.fn(),
@@ -55,7 +54,8 @@ describe('UI: VersionDetailSidebar Actions & Tags & Metadata', () => {
   it('renders metadata, metrics, and file tree', async () => {
     render(<VersionDetailSidebar />);
 
-    expect(screen.getByText('v2_rsi')).toBeInTheDocument();
+    expect(screen.getByText('v2')).toBeInTheDocument();
+    expect(screen.getAllByText('rsi_adaptive').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('RSI 自适应策略')).toBeInTheDocument();
     expect(screen.getByText('candidate')).toBeInTheDocument();
 
@@ -82,7 +82,8 @@ describe('UI: VersionDetailSidebar Actions & Tags & Metadata', () => {
     fireEvent.click(saveBtn);
 
     await waitFor(() => {
-      expect(api.updateVersionMeta).toHaveBeenCalledWith('v2_rsi', {
+      expect(api.updateVersionMeta).toHaveBeenCalledWith('v2', {
+        name: 'rsi_adaptive',
         title: 'RSI 更新后标题',
         summary: '初始描述摘要',
       });
@@ -106,7 +107,7 @@ describe('UI: VersionDetailSidebar Actions & Tags & Metadata', () => {
     fireEvent.click(confirmBtn);
 
     await waitFor(() => {
-      expect(api.setTag).toHaveBeenCalledWith('best_model', 'v2_rsi');
+      expect(api.setTag).toHaveBeenCalledWith('best_model', 'v2');
     });
 
     // Delete tag flow
@@ -136,23 +137,23 @@ describe('UI: VersionDetailSidebar Actions & Tags & Metadata', () => {
     // Open IDE
     const ideBtn = screen.getByText('打开 IDE');
     fireEvent.click(ideBtn);
-    expect(api.openSystemTarget).toHaveBeenCalledWith('ide', 'v2_rsi');
+    expect(api.openSystemTarget).toHaveBeenCalledWith('ide', 'v2');
 
     // Click file to open diff
     await waitFor(() => {
       expect(screen.getByText('src/strategy.py')).toBeInTheDocument();
     });
     fireEvent.click(screen.getByText('src/strategy.py'));
-    expect(openDiffMock).toHaveBeenCalledWith('v1_sma', 'v2_rsi', 'src/strategy.py');
+    expect(openDiffMock).toHaveBeenCalledWith('v1', 'v2', 'src/strategy.py');
 
     // Activate version
     const activateBtn = screen.getByText('设为当前');
     fireEvent.click(activateBtn);
-    expect(activateMock).toHaveBeenCalledWith('v2_rsi');
+    expect(activateMock).toHaveBeenCalledWith('v2');
 
     // Delete version
     const deleteBtn = screen.getByText('移入回收站');
     fireEvent.click(deleteBtn);
-    expect(deleteMock).toHaveBeenCalledWith('v2_rsi');
+    expect(deleteMock).toHaveBeenCalledWith('v2');
   });
 });

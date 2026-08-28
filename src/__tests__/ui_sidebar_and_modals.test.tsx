@@ -41,10 +41,11 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
   describe('VersionDetailSidebar', () => {
     it('renders selected version details and tabs', async () => {
       useWorkspaceStore.setState({
-        selectedVersionId: 'v1_base',
+        selectedVersionId: 'v1',
         selectedVersion: {
-          id: 'v1_base',
+          id: 'v1',
           meta: {
+            name: 'base_strategy',
             parents: [],
             branch: 'main',
             title: 'Base Strategy',
@@ -61,11 +62,11 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
           workspace_path: 'D:/Quant',
           workspace: {
             workspace_name: 'Quant',
-            active_version: 'v1_base',
+            active_version: 'v1',
             active_branch: 'main',
             next_version_id: 2,
-            branches: { main: 'v1_base' },
-            tags: { production: 'v1_base' },
+            branches: { main: 'v1' },
+            tags: { production: 'v1' },
             versions: {},
           },
           dag: null,
@@ -75,23 +76,25 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
 
       render(<VersionDetailSidebar />);
       expect(screen.getByText('Base Strategy')).toBeInTheDocument();
-      expect(screen.getByText('v1_base')).toBeInTheDocument();
+      expect(screen.getByText('v1')).toBeInTheDocument();
+      expect(screen.getAllByText('base_strategy').length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText('Active')).toBeInTheDocument();
       expect(screen.getByText('production')).toBeInTheDocument();
 
       // Automatically fetches physical files on mount
       await waitFor(() => {
-        expect(api.getVersionFiles).toHaveBeenCalledWith('v1_base');
+        expect(api.getVersionFiles).toHaveBeenCalledWith('v1');
       });
     });
 
     it('clicking lock button triggers toggleLock', async () => {
       const toggleLockSpy = vi.fn();
       useWorkspaceStore.setState({
-        selectedVersionId: 'v1_base',
+        selectedVersionId: 'v1',
         selectedVersion: {
-          id: 'v1_base',
+          id: 'v1',
           meta: {
+            name: 'base_strategy',
             parents: [],
             branch: 'main',
             title: 'Base Strategy',
@@ -109,7 +112,7 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
       const lockBtn = screen.getByRole('button', { name: /锁定版本/i });
       fireEvent.click(lockBtn);
 
-      expect(toggleLockSpy).toHaveBeenCalledWith('v1_base');
+      expect(toggleLockSpy).toHaveBeenCalledWith('v1');
     });
   });
 
@@ -121,19 +124,20 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
 
       useWorkspaceStore.setState({
         isEvolveModalOpen: true,
-        selectedVersionId: 'v1_base',
+        selectedVersionId: 'v1',
         overview: {
           active: true,
           workspace_path: 'D:/Quant',
           workspace: {
             workspace_name: 'Quant',
-            active_version: 'v1_base',
+            active_version: 'v1',
             active_branch: 'main',
             next_version_id: 2,
-            branches: { main: 'v1_base' },
+            branches: { main: 'v1' },
             tags: {},
             versions: {
-              v1_base: {
+              v1: {
+                name: 'base_strategy',
                 parents: [],
                 branch: 'main',
                 title: 'Base Strategy',
@@ -153,7 +157,7 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
       render(<EvolveModal />);
       expect(screen.getByText('新建版本')).toBeInTheDocument();
 
-      const nameInput = screen.getByPlaceholderText('版本名称');
+      const nameInput = screen.getByPlaceholderText('策略名称');
       fireEvent.change(nameInput, { target: { value: 'rsi_filter' } });
 
       const titleInput = screen.getByPlaceholderText('策略标题');
@@ -170,6 +174,49 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
           })
         );
       });
+    });
+
+    it('auto-switches to new branch mode when deriving from a non-head historical version', async () => {
+      useWorkspaceStore.setState({
+        isEvolveModalOpen: true,
+        selectedVersionId: 'v4', // v4 是历史旧节点，main 的 Head 是 v6
+        overview: {
+          active: true,
+          workspace_path: 'D:/Quant',
+          workspace: {
+            workspace_name: 'Quant',
+            active_version: 'v6',
+            active_branch: 'main',
+            next_version_id: 7,
+            branches: { main: 'v6' },
+            tags: {},
+            versions: {
+              v4: {
+                name: 'old_combo',
+                parents: [],
+                branch: 'main',
+                title: 'Old Combo',
+                created_at: '2026-08-27',
+                summary: '',
+              },
+              v6: {
+                name: 'head_sma',
+                parents: ['v4'],
+                branch: 'main',
+                title: 'Head SMA',
+                created_at: '2026-08-27',
+                summary: '',
+              },
+            },
+          },
+          dag: null,
+          recent_workspaces: [],
+        },
+      });
+
+      render(<EvolveModal />);
+      // 验证自动切换为新建分支模式并渲染分支输入框
+      expect(screen.getByPlaceholderText('新分支名称')).toBeInTheDocument();
     });
   });
 

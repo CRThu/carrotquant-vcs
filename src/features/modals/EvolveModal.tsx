@@ -56,12 +56,22 @@ export const EvolveModal: React.FC = () => {
       if (initialParent && versionsList.includes(initialParent)) {
         setSelectedParents([initialParent]);
         setSeedParent(initialParent);
+
+        // 检测选中父版本是否为其所在分支的最新 Head
+        const parentBranch = overview?.workspace?.versions[initialParent]?.branch;
+        const branchHead = parentBranch ? overview?.workspace?.branches[parentBranch] : null;
+        if (branchHead && initialParent !== branchHead) {
+          // 从历史旧版本派生 -> 自动开启新建分支模式
+          setBranchMode('new');
+        } else {
+          setBranchMode('same');
+        }
       } else {
         setSelectedParents([]);
         setSeedParent('');
+        setBranchMode('same');
       }
 
-      setBranchMode('same');
       setNewBranchName('');
       setContentMode('clone');
     }
@@ -95,19 +105,19 @@ export const EvolveModal: React.FC = () => {
   }
   const targetBranch = branchMode === 'same' ? defaultBranch : newBranchName.trim();
 
-  const fullVersionIdPreview = name.trim() ? `v${nextId}_${name.trim()}` : `v${nextId}_<name>`;
+  const fullVersionIdPreview = name.trim() ? name.trim() : `<策略名称>`;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
     if (!name.trim()) {
-      setError('请输入版本别名');
+      setError('请输入策略名称');
       return;
     }
 
     if (!/^[a-zA-Z0-9_-]+$/.test(name.trim())) {
-      setError('版本别名仅支持英文字母、数字、下划线(_)与短横线(-)');
+      setError('策略名称仅支持英文字母、数字、下划线(_)与短横线(-)');
       return;
     }
 
@@ -196,7 +206,10 @@ export const EvolveModal: React.FC = () => {
 
           {/* 目录预览与模式标识 */}
           <div className="bg-[#0b0f19] border border-slate-800 p-2.5 rounded-lg flex items-center justify-between font-mono">
-            <span className="text-slate-400">版本目录:</span>
+            <div className="flex items-center space-x-2">
+              <span className="text-slate-400">预估版本:</span>
+              <span className="text-slate-200 font-bold">v{nextId}</span>
+            </div>
             <div className="flex items-center space-x-2">
               <span
                 className={`text-[10px] px-1.5 py-0.5 rounded font-sans font-medium border ${isMergeMode
@@ -216,14 +229,14 @@ export const EvolveModal: React.FC = () => {
             </div>
           </div>
 
-          {/* 版本别名 */}
+          {/* 策略名称 */}
           <div className="space-y-1">
-            <label className="text-slate-300 font-medium">版本名称</label>
+            <label className="text-slate-300 font-medium">策略名称</label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="版本名称"
+              placeholder="策略名称"
               className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-2.5 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
               autoFocus
             />

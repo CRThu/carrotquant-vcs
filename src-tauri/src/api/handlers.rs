@@ -5,9 +5,9 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::json;
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -110,7 +110,7 @@ pub struct RenameBranchRequest {
 
 pub async fn get_branches(
     State(state): State<Arc<AppState>>,
-) -> Result<Json<HashMap<String, String>>, VcsError> {
+) -> Result<Json<IndexMap<String, String>>, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
     let index = state.ws_mgr.index_manager.read_index(&ws_path)?;
     Ok(Json(index.branches))
@@ -144,7 +144,7 @@ pub async fn rename_branch(
 
     let target_ver = index
         .branches
-        .remove(&old_name)
+        .shift_remove(&old_name)
         .ok_or_else(|| VcsError::BranchNotFound(old_name.clone()))?;
 
     let new_branch_name = payload.new_name;
@@ -172,7 +172,7 @@ pub async fn delete_branch(
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
     let mut index = state.ws_mgr.index_manager.read_index(&ws_path)?;
 
-    if index.branches.remove(&name).is_none() {
+    if index.branches.shift_remove(&name).is_none() {
         return Err(VcsError::BranchNotFound(name));
     }
 
@@ -241,6 +241,38 @@ pub async fn update_version_meta(
         .get_mut(&id)
         .ok_or_else(|| VcsError::VersionNotFound(id.clone()))?;
 
+    let old_dir_name = if meta.name.is_empty() { &id } else { &meta.name };
+    let old_dir = ws_path.join(old_dir_name);
+
+    // 1. 安全防御：若该版本处于锁定保护状态，禁止修改元数据与重命名目录
+    if crate::core::lock_manager::is_locked(&old_dir) {
+        return Err(VcsError::VersionLocked(id.clone()));
+    }
+
+    // 2. 处理物理策略目录原子重命名 (无伪降级，保证强原子性与物理 SSOT)
+    if let Some(new_name_raw) = payload.name {
+        let new_name = new_name_raw.trim().to_string();
+        if !new_name.is_empty() && new_name != meta.name {
+            file_ops::validate_version_name(&new_name)?;
+            let new_dir = ws_path.join(&new_name);
+            if new_dir.exists() {
+                return Err(VcsError::InvalidOperation(format!(
+                    "工作区中已存在同名目录 '{}'，无法重命名",
+                    new_name
+                )));
+            }
+            if old_dir.is_dir() {
+                fs::rename(&old_dir, &new_dir).map_err(|e| {
+                    VcsError::InvalidOperation(format!(
+                        "策略目录重命名失败，目录或内部文件可能正被外部程序占用: {}",
+                        e
+                    ))
+                })?;
+            }
+            meta.name = new_name;
+        }
+    }
+
     if let Some(t) = payload.title {
         meta.title = t;
     }
@@ -263,14 +295,21 @@ pub async fn create_version(
     let next_id = state.ws_mgr.index_manager.allocate_next_version_id(&ws_path, &mut index);
     let raw_name = payload.name.trim();
     let final_name = if raw_name.is_empty() {
-        format!("v{}", next_id)
+        format!("strategy_v{}", next_id)
     } else {
         file_ops::validate_version_name(raw_name)?;
         raw_name.to_string()
     };
 
-    let new_ver_id = format!("v{}_{}", next_id, final_name);
-    let target_dir = ws_path.join(&new_ver_id);
+    let target_dir = ws_path.join(&final_name);
+    if target_dir.exists() {
+        return Err(VcsError::InvalidOperation(format!(
+            "目录 '{}' 已存在，请指定不同的版本名称",
+            final_name
+        )));
+    }
+
+    let new_ver_id = format!("v{}", next_id);
 
     let final_title = if payload.title.trim().is_empty() {
         format!("未命名版本v{}", next_id)
@@ -293,11 +332,22 @@ pub async fn create_version(
     if payload.is_empty || parents.is_empty() {
         file_ops::create_version_skeleton(&target_dir, &final_title, &payload.summary)?;
     } else {
-        let parent_dir = ws_path.join(&parents[0]);
-        file_ops::clone_version_dir(&parent_dir, &target_dir, &ignore_rules)?;
+        let parent_meta = index.versions.get(&parents[0]).unwrap();
+        let parent_dir_name = if parent_meta.name.is_empty() {
+            &parents[0]
+        } else {
+            &parent_meta.name
+        };
+        let parent_dir = ws_path.join(parent_dir_name);
+        if parent_dir.is_dir() {
+            file_ops::clone_version_dir(&parent_dir, &target_dir, &ignore_rules)?;
+        } else {
+            file_ops::create_version_skeleton(&target_dir, &final_title, &payload.summary)?;
+        }
     }
 
     let meta = VersionMeta {
+        name: final_name,
         parents,
         branch: payload.branch.clone(),
         title: final_title,
@@ -345,8 +395,15 @@ pub async fn merge_versions(
         raw_name.to_string()
     };
 
-    let new_ver_id = format!("v{}_{}", next_id, final_name);
-    let target_dir = ws_path.join(&new_ver_id);
+    let target_dir = ws_path.join(&final_name);
+    if target_dir.exists() {
+        return Err(VcsError::InvalidOperation(format!(
+            "目录 '{}' 已存在，请指定不同的版本名称",
+            final_name
+        )));
+    }
+
+    let new_ver_id = format!("v{}", next_id);
 
     let final_title = if payload.title.trim().is_empty() {
         format!("未命名版本v{}", next_id)
@@ -357,7 +414,11 @@ pub async fn merge_versions(
     let ignore_rules = file_ops::load_vcsignore(&ws_path);
 
     if let Some(seed_id) = &payload.seed_parent {
-        let seed_dir = ws_path.join(seed_id);
+        let seed_meta = index.versions.get(seed_id);
+        let seed_dir_name = seed_meta
+            .map(|m| if m.name.is_empty() { seed_id.as_str() } else { m.name.as_str() })
+            .unwrap_or(seed_id.as_str());
+        let seed_dir = ws_path.join(seed_dir_name);
         if seed_dir.is_dir() {
             file_ops::clone_version_dir(&seed_dir, &target_dir, &ignore_rules)?;
         } else {
@@ -368,6 +429,7 @@ pub async fn merge_versions(
     }
 
     let meta = VersionMeta {
+        name: final_name,
         parents: payload.parents,
         branch: payload.branch.clone(),
         title: final_title,
@@ -399,7 +461,8 @@ pub async fn delete_version(
         .cloned()
         .ok_or_else(|| VcsError::VersionNotFound(id.clone()))?;
 
-    let strategy_dir = ws_path.join(&id);
+    let dir_name = if meta.name.is_empty() { &id } else { &meta.name };
+    let strategy_dir = ws_path.join(dir_name);
     if lock_manager::is_locked(&strategy_dir) {
         return Err(VcsError::VersionLocked(format!(
             "策略版本 '{}' 已被物理锁定，严禁删除。请先解锁再执行删除",
@@ -457,7 +520,7 @@ pub struct SetTagRequest {
 
 pub async fn get_tags(
     State(state): State<Arc<AppState>>,
-) -> Result<Json<HashMap<String, String>>, VcsError> {
+) -> Result<Json<IndexMap<String, String>>, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
     let index = state.ws_mgr.index_manager.read_index(&ws_path)?;
     Ok(Json(index.tags))
@@ -486,7 +549,7 @@ pub async fn delete_tag(
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
     let mut index = state.ws_mgr.index_manager.read_index(&ws_path)?;
 
-    if index.tags.remove(&name).is_none() {
+    if index.tags.shift_remove(&name).is_none() {
         return Err(VcsError::TagNotFound(name));
     }
 
@@ -508,12 +571,28 @@ pub async fn get_diff(
     Query(query): Query<DiffQuery>,
 ) -> Result<Json<DiffResponse>, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
-    let res = DiffEngine::compute_diff(
+    let index = state.ws_mgr.index_manager.read_index(&ws_path)?;
+
+    let base_dir_name = index
+        .versions
+        .get(&query.base)
+        .map(|m| if m.name.is_empty() { query.base.as_str() } else { m.name.as_str() })
+        .unwrap_or(query.base.as_str());
+
+    let target_dir_name = index
+        .versions
+        .get(&query.target)
+        .map(|m| if m.name.is_empty() { query.target.as_str() } else { m.name.as_str() })
+        .unwrap_or(query.target.as_str());
+
+    let mut res = DiffEngine::compute_diff(
         &ws_path,
-        &query.base,
-        &query.target,
+        base_dir_name,
+        target_dir_name,
         query.path.as_deref(),
     )?;
+    res.base_version = query.base;
+    res.target_version = query.target;
     Ok(Json(res))
 }
 
@@ -524,7 +603,15 @@ pub async fn get_version_files(
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<VersionFilesResponse>, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
-    let version_dir = ws_path.join(&id);
+    let index = state.ws_mgr.index_manager.read_index(&ws_path)?;
+
+    let meta = index
+        .versions
+        .get(&id)
+        .ok_or_else(|| VcsError::VersionNotFound(id.clone()))?;
+
+    let dir_name = if meta.name.is_empty() { &id } else { &meta.name };
+    let version_dir = ws_path.join(dir_name);
 
     if !version_dir.is_dir() {
         return Err(VcsError::VersionNotFound(id));
@@ -566,8 +653,16 @@ pub async fn get_version_file_content(
     Query(query): Query<FileContentQuery>,
 ) -> Result<Json<FileContentResponse>, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
+    let index = state.ws_mgr.index_manager.read_index(&ws_path)?;
+
+    let meta = index
+        .versions
+        .get(&id)
+        .ok_or_else(|| VcsError::VersionNotFound(id.clone()))?;
+
+    let dir_name = if meta.name.is_empty() { &id } else { &meta.name };
     let clean_rel = file_ops::sanitize_relative_path(&query.path)?;
-    let target_file = ws_path.join(&id).join(&clean_rel);
+    let target_file = ws_path.join(dir_name).join(&clean_rel);
 
     if !target_file.is_file() {
         return Err(VcsError::FileNotFound(format!("{:?}", target_file)));
@@ -594,8 +689,16 @@ pub async fn stream_version_file_raw(
     Query(query): Query<FileContentQuery>,
 ) -> Result<Response, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
+    let index = state.ws_mgr.index_manager.read_index(&ws_path)?;
+
+    let meta = index
+        .versions
+        .get(&id)
+        .ok_or_else(|| VcsError::VersionNotFound(id.clone()))?;
+
+    let dir_name = if meta.name.is_empty() { &id } else { &meta.name };
     let clean_rel = file_ops::sanitize_relative_path(&query.path)?;
-    let target_file = ws_path.join(&id).join(&clean_rel);
+    let target_file = ws_path.join(dir_name).join(&clean_rel);
 
     if !target_file.is_file() {
         return Err(VcsError::FileNotFound(format!("{:?}", target_file)));
@@ -623,7 +726,15 @@ pub async fn lock_version_endpoint(
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<serde_json::Value>, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
-    let strategy_dir = ws_path.join(&id);
+    let index = state.ws_mgr.index_manager.read_index(&ws_path)?;
+
+    let meta = index
+        .versions
+        .get(&id)
+        .ok_or_else(|| VcsError::VersionNotFound(id.clone()))?;
+
+    let dir_name = if meta.name.is_empty() { &id } else { &meta.name };
+    let strategy_dir = ws_path.join(dir_name);
     lock_manager::lock_version(&strategy_dir)?;
     Ok(Json(json!({ "success": true, "version_id": id, "is_locked": true })))
 }
@@ -633,7 +744,15 @@ pub async fn unlock_version_endpoint(
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<serde_json::Value>, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
-    let strategy_dir = ws_path.join(&id);
+    let index = state.ws_mgr.index_manager.read_index(&ws_path)?;
+
+    let meta = index
+        .versions
+        .get(&id)
+        .ok_or_else(|| VcsError::VersionNotFound(id.clone()))?;
+
+    let dir_name = if meta.name.is_empty() { &id } else { &meta.name };
+    let strategy_dir = ws_path.join(dir_name);
     lock_manager::unlock_version(&strategy_dir)?;
     Ok(Json(json!({ "success": true, "version_id": id, "is_locked": false })))
 }
@@ -786,7 +905,13 @@ pub async fn open_system_target_endpoint(
 ) -> Result<Json<serde_json::Value>, VcsError> {
     let ws_path = state.ws_mgr.get_active_workspace_path()?;
     let target_dir = if let Some(ver_id) = payload.version_id {
-        ws_path.join(ver_id)
+        let index = state.ws_mgr.index_manager.read_index(&ws_path)?;
+        let dir_name = index
+            .versions
+            .get(&ver_id)
+            .map(|m| if m.name.is_empty() { ver_id.as_str() } else { m.name.as_str() })
+            .unwrap_or(ver_id.as_str());
+        ws_path.join(dir_name)
     } else {
         ws_path
     };

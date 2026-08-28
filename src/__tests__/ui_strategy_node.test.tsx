@@ -81,7 +81,7 @@ describe('UI: StrategyNode Card Component', () => {
     );
 
     expect(screen.getByText('v1_test_model')).toBeInTheDocument();
-    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByTitle('当前活动版本')).toBeInTheDocument();
     expect(screen.getByText('趋势动量策略')).toBeInTheDocument();
     expect(screen.getByText('candidate')).toBeInTheDocument();
     expect(screen.getByText('production_ready')).toBeInTheDocument();

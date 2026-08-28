@@ -89,7 +89,7 @@ describe('UI: Header Component (Streamlined + Workspace Switcher)', () => {
     expect(setSearchQuerySpy).toHaveBeenCalledWith('rsi');
 
     // 3. "新建" button
-    const newVersionBtn = screen.getByRole('button', { name: /新建/i });
+    const newVersionBtn = screen.getByTitle('新建版本');
     fireEvent.click(newVersionBtn);
     expect(setEvolveModalOpenSpy).toHaveBeenCalledWith(true);
 

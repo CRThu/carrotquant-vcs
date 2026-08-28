@@ -353,6 +353,7 @@ dependencies = [
  "chrono",
  "dirs 5.0.1",
  "glob",
+ "indexmap 2.14.0",
  "mime_guess",
  "regex",
  "reqwest 0.12.28",

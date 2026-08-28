@@ -47,6 +47,7 @@ export default defineConfig({
         '**/.trash/**',
         '**/.backup/**',
         '**/strategies/**',
+        '**/demo_workspace/**',
       ],
     },
     proxy: {

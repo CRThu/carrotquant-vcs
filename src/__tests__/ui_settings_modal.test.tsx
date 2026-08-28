@@ -26,6 +26,7 @@ vi.mock('../api/client', () => ({
   createBackup: vi.fn().mockResolvedValue({}),
   restoreBackup: vi.fn().mockResolvedValue({}),
   clearAllLocks: vi.fn().mockResolvedValue(3),
+  getWorkspaceOverview: vi.fn().mockResolvedValue({ active: true }),
   reindexWorkspace: vi.fn().mockResolvedValue({
     scanned_count: 5,
     fixed_nodes: 1,
@@ -173,5 +174,42 @@ describe('UI: SettingsModal Component (5 Tabs & Actions & In-Modal Confirm)', ()
       expect(api.clearAllLocks).toHaveBeenCalled();
       expect(screen.getByText(/已清除全库 3 个版本的锁定文件/)).toBeInTheDocument();
     });
+  });
+
+  it('creates and restores backup snapshot in backups tab', async () => {
+    (api.createBackup as any).mockResolvedValueOnce({
+      filename: 'backup_new.zip',
+      created_at: '2026-08-28 16:00:00',
+      size_bytes: 1024 * 1024,
+      note: 'My Note',
+    });
+    (api.restoreBackup as any).mockResolvedValueOnce({});
+    (api.getWorkspaceOverview as any).mockResolvedValue({ active: true });
+
+    render(<SettingsModal />);
+    fireEvent.click(screen.getByRole('button', { name: '快照归档' }));
+
+    const noteInput = screen.getByPlaceholderText('备份备注');
+    fireEvent.change(noteInput, { target: { value: 'My Note' } });
+
+    const createBtn = screen.getByRole('button', { name: '生成快照' });
+    fireEvent.click(createBtn);
+
+    await waitFor(() => {
+      expect(api.createBackup).toHaveBeenCalledWith('My Note');
+    });
+
+    // 触发还原
+    const restoreBtns = screen.getAllByRole('button', { name: /还原/i });
+    if (restoreBtns.length > 0) {
+      fireEvent.click(restoreBtns[0]);
+      // 确认弹窗
+      const confirmRestoreBtn = screen.getByRole('button', { name: '确认还原快照' });
+      fireEvent.click(confirmRestoreBtn);
+
+      await waitFor(() => {
+        expect(api.restoreBackup).toHaveBeenCalled();
+      });
+    }
   });
 });

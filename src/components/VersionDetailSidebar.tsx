@@ -34,16 +34,20 @@ export const VersionDetailSidebar: React.FC = () => {
 
   const [files, setFiles] = useState<FileNode[]>([]);
   const [isEditingMeta, setIsEditingMeta] = useState(false);
+  const [nameInput, setNameInput] = useState('');
   const [titleInput, setTitleInput] = useState('');
   const [summaryInput, setSummaryInput] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
   const [newTagInput, setNewTagInput] = useState('');
   const [isAddingTag, setIsAddingTag] = useState(false);
 
   useEffect(() => {
     if (selectedVersion) {
+      setNameInput(selectedVersion.meta.name || selectedVersion.id);
       setTitleInput(selectedVersion.meta.title);
       setSummaryInput(selectedVersion.meta.summary);
       setIsEditingMeta(false);
+      setEditError(null);
 
       api
         .getVersionFiles(selectedVersion.id)
@@ -55,16 +59,27 @@ export const VersionDetailSidebar: React.FC = () => {
   if (!selectedVersion) return null;
 
   const handleSaveMeta = async () => {
+    setEditError(null);
+    if (!nameInput.trim()) {
+      setEditError('策略目录名称不能为空');
+      return;
+    }
+    if (!/^[a-zA-Z0-9_-]+$/.test(nameInput.trim())) {
+      setEditError('目录名称仅支持英文字母、数字、下划线(_)与短横线(-)');
+      return;
+    }
+
     try {
       await api.updateVersionMeta(selectedVersion.id, {
-        title: titleInput,
-        summary: summaryInput,
+        name: nameInput.trim(),
+        title: titleInput.trim(),
+        summary: summaryInput.trim(),
       });
       setIsEditingMeta(false);
       await loadOverview();
       await selectVersion(selectedVersion.id);
     } catch (err: any) {
-      console.error('保存元数据失败:', err);
+      setEditError(api.extractErrorMessage(err));
     }
   };
 
@@ -111,10 +126,15 @@ export const VersionDetailSidebar: React.FC = () => {
     <aside className="w-[330px] h-full bg-[#111827] border-l border-[#1e293b] flex flex-col z-10 select-none">
       {/* 顶栏 */}
       <div className="h-13 px-4 border-b border-[#1e293b] flex items-center justify-between bg-[#161f30]">
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center space-x-2 truncate">
           <span className="font-mono text-sm font-semibold text-slate-100">{selectedVersion.id}</span>
+          {selectedVersion.meta?.name && (
+            <span className="font-mono text-xs text-slate-400 truncate max-w-[130px]" title={selectedVersion.meta.name}>
+              {selectedVersion.meta.name}
+            </span>
+          )}
           {selectedVersion.is_active && (
-            <span className="inline-flex items-center space-x-1 text-[10px] text-emerald-400 bg-emerald-950/70 border border-emerald-800/80 px-1.5 py-0.5 rounded font-mono font-medium">
+            <span className="inline-flex items-center space-x-1 text-[10px] text-emerald-400 bg-emerald-950/70 border border-emerald-800/80 px-1.5 py-0.5 rounded font-mono font-medium shrink-0">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse-subtle" />
               <span>Active</span>
             </span>
@@ -122,7 +142,7 @@ export const VersionDetailSidebar: React.FC = () => {
         </div>
         <button
           onClick={() => selectVersion(null)}
-          className="p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded transition-colors"
+          className="p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded transition-colors shrink-0"
           title="关闭侧边栏"
         >
           <X className="w-4 h-4" />
@@ -139,7 +159,12 @@ export const VersionDetailSidebar: React.FC = () => {
             </span>
             {!isEditingMeta ? (
               <button
-                onClick={() => setIsEditingMeta(true)}
+                onClick={() => {
+                  setNameInput(selectedVersion.meta.name || selectedVersion.id);
+                  setTitleInput(selectedVersion.meta.title);
+                  setSummaryInput(selectedVersion.meta.summary);
+                  setIsEditingMeta(true);
+                }}
                 className="text-[11px] text-emerald-400 hover:text-emerald-300 transition-colors"
               >
                 编辑
@@ -147,7 +172,10 @@ export const VersionDetailSidebar: React.FC = () => {
             ) : (
               <div className="flex items-center space-x-2">
                 <button
-                  onClick={() => setIsEditingMeta(false)}
+                  onClick={() => {
+                    setIsEditingMeta(false);
+                    setEditError(null);
+                  }}
                   className="text-[11px] text-slate-400 hover:text-slate-200"
                 >
                   取消
@@ -163,22 +191,44 @@ export const VersionDetailSidebar: React.FC = () => {
             )}
           </div>
 
+          {editError && (
+            <div className="p-2 bg-rose-950/60 border border-rose-800/80 rounded text-rose-300 text-[11px] font-sans">
+              {editError}
+            </div>
+          )}
+
           {isEditingMeta ? (
             <div className="space-y-2">
-              <input
-                type="text"
-                value={titleInput}
-                onChange={(e) => setTitleInput(e.target.value)}
-                className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-100 focus:outline-none focus:border-emerald-500 font-medium"
-                placeholder="版本标题"
-              />
-              <textarea
-                value={summaryInput}
-                onChange={(e) => setSummaryInput(e.target.value)}
-                rows={4}
-                className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 resize-none leading-relaxed font-sans"
-                placeholder="版本描述..."
-              />
+              <div>
+                <label className="text-[10px] text-slate-400 block mb-0.5 font-mono">策略名称</label>
+                <input
+                  type="text"
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                  className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-100 focus:outline-none focus:border-emerald-500 font-mono"
+                  placeholder="策略名称"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-slate-400 block mb-0.5">版本标题</label>
+                <input
+                  type="text"
+                  value={titleInput}
+                  onChange={(e) => setTitleInput(e.target.value)}
+                  className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-100 focus:outline-none focus:border-emerald-500 font-medium"
+                  placeholder="版本标题"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-slate-400 block mb-0.5">演进说明</label>
+                <textarea
+                  value={summaryInput}
+                  onChange={(e) => setSummaryInput(e.target.value)}
+                  rows={4}
+                  className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 resize-none leading-relaxed font-sans"
+                  placeholder="版本描述..."
+                />
+              </div>
             </div>
           ) : (
             <div className="bg-[#0b0f19] p-3 rounded-lg border border-[#1e293b] space-y-1">
@@ -192,6 +242,10 @@ export const VersionDetailSidebar: React.FC = () => {
 
         {/* 拓扑属性 */}
         <div className="bg-[#0b0f19] p-3 rounded-lg border border-[#1e293b] space-y-2 font-mono text-[11px]">
+          <div className="flex justify-between items-center">
+            <span className="text-slate-500 flex-shrink-0 mr-2">策略目录</span>
+            <span className="text-slate-200 font-semibold truncate text-right">{selectedVersion.meta.name || selectedVersion.id}</span>
+          </div>
           <div className="flex justify-between items-center">
             <span className="text-slate-500 flex-shrink-0 mr-2">所属分支</span>
             <span className="text-emerald-400 font-semibold truncate text-right">{selectedVersion.meta.branch}</span>

@@ -177,6 +177,72 @@ describe('Layout Engines - Pure Algorithm Suite', () => {
     expect(compactResult.nodes).toHaveLength(5);
   });
 
+  it('guarantees zero overlap and strict column progression when multiple nodes diverge from the same parent on the same lane', () => {
+    // 模拟 v4 -> v8 (feature/combo), v4 -> v10 (feature/combo)
+    const branchedNodes: DagNode[] = [
+      ...mockNodes,
+      {
+        id: 'v8_combo_risk',
+        type: 'strategyNode',
+        position: { x: 0, y: 0 },
+        data: {
+          id: 'v8_combo_risk',
+          version: {
+            id: 'v8_combo_risk',
+            meta: {
+              name: 'combo_risk_parity',
+              parents: ['v4_combo'],
+              branch: 'feature/combo',
+              title: 'Risk Parity',
+              created_at: '2026-08-27 12:00:00',
+              summary: '',
+            },
+            is_locked: false,
+            is_active: false,
+            tags: [],
+          },
+        },
+      },
+      {
+        id: 'v10_deep_rl',
+        type: 'strategyNode',
+        position: { x: 0, y: 0 },
+        data: {
+          id: 'v10_deep_rl',
+          version: {
+            id: 'v10_deep_rl',
+            meta: {
+              name: 'deep_q_learning_alpha',
+              parents: ['v4_combo'],
+              branch: 'feature/combo',
+              title: 'Deep Q Learning',
+              created_at: '2026-08-27 13:00:00',
+              summary: '',
+            },
+            is_locked: false,
+            is_active: false,
+            tags: [],
+          },
+        },
+      },
+    ];
+
+    const result = computeBranchLaneLayout(branchedNodes, []);
+    const v4 = result.nodes.find((n) => n.id === 'v4_combo')!;
+    const v8 = result.nodes.find((n) => n.id === 'v8_combo_risk')!;
+    const v10 = result.nodes.find((n) => n.id === 'v10_deep_rl')!;
+
+    // 验证 v4 -> v8 -> v10 在 feature/combo 泳道中 Y 相同，但 X 单调严格递增，间距至少为 colWidth
+    expect(v8.position.y).toBe(v4.position.y);
+    expect(v10.position.y).toBe(v4.position.y);
+
+    expect(v8.position.x).toBeGreaterThanOrEqual(v4.position.x + LANE_CONFIG.colWidth);
+    expect(v10.position.x).toBeGreaterThanOrEqual(v8.position.x + LANE_CONFIG.colWidth);
+
+    // 彻底排除卡片重叠 (卡片宽度 240, 间距 360)
+    expect(v10.position.x - v8.position.x).toBeGreaterThanOrEqual(LANE_CONFIG.nodeWidth);
+  });
+
   it('calculates symmetrical viewport with exact centering and edge padding', () => {
     // 1. Empty nodes fallback
     expect(calculateSymmetricalViewport([], 1920, 1080)).toEqual({ x: 0, y: 0, zoom: 1 });

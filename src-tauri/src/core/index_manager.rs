@@ -68,14 +68,17 @@ impl IndexManager {
 
     /// 初始化一个全新的 index.yaml
     pub fn init_index(&self, workspace_root: &Path, workspace_name: &str) -> Result<WorkspaceIndex, VcsError> {
+        let mut branches = indexmap::IndexMap::new();
+        branches.insert("main".to_string(), "".to_string());
+
         let index = WorkspaceIndex {
             workspace_name: workspace_name.to_string(),
             active_version: None,
             active_branch: "main".to_string(),
             next_version_id: 1,
             metric_display: Some(MetricDisplayConfig::default()),
-            branches: HashMap::new(),
-            tags: HashMap::new(),
+            branches,
+            tags: indexmap::IndexMap::new(),
             versions: HashMap::new(),
         };
         self.write_index(workspace_root, &index)?;
@@ -94,7 +97,12 @@ impl IndexManager {
             .get(version_id)
             .ok_or_else(|| VcsError::VersionNotFound(version_id.to_string()))?;
 
-        let strategy_dir = workspace_root.join(version_id);
+        let dir_name = if meta.name.is_empty() {
+            version_id
+        } else {
+            &meta.name
+        };
+        let strategy_dir = workspace_root.join(dir_name);
         let is_locked = lock_manager::is_locked(&strategy_dir);
         let is_active = index.active_version.as_deref() == Some(version_id);
 

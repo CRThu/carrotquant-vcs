@@ -24,8 +24,9 @@ fn test_dag_topological_sort_and_edges() {
 
     // 构造单链与菱形 Merge: v1 -> v2 -> v4, v1 -> v3 -> v4
     index.versions.insert(
-        "v1_base".to_string(),
+        "v1".to_string(),
         VersionMeta {
+            name: "sma_base".to_string(),
             parents: vec![],
             branch: "main".to_string(),
             title: "基础版本".to_string(),
@@ -34,9 +35,10 @@ fn test_dag_topological_sort_and_edges() {
         },
     );
     index.versions.insert(
-        "v2_rsi".to_string(),
+        "v2".to_string(),
         VersionMeta {
-            parents: vec!["v1_base".to_string()],
+            name: "rsi_filter".to_string(),
+            parents: vec!["v1".to_string()],
             branch: "feature/rsi".to_string(),
             title: "RSI 过滤".to_string(),
             created_at: "2026-08-21 10:00:00".to_string(),
@@ -44,9 +46,10 @@ fn test_dag_topological_sort_and_edges() {
         },
     );
     index.versions.insert(
-        "v3_atr".to_string(),
+        "v3".to_string(),
         VersionMeta {
-            parents: vec!["v1_base".to_string()],
+            name: "atr_stop".to_string(),
+            parents: vec!["v1".to_string()],
             branch: "feature/atr".to_string(),
             title: "ATR 止损".to_string(),
             created_at: "2026-08-22 10:00:00".to_string(),
@@ -54,9 +57,10 @@ fn test_dag_topological_sort_and_edges() {
         },
     );
     index.versions.insert(
-        "v4_merge".to_string(),
+        "v4".to_string(),
         VersionMeta {
-            parents: vec!["v2_rsi".to_string(), "v3_atr".to_string()],
+            name: "combo_merge".to_string(),
+            parents: vec!["v2".to_string(), "v3".to_string()],
             branch: "main".to_string(),
             title: "双特性合并".to_string(),
             created_at: "2026-08-23 10:00:00".to_string(),
@@ -65,17 +69,22 @@ fn test_dag_topological_sort_and_edges() {
     );
 
     // 创建对应物理目录
-    for v in ["v1_base", "v2_rsi", "v3_atr", "v4_merge"] {
-        let v_dir = root.join(v);
-        file_ops::create_version_skeleton(&v_dir, v, "").unwrap();
+    for (dir_name, title) in [
+        ("sma_base", "sma_base"),
+        ("rsi_filter", "rsi_filter"),
+        ("atr_stop", "atr_stop"),
+        ("combo_merge", "combo_merge"),
+    ] {
+        let v_dir = root.join(dir_name);
+        file_ops::create_version_skeleton(&v_dir, title, "").unwrap();
     }
 
     let graph = DagEngine::build_dag_graph(root, &index_mgr, &index).unwrap();
     assert_eq!(graph.nodes.len(), 4);
     assert_eq!(graph.edges.len(), 4);
 
-    let v4_node = graph.nodes.iter().find(|n| n.id == "v4_merge").unwrap();
-    let v1_node = graph.nodes.iter().find(|n| n.id == "v1_base").unwrap();
+    let v4_node = graph.nodes.iter().find(|n| n.id == "v4").unwrap();
+    let v1_node = graph.nodes.iter().find(|n| n.id == "v1").unwrap();
     assert!(v4_node.position.x > v1_node.position.x);
 }
 
@@ -84,9 +93,10 @@ fn test_dag_cycle_detection() {
     let mut versions = HashMap::new();
     // 人为构造循环依赖: A -> B -> C -> A
     versions.insert(
-        "A".to_string(),
+        "v1".to_string(),
         VersionMeta {
-            parents: vec!["C".to_string()],
+            name: "a".to_string(),
+            parents: vec!["v3".to_string()],
             branch: "main".to_string(),
             title: "A".to_string(),
             created_at: "".to_string(),
@@ -94,9 +104,10 @@ fn test_dag_cycle_detection() {
         },
     );
     versions.insert(
-        "B".to_string(),
+        "v2".to_string(),
         VersionMeta {
-            parents: vec!["A".to_string()],
+            name: "b".to_string(),
+            parents: vec!["v1".to_string()],
             branch: "main".to_string(),
             title: "B".to_string(),
             created_at: "".to_string(),
@@ -104,9 +115,10 @@ fn test_dag_cycle_detection() {
         },
     );
     versions.insert(
-        "C".to_string(),
+        "v3".to_string(),
         VersionMeta {
-            parents: vec!["B".to_string()],
+            name: "c".to_string(),
+            parents: vec!["v2".to_string()],
             branch: "main".to_string(),
             title: "C".to_string(),
             created_at: "".to_string(),
@@ -124,16 +136,17 @@ fn test_dag_cycle_detection() {
 fn test_dag_auto_pruning_and_parent_adoption() {
     let mut index = WorkspaceIndex {
         workspace_name: "Test".to_string(),
-        active_version: Some("v3_fine".to_string()),
+        active_version: Some("v3".to_string()),
         active_branch: "feature/rsi".to_string(),
         next_version_id: 4,
         metric_display: None,
-        branches: [("main".to_string(), "v1_base".to_string()), ("feature/rsi".to_string(), "v3_fine".to_string())].into(),
-        tags: [("prod".to_string(), "v3_fine".to_string())].into(),
+        branches: [("main".to_string(), "v1".to_string()), ("feature/rsi".to_string(), "v3".to_string())].into(),
+        tags: [("prod".to_string(), "v3".to_string())].into(),
         versions: [
             (
-                "v1_base".to_string(),
+                "v1".to_string(),
                 VersionMeta {
+                    name: "base".to_string(),
                     parents: vec![],
                     branch: "main".to_string(),
                     title: "Base".to_string(),
@@ -142,9 +155,10 @@ fn test_dag_auto_pruning_and_parent_adoption() {
                 },
             ),
             (
-                "v2_draft".to_string(),
+                "v2".to_string(),
                 VersionMeta {
-                    parents: vec!["v1_base".to_string()],
+                    name: "draft".to_string(),
+                    parents: vec!["v1".to_string()],
                     branch: "feature/rsi".to_string(),
                     title: "Draft".to_string(),
                     created_at: "".to_string(),
@@ -152,9 +166,10 @@ fn test_dag_auto_pruning_and_parent_adoption() {
                 },
             ),
             (
-                "v3_fine".to_string(),
+                "v3".to_string(),
                 VersionMeta {
-                    parents: vec!["v2_draft".to_string()],
+                    name: "fine".to_string(),
+                    parents: vec!["v2".to_string()],
                     branch: "feature/rsi".to_string(),
                     title: "Fine".to_string(),
                     created_at: "".to_string(),
@@ -164,16 +179,30 @@ fn test_dag_auto_pruning_and_parent_adoption() {
         ].into(),
     };
 
-    // 1. 删除中间节点 v2_draft -> 验证 v3_fine 自动继承祖父节点 v1_base (桥接连线)
-    DagEngine::prune_version(&mut index, "v2_draft");
-    assert!(!index.versions.contains_key("v2_draft"));
-    assert_eq!(index.versions.get("v3_fine").unwrap().parents, vec!["v1_base".to_string()]);
-    assert_eq!(index.branches.get("feature/rsi"), Some(&"v3_fine".to_string()));
+    // 1. 删除中间节点 v2 -> 验证 v3 自动继承祖父节点 v1 (桥接连线)
+    DagEngine::prune_version(&mut index, "v2");
+    assert!(!index.versions.contains_key("v2"));
+    assert_eq!(index.versions.get("v3").unwrap().parents, vec!["v1".to_string()]);
+    assert_eq!(index.branches.get("feature/rsi"), Some(&"v3".to_string()));
 
-    // 2. 删除根节点 v1_base -> 验证 v3_fine 继承为空，平滑降级为根节点
-    DagEngine::prune_version(&mut index, "v1_base");
-    assert!(!index.versions.contains_key("v1_base"));
-    assert_eq!(index.versions.get("v3_fine").unwrap().parents.len(), 0);
+    // 2. 删除当前激活版本兼分支 Head 节点 v3 -> 验证 active_version 自动回拨至 v1，feature/rsi 分支安全移除，标签 prod 被清洗
+    DagEngine::prune_version(&mut index, "v3");
+    assert!(!index.versions.contains_key("v3"));
+    assert_eq!(index.active_version, Some("v1".to_string()));
+    assert!(!index.branches.contains_key("feature/rsi"));
+    assert!(!index.tags.contains_key("prod"));
+
+    // 3. 验证即使删除了 v3，后续流水号依然单调递增分配为 4 (绝不回退复用历史/已删除版本号)
+    let tmp = tempdir().unwrap();
+    let index_mgr = IndexManager::new();
+    let next_id = index_mgr.allocate_next_version_id(tmp.path(), &mut index);
+    assert_eq!(next_id, 4);
+    assert_eq!(index.next_version_id, 5);
+
+    // 4. 删除根节点 v1 -> 验证全库清空后 active_version 为 None
+    DagEngine::prune_version(&mut index, "v1");
+    assert!(!index.versions.contains_key("v1"));
+    assert_eq!(index.active_version, None);
 }
 
 #[test]
@@ -216,8 +245,9 @@ fn test_yaml_multiline_chinese_unicode() {
 
     let rich_summary = "本策略为高频 Alpha 因子挖掘策略：\n- 支持 500+ 量化特征\n- 数学公式：$\\alpha = \\text{Rank}(\\Delta P)$\n- 生产环境已实盘验证。";
     index.versions.insert(
-        "v1_alpha".to_string(),
+        "v1".to_string(),
         VersionMeta {
+            name: "alpha".to_string(),
             parents: vec![],
             branch: "main".to_string(),
             title: "多因子融合基准 🌟".to_string(),
@@ -230,9 +260,86 @@ fn test_yaml_multiline_chinese_unicode() {
 
     let read_back = index_mgr.read_index(root).unwrap();
     assert_eq!(read_back.workspace_name, "CTA策略研究库 🚀");
-    let ver = read_back.versions.get("v1_alpha").unwrap();
+    let ver = read_back.versions.get("v1").unwrap();
     assert_eq!(ver.title, "多因子融合基准 🌟");
     assert_eq!(ver.summary, rich_summary);
+}
+
+#[test]
+fn test_yaml_natural_numerical_sort_serialization() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let index_mgr = IndexManager::new();
+    let mut index = index_mgr.init_index(root, "Ordered-WS").unwrap();
+
+    // 乱序插入 versions: v10, v2, v1, v11, v3
+    for (id, name) in [
+        ("v10", "strat_10"),
+        ("v2", "strat_2"),
+        ("v1", "strat_1"),
+        ("v11", "strat_11"),
+        ("v3", "strat_3"),
+    ] {
+        index.versions.insert(
+            id.to_string(),
+            VersionMeta {
+                name: name.to_string(),
+                parents: vec![],
+                branch: "main".to_string(),
+                title: format!("Title {}", id),
+                created_at: "".to_string(),
+                summary: "".to_string(),
+            },
+        );
+    }
+
+    // 按创建先后顺序插入 branches: main -> feature/rsi -> feature/combo
+    index.branches.clear();
+    index.branches.insert("main".to_string(), "v1".to_string());
+    index.branches.insert("feature/rsi".to_string(), "v2".to_string());
+    index.branches.insert("feature/combo".to_string(), "v11".to_string());
+
+    // 后续推进 main 分支指针至 v6 (值改变，插入顺序绝不改变)
+    index.branches.insert("main".to_string(), "v6".to_string());
+
+    // 按打标先后顺序插入 tags: candidate -> production_ready -> backtest_best
+    index.tags.clear();
+    index.tags.insert("candidate".to_string(), "v4".to_string());
+    index.tags.insert("production_ready".to_string(), "v5".to_string());
+    index.tags.insert("backtest_best".to_string(), "v8".to_string());
+
+    index_mgr.write_index(root, &index).unwrap();
+
+    // 读取生成的 YAML 原始内容进行文本顺序断言
+    let raw_yaml = fs::read_to_string(root.join("index.yaml")).unwrap();
+
+    // 1. versions 应严格按 v1 -> v2 -> v3 -> v10 -> v11 顺序排列
+    let pos_v1 = raw_yaml.find("  v1:").unwrap();
+    let pos_v2 = raw_yaml.find("  v2:").unwrap();
+    let pos_v3 = raw_yaml.find("  v3:").unwrap();
+    let pos_v10 = raw_yaml.find("  v10:").unwrap();
+    let pos_v11 = raw_yaml.find("  v11:").unwrap();
+
+    assert!(pos_v1 < pos_v2);
+    assert!(pos_v2 < pos_v3);
+    assert!(pos_v3 < pos_v10);
+    assert!(pos_v10 < pos_v11);
+
+    // 2. branches 应按分支创建先后顺序 (main -> feature/rsi -> feature/combo) 排列
+    let pos_b_main = raw_yaml.find("  main: v6").unwrap();
+    let pos_b_rsi = raw_yaml.find("  feature/rsi: v2").unwrap();
+    let pos_b_combo = raw_yaml.find("  feature/combo: v11").unwrap();
+
+    assert!(pos_b_main < pos_b_rsi);
+    assert!(pos_b_rsi < pos_b_combo);
+
+    // 3. tags 应按打标先后顺序 (candidate -> production_ready -> backtest_best) 排列
+    let pos_t_cand = raw_yaml.find("  candidate: v4").unwrap();
+    let pos_t_prod = raw_yaml.find("  production_ready: v5").unwrap();
+    let pos_t_best = raw_yaml.find("  backtest_best: v8").unwrap();
+
+    assert!(pos_t_cand < pos_t_prod);
+    assert!(pos_t_prod < pos_t_best);
 }
 
 // ==================== 3. 物理锁定与 SSOT 测试 ====================
@@ -241,7 +348,7 @@ fn test_yaml_multiline_chinese_unicode() {
 fn test_physical_lock_manager() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
-    let strat_dir = root.join("v1_test");
+    let strat_dir = root.join("test_strategy");
     fs::create_dir_all(&strat_dir).unwrap();
 
     // 1. 初始未锁定
@@ -259,7 +366,7 @@ fn test_physical_lock_manager() {
 
     // 4. 批量清除所有锁
     for i in 1..=5 {
-        let d = root.join(format!("v{}_test", i));
+        let d = root.join(format!("strategy_{}", i));
         fs::create_dir_all(&d).unwrap();
         lock_manager::lock_version(&d).unwrap();
     }
@@ -274,8 +381,8 @@ fn test_diff_engine_matrix_and_binary() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
 
-    let v1_dir = root.join("v1_base");
-    let v2_dir = root.join("v2_mod");
+    let v1_dir = root.join("base_strat");
+    let v2_dir = root.join("mod_strat");
 
     fs::create_dir_all(v1_dir.join("src")).unwrap();
     fs::create_dir_all(v2_dir.join("src")).unwrap();
@@ -299,7 +406,7 @@ fn test_diff_engine_matrix_and_binary() {
     // Binary file (.png with null bytes)
     fs::write(v2_dir.join("artifacts/curve.png"), vec![0x89, 0x50, 0x4E, 0x47, 0x00, 0x00]).unwrap();
 
-    let diff_res = DiffEngine::compute_diff(root, "v1_base", "v2_mod", Some("src/strategy.py")).unwrap();
+    let diff_res = DiffEngine::compute_diff(root, "base_strat", "mod_strat", Some("src/strategy.py")).unwrap();
 
     assert_eq!(diff_res.changed_files.len(), 5);
 
@@ -333,8 +440,8 @@ fn test_vcsignore_and_clone_filtering() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
 
-    let src = root.join("v1_src");
-    let dst = root.join("v2_dst");
+    let src = root.join("src_strat");
+    let dst = root.join("dst_strat");
 
     fs::create_dir_all(src.join("src/__pycache__")).unwrap();
     fs::create_dir_all(src.join("docs")).unwrap();
@@ -362,11 +469,12 @@ fn test_trash_and_backup_disaster_recovery() {
     let index_mgr = IndexManager::new();
     let mut index = index_mgr.init_index(root, "Disaster-Recovery").unwrap();
 
-    let v1_dir = root.join("v1_cta");
+    let v1_dir = root.join("cta_strat");
     file_ops::create_version_skeleton(&v1_dir, "CTA", "Summary").unwrap();
     index.versions.insert(
-        "v1_cta".to_string(),
+        "v1".to_string(),
         VersionMeta {
+            name: "cta_strat".to_string(),
             parents: vec![],
             branch: "main".to_string(),
             title: "CTA".to_string(),
@@ -385,27 +493,28 @@ fn test_trash_and_backup_disaster_recovery() {
     assert_eq!(backups[0].note.as_deref(), Some("测试快照"));
 
     // 2. 移入回收站
-    let meta = index.versions.get("v1_cta").unwrap().clone();
-    TrashManager::move_to_trash(root, "v1_cta", &meta).unwrap();
+    let meta = index.versions.get("v1").unwrap().clone();
+    TrashManager::move_to_trash(root, "v1", &meta).unwrap();
     assert!(!v1_dir.exists());
-    assert!(root.join(".trash").join("v1_cta").is_dir());
+    assert!(root.join(".trash").join("v1").is_dir());
 
     let trash_items = TrashManager::list_trash(root).unwrap();
     assert_eq!(trash_items.len(), 1);
-    assert_eq!(trash_items[0].version_id, "v1_cta");
+    assert_eq!(trash_items[0].version_id, "v1");
 
     // 3. 从回收站还原
-    let restored_meta = TrashManager::restore_from_trash(root, "v1_cta", &mut index).unwrap();
+    let restored_meta = TrashManager::restore_from_trash(root, "v1", &mut index).unwrap();
     assert_eq!(restored_meta.title, "CTA");
+    assert_eq!(restored_meta.name, "cta_strat");
     assert!(v1_dir.is_dir());
-    assert!(!root.join(".trash").join("v1_cta").exists());
+    assert!(!root.join(".trash").join("v1").exists());
 
     // 4. 模拟灾难性损坏并从 ZIP 备份还原
     fs::remove_dir_all(&v1_dir).unwrap();
     assert!(!v1_dir.exists());
 
     BackupEngine::restore_backup(root, &backup_item.filename).unwrap();
-    assert!(root.join("v1_cta").join("src/strategy.py").is_file());
+    assert!(root.join("cta_strat").join("src/strategy.py").is_file());
 }
 
 #[test]
@@ -413,8 +522,8 @@ fn test_empty_files_and_edge_case_diff() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
 
-    let v1_dir = root.join("v1_edge");
-    let v2_dir = root.join("v2_edge");
+    let v1_dir = root.join("edge_base");
+    let v2_dir = root.join("edge_mod");
 
     fs::create_dir_all(v1_dir.join("src")).unwrap();
     fs::create_dir_all(v2_dir.join("src")).unwrap();
@@ -423,7 +532,7 @@ fn test_empty_files_and_edge_case_diff() {
     fs::write(v1_dir.join("src/empty.py"), "").unwrap();
     fs::write(v2_dir.join("src/empty.py"), "").unwrap();
 
-    let diff_res = DiffEngine::compute_diff(root, "v1_edge", "v2_edge", Some("src/empty.py")).unwrap();
+    let diff_res = DiffEngine::compute_diff(root, "edge_base", "edge_mod", Some("src/empty.py")).unwrap();
     assert_eq!(diff_res.changed_files.len(), 1);
     assert_eq!(diff_res.changed_files[0].status, FileChangeStatus::Unchanged);
 
@@ -441,8 +550,9 @@ fn test_branch_management_and_tag_operations() {
 
     // 初始化版本
     index.versions.insert(
-        "v1_init".to_string(),
+        "v1".to_string(),
         VersionMeta {
+            name: "init_strat".to_string(),
             parents: vec![],
             branch: "main".to_string(),
             title: "Init".to_string(),
@@ -452,15 +562,15 @@ fn test_branch_management_and_tag_operations() {
     );
 
     // 分支创建与指针指向
-    index.branches.insert("main".to_string(), "v1_init".to_string());
-    index.branches.insert("feature/test".to_string(), "v1_init".to_string());
+    index.branches.insert("main".to_string(), "v1".to_string());
+    index.branches.insert("feature/test".to_string(), "v1".to_string());
     assert_eq!(index.branches.len(), 2);
 
     // 标签绑定与移除
-    index.tags.insert("v1.0.0".to_string(), "v1_init".to_string());
-    assert_eq!(index.tags.get("v1.0.0"), Some(&"v1_init".to_string()));
+    index.tags.insert("v1.0.0".to_string(), "v1".to_string());
+    assert_eq!(index.tags.get("v1.0.0"), Some(&"v1".to_string()));
 
-    index.tags.remove("v1.0.0");
+    index.tags.shift_remove("v1.0.0");
     assert!(!index.tags.contains_key("v1.0.0"));
 }
 
@@ -560,5 +670,47 @@ fn test_open_and_close_workspace_flow() {
     let closed_overview = ws_mgr.close_workspace().unwrap();
     assert!(!closed_overview.active);
     assert_eq!(closed_overview.workspace, None);
+}
+
+#[test]
+fn test_reindex_self_healing_with_decoupled_names() {
+    let _lock = TEST_CFG_MUTEX.lock().unwrap();
+    let tmp = tempdir().unwrap();
+    let ws_path = tmp.path().join("reindex_ws");
+    fs::create_dir_all(&ws_path).unwrap();
+
+    let ws_mgr = WorkspaceManager::new();
+    ws_mgr.open_workspace(&ws_path).unwrap();
+
+    // 1. 手动在磁盘创建两个未登记的策略目录
+    let strat_a = ws_path.join("manual_alpha");
+    let strat_b = ws_path.join("manual_trend");
+    file_ops::create_version_skeleton(&strat_a, "Manual Alpha", "").unwrap();
+    file_ops::create_version_skeleton(&strat_b, "Manual Trend", "").unwrap();
+
+    // 2. 执行 reindex 物理自愈
+    let res = ws_mgr.reindex().unwrap();
+    assert_eq!(res.scanned_count, 2);
+    assert_eq!(res.fixed_nodes, 2);
+
+    let overview = ws_mgr.get_overview().unwrap();
+    let index = overview.workspace.unwrap();
+    assert_eq!(index.versions.len(), 2);
+
+    // 验证分配了 v1, v2 并绑定了物理目录名
+    let names: Vec<String> = index.versions.values().map(|m| m.name.clone()).collect();
+    assert!(names.contains(&"manual_alpha".to_string()));
+    assert!(names.contains(&"manual_trend".to_string()));
+
+    // 3. 手动删除磁盘上的 manual_alpha
+    fs::remove_dir_all(&strat_a).unwrap();
+
+    // 4. 再次 reindex，验证悬空版本被清洗且祖父血统桥接
+    let res2 = ws_mgr.reindex().unwrap();
+    assert_eq!(res2.cleaned_broken_references.len(), 1);
+
+    let overview2 = ws_mgr.get_overview().unwrap();
+    let index2 = overview2.workspace.unwrap();
+    assert_eq!(index2.versions.len(), 1);
 }
 

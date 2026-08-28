@@ -1,3 +1,4 @@
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -64,11 +65,11 @@ pub struct WorkspaceIndex {
     #[serde(default)]
     pub metric_display: Option<MetricDisplayConfig>,
     #[serde(default)]
-    pub branches: HashMap<String, String>, // branch_name -> version_id
+    pub branches: IndexMap<String, String>, // branch_name -> version_id (严格保持分支创建先后时序)
     #[serde(default)]
-    pub tags: HashMap<String, String>, // tag_name -> version_id
-    #[serde(default)]
-    pub versions: HashMap<String, VersionMeta>, // version_id -> VersionMeta
+    pub tags: IndexMap<String, String>, // tag_name -> version_id (严格保持标签打标先后时序)
+    #[serde(default, serialize_with = "serialize_sorted_versions")]
+    pub versions: HashMap<String, VersionMeta>, // version_id -> VersionMeta (按 v1..vN 自然数字大小升序)
 }
 
 fn default_branch() -> String {
@@ -77,6 +78,39 @@ fn default_branch() -> String {
 
 fn default_next_id() -> u64 {
     1
+}
+
+/// 将版本列表严格按自然数字大小（v1, v2, ... v9, v10, v11）升序序列化写入 YAML
+fn serialize_sorted_versions<S>(
+    versions: &HashMap<String, VersionMeta>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    use serde::ser::SerializeMap;
+    let mut sorted_entries: Vec<(&String, &VersionMeta)> = versions.iter().collect();
+    sorted_entries.sort_by(|(a_id, _), (b_id, _)| {
+        let num_a = a_id
+            .strip_prefix('v')
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(u64::MAX);
+        let num_b = b_id
+            .strip_prefix('v')
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(u64::MAX);
+        if num_a != num_b {
+            num_a.cmp(&num_b)
+        } else {
+            a_id.cmp(b_id)
+        }
+    });
+
+    let mut map = serializer.serialize_map(Some(sorted_entries.len()))?;
+    for (k, v) in sorted_entries {
+        map.serialize_entry(k, v)?;
+    }
+    map.end()
 }
 
 /// 工作区概览信息响应

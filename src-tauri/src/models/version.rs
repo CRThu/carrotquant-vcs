@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VersionMeta {
     #[serde(default)]
+    pub name: String, // 物理文件夹名称 (如 "sma_cross_baseline")
+    #[serde(default)]
     pub parents: Vec<String>,
     pub branch: String,
     pub title: String,
@@ -53,6 +55,7 @@ pub struct MergeVersionRequest {
 /// 更新版本元数据请求 (PATCH /api/v1/versions/:id)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateVersionRequest {
+    pub name: Option<String>,
     pub title: Option<String>,
     pub summary: Option<String>,
 }

@@ -54,7 +54,7 @@ describe('UI: Unified Version Creation & Multi-Parent Merge (EvolveModal)', () =
 
   it('validates and submits merge request in multi-parent mode', async () => {
     (api.mergeVersions as any).mockResolvedValueOnce({
-      id: 'v4_combo_test',
+      id: 'v4',
     });
 
     render(<EvolveModal />);
@@ -63,7 +63,7 @@ describe('UI: Unified Version Creation & Multi-Parent Merge (EvolveModal)', () =
     const v3Btn = screen.getByRole('button', { name: /v3/i });
     fireEvent.click(v3Btn);
 
-    const nameInput = screen.getByPlaceholderText('版本名称');
+    const nameInput = screen.getByPlaceholderText('策略名称');
     fireEvent.change(nameInput, { target: { value: 'combo_test' } });
 
     const titleInput = screen.getByPlaceholderText('策略标题');

@@ -104,7 +104,7 @@ impl DagEngine {
             if let Some(fallback_ver) = latest_for_branch {
                 index.branches.insert(branch_name, fallback_ver);
             } else {
-                index.branches.remove(&branch_name);
+                index.branches.shift_remove(&branch_name);
             }
         }
 

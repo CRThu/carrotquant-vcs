@@ -30,7 +30,7 @@ CarrotQuant VCS 是一个面向策略研究员的轻量级版本控制工具。�
 
 ## ✨ 功能特性
 
-- **物理平铺存储**：每个策略版本对应一个独立文件夹（如 `strategies/v1_baseline/`），不依赖黑盒数据库，支持直接使用文件管理器或外部 IDE 读写。
+- **物理平铺存储**：每个策略版本对应一个独立文件夹（如 `strategies/baseline/`），不依赖黑盒数据库，支持直接使用文件管理器或外部 IDE 读写。
 - **DAG 演进拓扑**：支持新建版本、开辟分支与多父分支合并，拓扑画布自动排版并展示策略回测指标（Sharpe、MaxDD 等）。
 - **多模式差异比对**：
   - **代码对比**：内置 Monaco Editor 双栏代码比对；
@@ -48,22 +48,21 @@ CarrotQuant VCS 是一个面向策略研究员的轻量级版本控制工具。�
 
 ```text
 CTA_Alpha_Trend_Portfolio/          # 工作区根目录
-├── index.yaml                       # 索引文件 (记录版本拓扑、分支、标签与指标映射)
+├── index.yaml                       # 索引文件 (以 v1, v2 为唯一索引，记录 name、parents、分支与指标)
 ├── .vcsignore                       # 文件忽略规则
 ├── .trash/                          # 回收站目录
 ├── .backup/                         # ZIP 备份归档目录
 │   └── 20260827_113000_snapshot.zip
-└── strategies/                      # 策略版本物理目录
-    ├── v1_sma_cross_baseline/       # 版本 1
-    │   ├── .lock                    # 锁定标识文件 (可选)
-    │   ├── src/strategy.py          # 策略主代码
-    │   ├── docs/README.md           # 说明文档
-    │   ├── configs/default.yaml     # 参数配置
-    │   └── artifacts/metrics.yaml   # 回测指标产物
-    ├── v2_rsi_filter/               # 版本 2 (从 v1 派生)
-    ├── v3_bollinger_breakout/       # 版本 3 (从 v1 派生)
-    ├── v4_combo_alpha/              # 版本 4 (合并 v2 + v3)
-    └── v5_ml_regime_switch/         # 版本 5 (从 v4 派生)
+├── sma_cross_baseline/              # 策略版本 1 (name: sma_cross_baseline)
+│   ├── .lock                        # 锁定标识文件 (可选)
+│   ├── src/strategy.py              # 策略主代码
+│   ├── docs/readme.md               # 说明文档
+│   ├── config/params.yaml           # 参数配置
+│   └── artifacts/metrics.yaml       # 回测指标产物
+├── rsi_filter/                      # 策略版本 2 (从 v1 派生)
+├── bollinger_breakout/              # 策略版本 3 (从 v1 派生)
+├── combo_alpha/                     # 策略版本 4 (合并 v2 + v3)
+└── ml_regime_switch/                # 策略版本 5 (从 v4 派生)
 ```
 
 ---

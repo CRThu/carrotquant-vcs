@@ -158,7 +158,7 @@ export function calculateTopologicalRanks(nodes: DagNode[]): Map<string, number>
 
 /**
  * 1. 分支泳道排版引擎 (Branch-Lane Layout Engine)
- * 每个分支占独立一行，按拓扑时序从左到右平铺展开
+ * 每个分支占独立一行，按拓扑血统与时序单调展开，保证任意两节点零重叠与横向清晰对齐
  */
 export function computeBranchLaneLayout(nodes: DagNode[], edges: Edge[]): LayoutResult {
   if (!nodes || nodes.length === 0) return { nodes: [], edges, orderedBranches: [] };
@@ -167,21 +167,55 @@ export function computeBranchLaneLayout(nodes: DagNode[], edges: Edge[]): Layout
   const branchLaneMap = new Map<string, number>();
   orderedBranches.forEach((b, idx) => branchLaneMap.set(b, idx));
 
+  // 1. 全局 DAG 拓扑 Rank 计算
   const rankMap = calculateTopologicalRanks(nodes);
-  const laneRankCount = new Map<string, number>();
 
+  // 2. 按全局拓扑 Rank 升序（同 Rank 按创建时间）稳定排列所有节点
+  const allNodesSorted = [...nodes].sort((a, b) => {
+    const rankA = rankMap.get(a.id) ?? 0;
+    const rankB = rankMap.get(b.id) ?? 0;
+    if (rankA !== rankB) return rankA - rankB;
+
+    const timeA = a.data?.version?.meta?.created_at || '';
+    const timeB = b.data?.version?.meta?.created_at || '';
+    return timeA.localeCompare(timeB);
+  });
+
+  // 3. 计算每个节点的最终逻辑列坐标 (colIndex)
+  // 约束 1：colIndex(node) 必须严格大于其所有父节点的最终 colIndex (保持拓扑箭头单向向右)
+  // 约束 2：同一个分支泳道内，后一个节点的 colIndex 必须严格大于前一个节点的 colIndex (零重叠、单调时序)
+  const nodeColMap = new Map<string, number>();
+  const laneMaxCol = new Map<string, number>();
+
+  allNodesSorted.forEach((node) => {
+    const branch = node.data?.version?.meta?.branch || 'main';
+    const minRank = rankMap.get(node.id) ?? 0;
+
+    // 获取所有父节点的实际列坐标
+    const parents = node.data?.version?.meta?.parents || [];
+    let maxParentCol = -1;
+    parents.forEach((pId) => {
+      const pCol = nodeColMap.get(pId);
+      if (pCol !== undefined && pCol > maxParentCol) {
+        maxParentCol = pCol;
+      }
+    });
+
+    const currentLaneMax = laneMaxCol.get(branch) ?? -1;
+    // 分配列号：至少为初始 Rank，且至少比所有父节点大 1，且比当前分支前序节点大 1
+    const colIndex = Math.max(minRank, maxParentCol + 1, currentLaneMax + 1);
+
+    nodeColMap.set(node.id, colIndex);
+    laneMaxCol.set(branch, colIndex);
+  });
+
+  // 4. 生成绝对物理坐标
   const layoutedNodes: Node<DagNodeData>[] = nodes.map((node) => {
     const branch = node.data?.version?.meta?.branch || 'main';
     const laneIndex = branchLaneMap.get(branch) ?? 0;
-    const rank = rankMap.get(node.id) ?? 0;
+    const colIndex = nodeColMap.get(node.id) ?? (rankMap.get(node.id) ?? 0);
 
-    const key = `${laneIndex}_${rank}`;
-    const offset = laneRankCount.get(key) || 0;
-    laneRankCount.set(key, offset + 1);
-
-    const effectiveRank = rank + offset * 0.35;
-
-    const x = effectiveRank * LANE_CONFIG.colWidth + LANE_CONFIG.startX;
+    const x = colIndex * LANE_CONFIG.colWidth + LANE_CONFIG.startX;
     const y = laneIndex * LANE_CONFIG.laneHeight + LANE_CONFIG.startY;
 
     const tags = node.data?.version?.tags;

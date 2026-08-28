@@ -10,11 +10,18 @@ export interface MetricDisplayConfig {
 }
 
 export interface VersionMeta {
+  name?: string;
   parents: string[];
   branch: string;
   title: string;
   created_at: string;
   summary: string;
+}
+
+export interface UpdateVersionRequest {
+  name?: string;
+  title?: string;
+  summary?: string;
 }
 
 export interface VersionDetail {

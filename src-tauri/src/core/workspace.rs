@@ -180,31 +180,33 @@ impl WorkspaceManager {
                 }
 
                 scanned_count += 1;
+                existing_physical_dirs.insert(dir_name.clone());
 
-                // 检查是否符合规范 v{id}_{name}
-                let is_standard = IndexManager::extract_version_number(&dir_name).is_some();
-                let actual_ver_id = if is_standard {
-                    dir_name.clone()
+                // 检查 index.yaml 中是否已有版本匹配此物理目录
+                let matched_ver = index.versions.iter_mut().find(|(id, meta)| {
+                    if !meta.name.is_empty() {
+                        meta.name == dir_name
+                    } else {
+                        *id == &dir_name
+                    }
+                });
+
+                if let Some((_id, meta)) = matched_ver {
+                    if meta.name.is_empty() {
+                        meta.name = dir_name.clone();
+                        fixed_nodes += 1;
+                    }
                 } else {
-                    // 非标命名自愈：分配自增 ID 并重命名物理目录
+                    // 未登记的物理目录：自动分配自增逻辑 ID 并纳入 index.yaml
                     let next_id = self.index_manager.allocate_next_version_id(&ws_path, &mut index);
-                    let new_name = format!("v{}_{}", next_id, dir_name);
-                    let new_path = ws_path.join(&new_name);
-                    fs::rename(entry.path(), &new_path)?;
-                    fixed_nodes += 1;
-                    new_name
-                };
-
-                existing_physical_dirs.insert(actual_ver_id.clone());
-
-                // 若 index.yaml 缺失该物理版本的记录，则自动补齐
-                if !index.versions.contains_key(&actual_ver_id) {
+                    let new_ver_id = format!("v{}", next_id);
                     index.versions.insert(
-                        actual_ver_id.clone(),
+                        new_ver_id,
                         VersionMeta {
+                            name: dir_name.clone(),
                             parents: Vec::new(),
                             branch: "main".to_string(),
-                            title: actual_ver_id.clone(),
+                            title: dir_name.clone(),
                             created_at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                             summary: "物理扫描自动纳入".to_string(),
                         },
@@ -216,8 +218,13 @@ impl WorkspaceManager {
 
         // 2. 清洗 index.yaml 中存在但物理文件夹已被删除的悬空节点
         let mut broken_versions = Vec::new();
-        for ver_id in index.versions.keys() {
-            if !existing_physical_dirs.contains(ver_id) {
+        for (ver_id, meta) in &index.versions {
+            let physical_name = if meta.name.is_empty() {
+                ver_id
+            } else {
+                &meta.name
+            };
+            if !existing_physical_dirs.contains(physical_name) {
                 broken_versions.push(ver_id.clone());
             }
         }

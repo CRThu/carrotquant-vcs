@@ -108,7 +108,7 @@ export async function getVersion(id: string): Promise<VersionDetail> {
 
 export async function updateVersionMeta(
   id: string,
-  payload: { title?: string; summary?: string }
+  payload: { name?: string; title?: string; summary?: string }
 ): Promise<VersionDetail> {
   const res = await apiClient.patch<VersionDetail>(`/versions/${id}`, payload);
   return res.data;
