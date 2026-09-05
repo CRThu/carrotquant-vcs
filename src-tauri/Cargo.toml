@@ -5,24 +5,21 @@ description = "CarrotQuant Version Control System"
 authors = ["CarrotQuant Team"]
 license = "Apache-2.0"
 edition = "2021"
-default-run = "carrotquant-vcs"
+default-run = "vcs"
 
 [lib]
 name = "carrotquant_vcs_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]
-name = "carrotquant-vcs"
+name = "vcs"
 path = "src/main.rs"
-
-[[bin]]
-name = "carrotquant-vcs-server"
-path = "src/bin/server.rs"
 
 [build-dependencies]
 tauri-build = { version = "2.0.0", features = [] }
 
 [dependencies]
+clap = { version = "4.5", features = ["derive"] }
 tauri = { version = "2.0.0", features = [] }
 tauri-plugin-shell = "2.0.0"
 tokio = { version = "1.40", features = ["full"] }

@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite --open",
     "dev:desktop": "tauri dev",
-    "dev:server": "cargo run --bin carrotquant-vcs-server --manifest-path src-tauri/Cargo.toml",
+    "dev:server": "cargo run --bin vcs --manifest-path src-tauri/Cargo.toml -- server",
     "build": "tsc && vite build",
     "build:bin": "cmd /c build.bat",
     "build:desktop": "tauri build --no-bundle",

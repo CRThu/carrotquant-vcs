@@ -40,7 +40,8 @@ CarrotQuant VCS 是一个面向策略研究员的轻量级版本控制工具。�
   - **物理锁定**：通过 `.lock` 文件防止重要版本被修改或删除；
   - **回收站**：删除版本进入 `.trash/`，下游节点自动继承祖父节点保持拓扑连贯；
   - **快照备份**：支持将工作区一键打包为 `.backup/*.zip` 归档并支持完整还原。
-- **双运行模式**：支持以 Tauri 桌面应用运行，也可作为独立 Axum REST 服务运行，供 Python 脚本或 Web 端直接调用。
+- **三维一体运行模式**：支持以 Tauri 桌面应用运行，也可作为独立 Axum REST 服务运行，同时提供原生 Git 风格 CLI 命令行工具 (`vcs`)，无缝适配量化研究员与 AI Agent 自动化。
+- **Git 同构命令行 (`vcs`)**：为自动化和研究员脚本提供原生命令行支持，涵盖 `status`, `commit`, `checkout`, `branch`, `merge`, `diff`, `log`, `show`, `tag`, `lock`, `unlock`, `reindex`, `backup` 等核心命令，全局支持 `--json` 结构化输出与退出码，具备自动向上逐级追溯工作区根目录能力。
 
 ---
 
@@ -97,10 +98,10 @@ bun run dev:server
 
 ```bash
 # 启动独立后端服务
-cargo run --manifest-path src-tauri/Cargo.toml -- --server-only
+cargo run --bin vcs --manifest-path src-tauri/Cargo.toml -- server
 
 # 指定监听端口
-cargo run --manifest-path src-tauri/Cargo.toml -- --server-only --port 28888
+cargo run --bin vcs --manifest-path src-tauri/Cargo.toml -- server --port 28888
 ```
 
 ### 3. 生产构建打包
@@ -111,20 +112,64 @@ build.bat
 ```
 
 编译产物：
-- `bin/carrotquant-vcs.exe`：桌面独立可执行程序
-- `bin/carrotquant-vcs-server.exe`：独立 REST 控制台服务端
+- `bin/vcs.exe`：三合一统一可执行程序（内置桌面 GUI、独立 REST 控制台 Server 与 Git 风格 CLI）
 
 ### 4. 自动化测试
 
 ```bash
-# 运行后端 Rust 单元测试与集成测试
+# 运行后端 Rust 单元测试、REST API 集成测试与 CLI 测试 (35 项)
 cargo test --manifest-path src-tauri/Cargo.toml -- --nocapture
 
-# 运行前端 Vitest 测试
+# 运行前端 Vitest 单元测试 (102 项)
 bun run test
 
 # 检查前端类型并构建
 bun run build
+```
+
+---
+
+## 💻 Git 风格命令行 CLI (`vcs`)
+
+`vcs` 是面向量化研究员与 AI Agent 自动化的原生命令行工具。它采用与 Git 概念完全同构的交互模型，零学习成本，并且天生具备**物理逐级向上探测工作区根目录**能力（支持在任何子目录直接执行，亦可通过 `-C <path>` 显式指定）。
+
+### 常用命令一览
+
+| 命令 | 说明 | 示例 |
+| :--- | :--- | :--- |
+| `vcs` *(无子命令)* | **默认推荐**：直接拉起桌面图形界面 GUI（双击 `vcs.exe` 或终端运行） | `vcs` |
+| `vcs gui` | 显式启动桌面图形界面 GUI | `vcs gui` |
+| `vcs server [--port]` | 启动独立 Axum REST API 控制台后端服务 | `vcs server` 或 `vcs server --port 28888` |
+| `vcs init [PATH]` | 初始化新策略工作区 | `vcs init` 或 `vcs init ./my_workspace -n my_ws` |
+| `vcs status` | 查看当前工作区状态、HEAD 版本与分支概况 | `vcs status` |
+| `vcs show [VERSION]` | 查看指定版本或当前版本的详细元信息与回测指标 | `vcs show` 或 `vcs show v2` |
+| `vcs commit -m <MSG>` | 提交并创建新版本（推进分支指针，自动克隆父版本） | `vcs commit -m "优化均线周期"` |
+| `vcs checkout <TARGET>` | 检出并切换至指定分支或策略版本 | `vcs checkout dev` 或 `vcs checkout v1` |
+| `vcs checkout -b <NAME>` | 开辟新分支并立即检出切换 | `vcs checkout -b experiment` |
+| `vcs branch` | 分支管理（查看列表、创建、删除、重命名） | `vcs branch` 或 `vcs branch feat-ml` 或 `vcs branch -d old` |
+| `vcs merge <TARGET> -m <MSG>` | 合并目标分支或版本代码至当前分支 | `vcs merge feat-ml -m "合并机器学习特征"` |
+| `vcs diff <BASE> <TARGET>` | 双版本代码/配置彩色逐行差异比对 | `vcs diff v1 v2` 或 `vcs diff v1 v2 -p src/strategy.py` |
+| `vcs log` | 查看拓扑演进历史记录 | `vcs log` 或 `vcs log --oneline -n 5` |
+| `vcs tag [NAME] [VERSION]` | 标签管理（列表、打标、删除） | `vcs tag release-1.0 v3` 或 `vcs tag -d old-tag` |
+| `vcs lock [VERSION]` | 物理锁定版本（防误删误改） | `vcs lock v1` |
+| `vcs unlock [VERSION]` | 解除版本物理锁定 | `vcs unlock v1` |
+| `vcs reindex` | 扫描物理磁盘自愈 DAG 拓扑与自增流水号 | `vcs reindex` |
+| `vcs backup [ACTION]` | 工作区灾备归档（`create` / `list` / `restore`） | `vcs backup create -m "实盘前完整快照"` |
+
+### 面向 AI Agent 的自动化规范
+
+`vcs` 全局支持 `--json` 标志，可无缝对接任何 Agent 自动化流：
+
+```bash
+# 获取工作区机器可读状态
+vcs --json status
+
+# 机器可读提交新版本
+vcs --json commit -m "agent: tune hyperparams"
+
+# 规范退出码：
+# 0 表示执行成功，stdout 输出结构化 JSON 结果
+# 非 0 表示执行失败，stderr 输出统一强类型错误：{"error": "...", "code": "..."}
 ```
 
 ---

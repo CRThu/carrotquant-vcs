@@ -44,38 +44,30 @@ if not exist "%ROOT_DIR%node_modules" (
     )
 )
 
-:: 4. Build Desktop GUI executable (standalone exe, no installer bundle)
+:: 4. Build Unified Executable (vcs.exe containing GUI, Server, and Git-like CLI)
 echo.
-echo [1/2] Building Desktop GUI Executable (No-Bundle)...
+echo [*] Building Unified Executable (No-Bundle)...
 call !TAURI_CMD! build --no-bundle
 if !errorlevel! neq 0 (
     echo [!] Error: Tauri build failed.
     exit /b !errorlevel!
 )
 
-:: 5. Build Standalone REST Server executable
-echo.
-echo [2/2] Building Standalone REST Server Executable...
-cargo build --release --bin carrotquant-vcs-server --manifest-path "%SRC_TAURI_DIR%\Cargo.toml"
-if !errorlevel! neq 0 (
-    echo [!] Error: Cargo build for server binary failed.
-    exit /b !errorlevel!
-)
-
-:: 6. Copy artifacts to bin/
+:: 5. Copy artifacts to bin/
 echo.
 echo [*] Copying artifacts to %BIN_DIR%...
 
-if exist "%SRC_TAURI_DIR%\target\release\carrotquant-vcs.exe" (
+:: Remove obsolete separate server binary if present
+if exist "%BIN_DIR%\carrotquant-vcs-server.exe" del /f /q "%BIN_DIR%\carrotquant-vcs-server.exe" >nul 2>nul
+
+if exist "%SRC_TAURI_DIR%\target\release\vcs.exe" (
+    copy /Y "%SRC_TAURI_DIR%\target\release\vcs.exe" "%BIN_DIR%\vcs.exe" >nul
+    copy /Y "%SRC_TAURI_DIR%\target\release\vcs.exe" "%BIN_DIR%\carrotquant-vcs.exe" >nul
+) else if exist "%SRC_TAURI_DIR%\target\release\carrotquant-vcs.exe" (
+    copy /Y "%SRC_TAURI_DIR%\target\release\carrotquant-vcs.exe" "%BIN_DIR%\vcs.exe" >nul
     copy /Y "%SRC_TAURI_DIR%\target\release\carrotquant-vcs.exe" "%BIN_DIR%\carrotquant-vcs.exe" >nul
 ) else (
-    echo [!] Warning: carrotquant-vcs.exe not found in target\release.
-)
-
-if exist "%SRC_TAURI_DIR%\target\release\carrotquant-vcs-server.exe" (
-    copy /Y "%SRC_TAURI_DIR%\target\release\carrotquant-vcs-server.exe" "%BIN_DIR%\carrotquant-vcs-server.exe" >nul
-) else (
-    echo [!] Warning: carrotquant-vcs-server.exe not found in target\release.
+    echo [!] Warning: Compiled binary not found in target\release.
 )
 
 :: 7. Summary

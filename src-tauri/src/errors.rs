@@ -61,6 +61,31 @@ pub enum VcsError {
     InvalidOperation(String),
 }
 
+impl VcsError {
+    /// 获取业务错误标识码
+    pub fn error_code(&self) -> &'static str {
+        match self {
+            VcsError::WorkspaceNotFound(_) => "WORKSPACE_NOT_FOUND",
+            VcsError::VersionNotFound(_) => "VERSION_NOT_FOUND",
+            VcsError::VersionLocked(_) => "VERSION_LOCKED",
+            VcsError::VersionAlreadyExists(_) => "VERSION_ALREADY_EXISTS",
+            VcsError::InvalidVersionName(_) => "INVALID_VERSION_NAME",
+            VcsError::PathTraversal(_) => "PATH_TRAVERSAL_FORBIDDEN",
+            VcsError::CycleDetected(_) => "DAG_CYCLE_DETECTED",
+            VcsError::BranchNotFound(_) => "BRANCH_NOT_FOUND",
+            VcsError::TagNotFound(_) => "TAG_NOT_FOUND",
+            VcsError::FileNotFound(_) => "FILE_NOT_FOUND",
+            VcsError::TrashItemNotFound(_) => "TRASH_ITEM_NOT_FOUND",
+            VcsError::BackupNotFound(_) => "BACKUP_NOT_FOUND",
+            VcsError::IoError(_) => "IO_ERROR",
+            VcsError::YamlError(_) => "YAML_PARSE_ERROR",
+            VcsError::JsonError(_) => "JSON_PARSE_ERROR",
+            VcsError::ZipError(_) => "ZIP_ERROR",
+            VcsError::InvalidOperation(_) => "INVALID_OPERATION",
+        }
+    }
+}
+
 impl From<std::io::Error> for VcsError {
     fn from(err: std::io::Error) -> Self {
         VcsError::IoError(err.to_string())

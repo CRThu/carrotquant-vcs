@@ -114,6 +114,12 @@ impl WorkspaceManager {
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| "CarrotQuant-Workspace".to_string());
             self.index_manager.init_index(path, &ws_name)?;
+
+            let ignore_path = path.join(".vcsignore");
+            if !ignore_path.exists() {
+                let default_ignore = "# CarrotQuant VCS 忽略规则\n__pycache__/\n*.pyc\n.ipynb_checkpoints/\n.DS_Store\n*.tmp\n";
+                let _ = fs::write(&ignore_path, default_ignore);
+            }
         }
 
         let path_buf = path.to_path_buf();
@@ -169,12 +175,13 @@ impl WorkspaceManager {
         let mut fixed_nodes = 0;
         let mut existing_physical_dirs: HashSet<String> = HashSet::new();
 
-        // 1. 遍历工作区根目录
+        // 1. 遍历工作区根目录，收集所有有效物理目录及其实际物理修改时间
+        let mut dir_entries: Vec<(String, std::time::SystemTime)> = Vec::new();
         for entry in fs::read_dir(&ws_path)?.filter_map(|e| e.ok()) {
             if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                 let dir_name = entry.file_name().to_string_lossy().to_string();
 
-                // 排除系统保留目录（.trash, .backup, .git, .vscode 等隐藏文件夹以及 node_modules）
+                // 排除系统保留目录（.trash, .backup, .git, .vscode 等隐藏文件夹以及 node_modules, target, bin）
                 if dir_name.starts_with('.') || dir_name == "node_modules" || dir_name == "target" || dir_name == "bin" {
                     continue;
                 }
@@ -182,37 +189,78 @@ impl WorkspaceManager {
                 scanned_count += 1;
                 existing_physical_dirs.insert(dir_name.clone());
 
-                // 检查 index.yaml 中是否已有版本匹配此物理目录
-                let matched_ver = index.versions.iter_mut().find(|(id, meta)| {
-                    if !meta.name.is_empty() {
-                        meta.name == dir_name
-                    } else {
-                        *id == &dir_name
-                    }
-                });
+                let mtime = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                dir_entries.push((dir_name, mtime));
+            }
+        }
 
-                if let Some((_id, meta)) = matched_ver {
+        // 按照物理修改时间升序排序（最早的在最前，最晚的在最后）；时间相同时按目录名自然排序
+        dir_entries.sort_by(|(name_a, time_a), (name_b, time_b)| {
+            time_a.cmp(time_b).then_with(|| name_a.cmp(name_b))
+        });
+
+        // 核心统一状态机游标 (Unified Cursor State Machine):
+        // 初始游标继承当前工作区检出的 HEAD 版本 (若为空仓则为 None)
+        let mut cursor_head = index.active_version.clone();
+        let mut newly_added_versions = Vec::new();
+
+        for (dir_name, mtime) in dir_entries {
+            // 检查 index.yaml 中是否已有版本匹配此物理目录
+            let matched_ver_id = index.versions.iter().find_map(|(id, meta)| {
+                if (!meta.name.is_empty() && meta.name == dir_name) || *id == dir_name {
+                    Some(id.clone())
+                } else {
+                    None
+                }
+            });
+
+            if let Some(vid) = matched_ver_id {
+                // 已登记的物理目录：仅自愈非标物理绑定，并将游标同步推进
+                if let Some(meta) = index.versions.get_mut(&vid) {
                     if meta.name.is_empty() {
                         meta.name = dir_name.clone();
                         fixed_nodes += 1;
                     }
-                } else {
-                    // 未登记的物理目录：自动分配自增逻辑 ID 并纳入 index.yaml
-                    let next_id = self.index_manager.allocate_next_version_id(&ws_path, &mut index);
-                    let new_ver_id = format!("v{}", next_id);
-                    index.versions.insert(
-                        new_ver_id,
-                        VersionMeta {
-                            name: dir_name.clone(),
-                            parents: Vec::new(),
-                            branch: "main".to_string(),
-                            title: dir_name.clone(),
-                            created_at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-                            summary: "物理扫描自动纳入".to_string(),
-                        },
-                    );
-                    fixed_nodes += 1;
                 }
+                // 若此前无活跃版本（如首轮扫描冷启动），同步游标以便后续未登记目录自然承接演进
+                if cursor_head.is_none() {
+                    cursor_head = Some(vid);
+                }
+            } else {
+                // 未登记的物理目录：自动分配自增逻辑 ID 并纳入 index.yaml
+                let next_id = self.index_manager.allocate_next_version_id(&ws_path, &mut index);
+                let new_ver_id = format!("v{}", next_id);
+
+                let created_at_str = chrono::DateTime::<chrono::Local>::from(mtime)
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string();
+
+                // 统一父节点推导法则：
+                // 若游标存在，自然承接游标为父版本；若游标为空（从零起步的基底状态），则为根节点
+                let parents = match &cursor_head {
+                    Some(p) => vec![p.clone()],
+                    None => Vec::new(),
+                };
+
+                index.versions.insert(
+                    new_ver_id.clone(),
+                    VersionMeta {
+                        name: dir_name.clone(),
+                        parents,
+                        branch: index.active_branch.clone(),
+                        title: dir_name.clone(),
+                        created_at: created_at_str,
+                        summary: "物理扫描自动纳入".to_string(),
+                    },
+                );
+
+                // 游标随新版本顺延推进，支持批量新物理目录自然依次串联
+                cursor_head = Some(new_ver_id.clone());
+                newly_added_versions.push(new_ver_id);
+                fixed_nodes += 1;
             }
         }
 
@@ -237,7 +285,22 @@ impl WorkspaceManager {
         // 3. 重新同步 next_version_id
         let _ = self.index_manager.allocate_next_version_id(&ws_path, &mut index);
 
-        // 4. 写回 index.yaml
+        // 4. 指针与活跃版本推进（单一自洽逻辑）
+        if let Some(latest_added) = newly_added_versions.last() {
+            // 只要本次有新版本纳入（无论是冷启动首次纳入，还是日常增量拷入），统一推进 HEAD 与当前分支指针
+            index.active_version = Some(latest_added.clone());
+            index.branches.insert(index.active_branch.clone(), latest_added.clone());
+        } else if index.active_version.is_none() {
+            // 若原本无活跃版本且未新增目录，平滑将游标指向的版本激活
+            if let Some(c) = cursor_head {
+                if index.versions.contains_key(&c) {
+                    index.active_version = Some(c.clone());
+                    index.branches.insert(index.active_branch.clone(), c);
+                }
+            }
+        }
+
+        // 5. 写回 index.yaml
         self.index_manager.write_index(&ws_path, &index)?;
 
         Ok(ReindexResponse {

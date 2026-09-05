@@ -98,10 +98,10 @@ carrotquant-vcs/
     │   │   ├── handlers.rs          # 11 类 REST API 控制器 Handler 实现
     │   │   ├── routes.rs            # Axum 路由树装配与 CORS 中间件
     │   │   └── mod.rs
-    │   ├── bin/
-    │   │   └── server.rs            # 独立 REST API 控制台后端服务入口
+    │   ├── cli.rs                   # Git 风格 CLI 命令行解析与子命令调度核心
     │   ├── core/
     │   │   ├── backup_engine.rs     # .backup/ 原生 zip 灾备归档与解压
+    │   │   ├── branch_service.rs    # 分支与业务标签生命周期编排核心服务
     │   │   ├── dag_engine.rs        # DAG 环路检测、血统桥接继承与排版
     │   │   ├── diff_engine.rs       # 变动文件扫描、二进制探测与 Monaco Diff 提取
     │   │   ├── file_ops.rs          # 4 层骨架生成、.vcsignore 过滤与原子克隆
@@ -109,15 +109,17 @@ carrotquant-vcs/
     │   │   ├── lock_manager.rs      # .lock 物理检测与一键批量全清
     │   │   ├── sys_launcher.rs      # VS Code / PyCharm / Explorer 安全异步唤起
     │   │   ├── trash_manager.rs     # .trash/ 移动、列表、一键还原与彻底清空
+    │   │   ├── version_service.rs   # 策略版本创建、合并、激活、物理删除与祖父继承编排核心服务
     │   │   ├── workspace.rs         # 多工作区切换、全局配置持久化与物理自愈 (reindex)
     │   │   └── mod.rs
     │   ├── models/                  # 强类型 Rust 实体模型
     │   ├── errors.rs                # VcsError 统一业务错误与 HTTP 状态码映射
     │   ├── lib.rs                   # 库入口与 start_server 导出
-    │   └── main.rs                  # 桌面端主入口 (Tauri App + --server-only CLI 模式)
+    │   └── main.rs                  # 三合一统一主入口 (默认 Tauri GUI，支持 server 与 cli 子命令)
     └── tests/
-        ├── unit_tests.rs            # 12 项 Rust 单元测试 (覆盖核心算法与物理边界)
-        └── integration_tests.rs     # 4 大套件 Axum REST API 全端点与异常断言集成测试
+        ├── cli_tests.rs             # 12 项自动化端到端测试 (16 项全指令覆盖、GUI 帮助与独立 Server 探针)
+        ├── unit_tests.rs            # 17 项 Rust 单元测试 (覆盖核心算法与物理边界)
+        └── integration_tests.rs     # 6 大套件 Axum REST API 全端点与异常断言集成测试
 ```
 
 ---
@@ -230,5 +232,71 @@ bun run build
 2. **测试红线**：
    - 每次重构前端交互与模态框后，务必通过 DevTools 验证按钮点击反馈、错误提示捕获以及无折行与截断现象。
 
+---
 
+## 八、 Agent 自动化 CLI (`vcs`) 交互契约与最佳实践
 
+专为 AI Agent（如 Antigravity、Claude Code、Codex）与量化自动化管道设计的原生命令行执行规范：
+
+### 1. 为什么推荐 Agent 优先使用 CLI？
+- **零守护进程开销 (Zero-Daemon)**：无需预先启动 Axum HTTP 服务或 Tauri GUI 窗口，任何脚本或 Agent 直接通过 `vcs` 命令行进程即开即用；
+- **单一权威内核**：CLI 与 REST API 共同调用 `core::VersionService` 和 `core::BranchService`，业务规则与错误逻辑 100% 相同；
+- **自愈式工作区感知**：支持在工作区任意子目录执行（内部逐级向上递归查找 `index.yaml`），也可通过 `-C <path>` 显式指定根路径；
+- **状态机守恒与物理 SSOT**：每次指令执行完成后物理状态立即落盘，杜绝内存脏状态泄漏。
+
+### 2. 交互协议契约与退出码
+Agent 调用时**必须始终附加 `--json` 标志**以获得强类型机器可读输出：
+- **执行成功 (ExitCode = 0)**：标准输出 (stdout) 返回格式化 JSON 对象，例如：
+  ```json
+  { "id": "v3", "name": "sma_vol_filter", "branch": "dev", "parents": ["v2"] }
+  ```
+- **执行失败 (ExitCode != 0)**：标准错误 (stderr) 返回规范强类型错误 JSON：
+  ```json
+  { "error": "分支 dev 已存在", "code": "BRANCH_ALREADY_EXISTS" }
+  ```
+
+### 3. 核心指令与 Git 概念同构映射表
+
+| Git 命令 | VCS CLI 命令 | 自动化用途 / 行为 |
+| :--- | :--- | :--- |
+| `git status` | `vcs status [--json]` | 获取工作区概况、当前 HEAD 版本与分支状态 |
+| `git branch` | `vcs branch [name]` | 查询分支列表或新建分支 |
+| `git branch -d` | `vcs branch -d <name>` | 安全删除分支（阻止删除当前检出分支） |
+| `git branch -m` | `vcs branch -m <old> <new>` | 分支重命名 |
+| `git checkout` | `vcs checkout <branch\|version>` | 切换当前活跃分支或版本 |
+| `git checkout -b` | `vcs checkout -b <branch>` | 创建新分支并立即检出切换 |
+| `git commit -m` | `vcs commit -m <msg> [-n name]` | 从当前版本克隆并提交新版本，推进分支指针 |
+| `git merge` | `vcs merge <target> -m <msg>` | 将目标分支或版本合并进当前活跃分支 |
+| `git diff` | `vcs diff <base> <target> [-p path]` | 差异比对（支持彩色逐行输出或 `--json` 变更统计） |
+| `git log` | `vcs log [--oneline] [-n count]` | 拓扑演进历史追溯 |
+| `git tag` | `vcs tag [name] [version] [-d]` | 标签管理（发布版本标记） |
+| *(特有)* | `vcs lock / unlock [version]` | 物理锁定/解锁保护（阻止删除与误改） |
+| *(特有)* | `vcs reindex` | 物理磁盘扫描与非标自愈 |
+| *(特有)* | `vcs backup create/list/restore` | 全库 ZIP 灾备归档与无损还原 |
+
+### 4. 典型 Agent 策略研发与演化工作流
+
+```bash
+# 1. 查询当前工作区状态
+vcs --json status
+
+# 2. 开辟新实验分支并检出
+vcs --json checkout -b feat/ml-factor
+
+# 3. Agent 读写策略代码并运行回测 (例如使用 uv run python run_backtest.py)
+# ... 修改当前版本的 strategy.py 与 params.yaml ...
+
+# 4. 提交回测结果为新版本
+vcs --json commit -m "feat: 集成LightGBM动量因子" -n ml_factor_v1
+
+# 5. 与基准版本比对差异
+vcs diff v1 v2
+
+# 6. 切换回主分支并合并实验分支
+vcs checkout main
+vcs --json merge feat/ml-factor -m "merge: 合并LightGBM因子至主干"
+
+# 7. 生产定型，打标并物理锁定
+vcs tag prod-v2.0 v3
+vcs lock v3
+```

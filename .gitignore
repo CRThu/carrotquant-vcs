@@ -13,7 +13,7 @@ coverage/
 *.tsbuildinfo
 
 # 2. Rust / Cargo / Tauri 编译产物
-bin/
+/bin/
 src-tauri/target/
 src-tauri/gen/
 **/*.rs.bk
