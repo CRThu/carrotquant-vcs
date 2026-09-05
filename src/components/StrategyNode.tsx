@@ -7,7 +7,6 @@ import {
   GitFork,
   ArrowLeftRight,
   Trash2,
-  CheckCircle2,
   Tag,
 } from 'lucide-react';
 import { DagNodeData } from '../types';
@@ -184,9 +183,9 @@ export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
                   toggleLock(version.id);
                 }}
                 className="p-1 hover:bg-slate-800 rounded transition-colors"
-                title={version.is_locked ? '解除锁定' : '锁定版本'}
+                title={isLocked ? '解除锁定' : '锁定版本'}
               >
-                {version.is_locked ? (
+                {isLocked ? (
                   <Lock className="w-3 h-3 text-amber-400" />
                 ) : (
                   <Unlock className="w-3 h-3 text-slate-500 hover:text-slate-300" />
@@ -197,14 +196,14 @@ export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
               <button
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (!version.is_active) {
+                  if (!isActive) {
                     activateVersion(version.id);
                   }
                 }}
                 className="p-1 hover:bg-slate-800 rounded transition-colors"
-                title={version.is_active ? '当前活动版本' : '设为活动版本'}
+                title={isActive ? '当前活动版本' : '设为活动版本'}
               >
-                {version.is_active ? (
+                {isActive ? (
                   <span className="inline-flex items-center justify-center w-3 h-3">
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse-subtle shadow-sm shadow-emerald-400/80" />
                   </span>
@@ -219,17 +218,17 @@ export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
               <button
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (!version.is_locked) {
+                  if (!isLocked) {
                     openDeleteModal(version.id);
                   }
                 }}
-                disabled={version.is_locked}
+                disabled={isLocked}
                 className={`p-1 rounded transition-colors ${
-                  version.is_locked
+                  isLocked
                     ? 'text-slate-700 cursor-not-allowed opacity-40'
                     : 'text-slate-500 hover:text-rose-400 hover:bg-slate-800'
                 }`}
-                title={version.is_locked ? '已锁定版本不可删除，请先解锁' : '移入回收站'}
+                title={isLocked ? '已锁定版本不可删除，请先解锁' : '移入回收站'}
               >
                 <Trash2 className="w-3 h-3" />
               </button>

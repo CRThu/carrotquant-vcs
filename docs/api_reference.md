@@ -1,4 +1,4 @@
-# CarrotQuant VCS - RESTful API 契约手册 (API.md)
+# CarrotQuant VCS - RESTful API 契约手册 (api_reference.md)
 
 本文档定义了 **CarrotQuant VCS** 独立后端服务（Axum REST Server）对外暴露的全量标准 HTTP 接口契约，供 Web 前端、Tauri 桌面端、Python 脚本以及统一工作台（`CarrotQuant Studio`）调用。
 

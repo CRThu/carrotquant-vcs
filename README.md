@@ -172,6 +172,8 @@ vcs --json commit -m "agent: tune hyperparams"
 # 非 0 表示执行失败，stderr 输出统一强类型错误：{"error": "...", "code": "..."}
 ```
 
+完整指令参数、Git 同构映射与 Agent 最佳实践请参阅：[**CLI 命令行参考手册 (docs/cli_reference.md)**](docs/cli_reference.md)。
+
 ---
 
 ## 🔌 REST API
@@ -190,7 +192,7 @@ Axum 后端对外提供 11 类标准 RESTful API 端点（默认前缀 `/api/v1`
 - **配置管理**：`GET/PUT /config` · `GET/PATCH /workspace/config`
 - **系统调用**：`POST /system/open` · `POST /system/pick-directory`
 
-详细请求参数、JSON Schema 与错误码定义请参阅：[**API 契约手册 (API.md)**](API.md)。
+详细请求参数、JSON Schema 与错误码定义请参阅：[**RESTful API 契约手册 (docs/api_reference.md)**](docs/api_reference.md)。
 
 ---
 

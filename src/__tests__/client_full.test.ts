@@ -168,8 +168,8 @@ describe('API Client: Full Coverage Test Suite', () => {
 
     // Config
     await client.getGlobalConfig();
-    await client.updateGlobalConfig({ editor: 'code' });
-    expect(putSpy).toHaveBeenCalledWith('/config', { editor: 'code' });
+    await client.updateGlobalConfig({ editor_command: 'code' });
+    expect(putSpy).toHaveBeenCalledWith('/config', { editor_command: 'code' });
 
     await client.getWorkspaceConfig();
     await client.updateWorkspaceConfig({ workspace_name: 'New WS' });
