@@ -129,6 +129,98 @@ describe('UI: SettingsModal Component (5 Tabs & Actions & In-Modal Confirm)', ()
     });
   });
 
+  it('saves metrics configuration including optional match_key and filters empty rows', async () => {
+    render(<SettingsModal />);
+    fireEvent.click(screen.getByRole('button', { name: '展示指标' }));
+
+    fireEvent.change(screen.getByPlaceholderText('例如 meta.kind（未命中时回退默认字段）'), {
+      target: { value: 'meta.kind' },
+    });
+    // 添加一个留空分组（保存时应被过滤）
+    fireEvent.change(screen.getByPlaceholderText('新分组匹配值'), {
+      target: { value: 'empty_group' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '添加分组' }));
+    expect(screen.getByText('empty_group')).toBeInTheDocument();
+
+    // 添加有效分组并填写字段
+    fireEvent.change(screen.getByPlaceholderText('新分组匹配值'), {
+      target: { value: 'group_x' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '添加分组' }));
+    const keyInputs = screen.getAllByPlaceholderText('键名 / dot.path');
+    const labelInputs = screen.getAllByPlaceholderText('标签');
+    fireEvent.change(keyInputs[keyInputs.length - 1], { target: { value: ' stats.ratio ' } });
+    fireEvent.change(labelInputs[labelInputs.length - 1], { target: { value: ' Ratio ' } });
+
+    const saveMetricsBtn = screen.getByRole('button', { name: '保存指标设置' });
+    fireEvent.click(saveMetricsBtn);
+
+    await waitFor(() => {
+      expect(api.updateWorkspaceConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metric_display: expect.objectContaining({
+            match_key: 'meta.kind',
+            profiles: {
+              group_x: [{ key: 'stats.ratio', label: 'Ratio', format: 'number' }],
+            },
+          }),
+        })
+      );
+      expect(screen.getByText('展示指标配置已保存')).toBeInTheDocument();
+    });
+  });
+
+  it('resets metric config when switching to a workspace without metric_display', async () => {
+    useWorkspaceStore.setState({
+      isSettingsModalOpen: true,
+      overview: {
+        active: true,
+        workspace_path: '/ws/a',
+        recent_workspaces: [],
+        workspace: {
+          workspace_name: 'WS_A',
+          active_version: 'v1',
+          active_branch: 'main',
+          next_version_id: 2,
+          branches: { main: 'v1' },
+          tags: {},
+          versions: {},
+          metric_display: {
+            source_file: 'out/summary.json',
+            match_key: 'meta.kind',
+            fields: [{ key: 'score', label: 'Score', format: 'number' }],
+          },
+        },
+        dag: null,
+      },
+    });
+    const { rerender } = render(<SettingsModal />);
+    fireEvent.click(screen.getByRole('button', { name: '展示指标' }));
+    expect(screen.getByDisplayValue('meta.kind')).toBeInTheDocument();
+
+    useWorkspaceStore.setState({
+      overview: {
+        active: true,
+        workspace_path: '/ws/b',
+        recent_workspaces: [],
+        workspace: {
+          workspace_name: 'WS_B',
+          active_version: null,
+          active_branch: 'main',
+          next_version_id: 1,
+          branches: { main: '' },
+          tags: {},
+          versions: {},
+        },
+        dag: null,
+      },
+    });
+    rerender(<SettingsModal />);
+    expect(screen.queryByDisplayValue('meta.kind')).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue('artifacts/metrics.yaml')).toBeInTheDocument();
+  });
+
   it('saves metrics configuration in metrics tab', async () => {
     render(<SettingsModal />);
     fireEvent.click(screen.getByRole('button', { name: '展示指标' }));

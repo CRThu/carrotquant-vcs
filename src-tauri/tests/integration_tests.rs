@@ -679,3 +679,124 @@ async fn test_api_global_config_full_lifecycle_and_persistence() {
     assert_eq!(disk_cfg.theme, "light");
 }
 
+#[tokio::test]
+async fn test_api_metric_profiles_and_html_raw_stream() {
+    let (app, tmp, _guard) = setup_test_app().await;
+
+    // 1. 创建版本 v1 并写入嵌套 JSON 指标与离线 HTML 产物
+    let req = Request::builder()
+        .uri("/api/v1/versions")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "exp_alpha",
+                "branch": "main",
+                "parent": null,
+                "is_empty": true,
+                "title": "Exp Alpha",
+                "summary": "Nested metrics & HTML"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let out_dir = tmp.path().join("exp_alpha").join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::write(
+        out_dir.join("summary.json"),
+        json!({
+            "meta": { "kind": "kind_a" },
+            "stats": { "score": 2.15, "rate": 0.42 }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let html_body = "<!doctype html><html><body><h1>Report</h1></body></html>";
+    std::fs::write(out_dir.join("report.html"), html_body).unwrap();
+
+    // 2. PATCH /api/v1/workspace/config 配置 match_key + profiles
+    let req = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "metric_display": {
+                    "source_file": "out/summary.json",
+                    "match_key": "meta.kind",
+                    "fields": [{ "key": "stats.score", "label": "Score", "format": "number" }],
+                    "profiles": {
+                        "kind_a": [
+                            { "key": "stats.score", "label": "Score", "format": "number" },
+                            { "key": "stats.rate", "label": "Rate", "format": "percent" }
+                        ]
+                    }
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 3. GET /api/v1/workspace/config 校验持久化结果
+    let req = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let cfg_val: Value = serde_json::from_slice(&to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(cfg_val["metric_display"]["match_key"], "meta.kind");
+    assert_eq!(cfg_val["metric_display"]["profiles"]["kind_a"][1]["key"], "stats.rate");
+
+    // 4. GET /api/v1/versions/v1 校验已加载嵌套 metrics JSON
+    let req = Request::builder()
+        .uri("/api/v1/versions/v1")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let ver_val: Value = serde_json::from_slice(&to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(ver_val["metrics"]["meta"]["kind"], "kind_a");
+    assert_eq!(ver_val["metrics"]["stats"]["rate"], 0.42);
+
+    // 5. GET /api/v1/versions/v1/files/raw?path=out/report.html 校验 text/html MIME 与内容
+    let req = Request::builder()
+        .uri("/api/v1/versions/v1/files/raw?path=out%2Freport.html")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let ct = res
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(ct.contains("text/html"), "expected text/html, got: {}", ct);
+    let nosniff = res
+        .headers()
+        .get("x-content-type-options")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert_eq!(nosniff, "nosniff");
+    let csp = res
+        .headers()
+        .get("content-security-policy")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        csp.contains("connect-src 'none'"),
+        "expected CSP connect-src 'none', got: {}",
+        csp
+    );
+    let raw_bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(std::str::from_utf8(&raw_bytes).unwrap(), html_body);
+}
+

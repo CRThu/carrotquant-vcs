@@ -1,0 +1,130 @@
+name: Build and Create Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Run Test Suite Before Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Verify Tag Matches Manifest Versions
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $tagVer = $env:GITHUB_REF_NAME -replace '^v', ''
+          $pkgVer = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tauriVer = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $cargoContent = Get-Content src-tauri/Cargo.toml -Raw
+          if ($cargoContent -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw "未在 src-tauri/Cargo.toml 找到 version" }
+          $cargoVer = $Matches[1]
+          if ($tagVer -ne $pkgVer -or $tagVer -ne $tauriVer -or $tagVer -ne $cargoVer) {
+            throw "Tag ($tagVer) 与清单版本不一致: package.json=$pkgVer, tauri.conf.json=$tauriVer, Cargo.toml=$cargoVer"
+          }
+          Write-Host "Version check passed: v$tagVer"
+
+      - name: Setup Bun Environment
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install Frontend Dependencies & Test
+        shell: pwsh
+        run: |
+          bun install --frozen-lockfile
+          bun x tsc --noEmit
+          bun run test
+          bun run build
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust Build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri"
+
+      - name: Run Rust Tests (CLI/Server + Default GUI)
+        shell: pwsh
+        run: |
+          cargo test --no-default-features --manifest-path src-tauri/Cargo.toml
+          cargo test --manifest-path src-tauri/Cargo.toml
+
+  release:
+    name: Build Release Binaries & Publish
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write # 创建 GitHub Release 权限
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Bun Environment
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install Frontend Dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust Build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri"
+
+      # 1. 构建全量单文件 exe（GUI + REST Server + CLI）
+      - name: Build Full Release Binary (GUI + Server + CLI)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          bun run tauri build --no-bundle
+          $fullBin = "src-tauri/target/release/vcs.exe"
+          if (-not (Test-Path $fullBin)) { throw "未找到全量构建产物: $fullBin" }
+          Copy-Item -Force $fullBin "release-assets/vcs-windows-x64.exe"
+
+      # 2. 构建轻量单文件 exe（仅 CLI + REST Server，不含 Tauri/WebView2）
+      # 注意：两个构建共用 target/release/vcs.exe，必须先拷出全量产物再执行轻量构建
+      - name: Build Lightweight CLI/Server Release Binary
+        shell: pwsh
+        run: |
+          cargo build --release --no-default-features --bin vcs --manifest-path src-tauri/Cargo.toml
+          $cliBin = "src-tauri/target/release/vcs.exe"
+          if (-not (Test-Path $cliBin)) { throw "未找到轻量构建产物: $cliBin" }
+          Copy-Item -Force $cliBin "release-assets/vcs-cli-windows-x64.exe"
+
+      # 3. 生成 SHA256 校验清单
+      - name: Generate Checksums
+        shell: pwsh
+        run: |
+          $lines = Get-ChildItem -Path release-assets -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)"
+          }
+          $lines | Set-Content -Path "release-assets/SHA256SUMS.txt" -Encoding UTF8
+          Get-Content "release-assets/SHA256SUMS.txt"
+
+      - name: Upload Workflow Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: carrotquant-vcs-windows-x64
+          path: release-assets/*
+
+      # 4. 推送 v* 标签时自动创建 GitHub Release 并挂载双模式二进制 + 校验清单
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*

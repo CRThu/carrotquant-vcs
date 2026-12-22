@@ -21,6 +21,12 @@ pub struct MetricDisplayConfig {
     pub source_file: String, // 默认为 "artifacts/metrics.yaml"
     #[serde(default)]
     pub fields: Vec<MetricFieldConfig>,
+    /// 可选：指标对象内用于选择 profile 的点分路径（未命中时回退至 fields）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_key: Option<String>,
+    /// 可选：match_key 取值到字段列表的映射（保持声明顺序）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profiles: Option<IndexMap<String, Vec<MetricFieldConfig>>>,
 }
 
 fn default_metric_source() -> String {
@@ -48,6 +54,8 @@ impl Default for MetricDisplayConfig {
                     format: Some("percent".to_string()),
                 },
             ],
+            match_key: None,
+            profiles: None,
         }
     }
 }
@@ -152,5 +160,55 @@ pub struct BrowseDirsResponse {
     pub parent_path: Option<String>,
     pub drives: Vec<String>,
     pub entries: Vec<DirEntryItem>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_metric_display_backward_compat_and_profiles() {
+        // 旧格式无 match_key / profiles，反序列化应向后兼容且序列化省略空字段
+        let legacy_yaml = r#"
+source_file: artifacts/metrics.yaml
+fields:
+  - key: sharpe
+    label: Sharpe
+"#;
+        let legacy: MetricDisplayConfig = serde_yaml::from_str(legacy_yaml).unwrap();
+        assert_eq!(legacy.match_key, None);
+        assert_eq!(legacy.profiles, None);
+        let serialized_legacy = serde_yaml::to_string(&legacy).unwrap();
+        assert!(!serialized_legacy.contains("match_key"));
+        assert!(!serialized_legacy.contains("profiles"));
+
+        // 新格式支持点分 match_key 与 profiles 映射并保持声明顺序
+        let profiled_yaml = r#"
+source_file: out/summary.json
+match_key: meta.kind
+fields:
+  - key: score
+    label: Score
+profiles:
+  alpha:
+    - key: stats.ratio
+      label: Ratio
+      format: number
+  beta:
+    - key: stats.rate
+      label: Rate
+      format: percent
+"#;
+        let parsed: MetricDisplayConfig = serde_yaml::from_str(profiled_yaml).unwrap();
+        assert_eq!(parsed.match_key.as_deref(), Some("meta.kind"));
+        let profiles = parsed.profiles.as_ref().unwrap();
+        let keys: Vec<&str> = profiles.keys().map(String::as_str).collect();
+        assert_eq!(keys, vec!["alpha", "beta"]);
+        assert_eq!(profiles["alpha"][0].key, "stats.ratio");
+
+        let roundtrip: MetricDisplayConfig =
+            serde_yaml::from_str(&serde_yaml::to_string(&parsed).unwrap()).unwrap();
+        assert_eq!(roundtrip, parsed);
+    }
 }
 

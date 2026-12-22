@@ -14,10 +14,40 @@ vi.mock('@monaco-editor/react', () => ({
 }));
 
 describe('Diff Extended Coverage: ImageDiffView & SourceDiffView', () => {
-  it('ImageDiffView shows non-image notice for non-image file path', () => {
+  it('ImageDiffView shows unsupported notice for non-image non-html file path', () => {
     render(<ImageDiffView baseVersion="v1" targetVersion="v2" filePath="src/strategy.py" />);
-    expect(screen.getByText('非图片格式')).toBeInTheDocument();
-    expect(screen.getByText(/仅支持 PNG、JPG、SVG/)).toBeInTheDocument();
+    expect(screen.getByText('不支持的产物格式')).toBeInTheDocument();
+    expect(screen.getByText(/仅支持 PNG、JPG、SVG、WebP 等图片及 HTML 产物/)).toBeInTheDocument();
+  });
+
+  it('ImageDiffView renders sandboxed iframes without allow-same-origin for HTML artifacts', () => {
+    render(<ImageDiffView baseVersion="v1" targetVersion="v2" filePath="out/summary.html" />);
+    const baseFrame = screen.getByTitle('Base HTML Artifact');
+    const targetFrame = screen.getByTitle('Target HTML Artifact');
+    expect(baseFrame.tagName).toBe('IFRAME');
+    expect(targetFrame.tagName).toBe('IFRAME');
+    expect(baseFrame).toHaveAttribute('sandbox', 'allow-scripts');
+    expect(targetFrame).toHaveAttribute('sandbox', 'allow-scripts');
+    expect(baseFrame).toHaveAttribute('src', expect.stringContaining('/versions/v1/files/raw?path=out%2Fsummary.html'));
+    expect(targetFrame).toHaveAttribute('src', expect.stringContaining('/versions/v2/files/raw?path=out%2Fsummary.html'));
+  });
+
+  it('ImageDiffView shows placeholder instead of 404 iframe when HTML file is added', async () => {
+    const { useWorkspaceStore } = await import('../store/workspaceStore');
+    useWorkspaceStore.setState({
+      diffData: {
+        base_version: 'v1',
+        target_version: 'v2',
+        changed_files: [
+          { path: 'out/new.html', status: 'added', is_binary: false, base_size: 0, target_size: 128 },
+        ],
+      },
+    });
+    render(<ImageDiffView baseVersion="v1" targetVersion="v2" filePath="out/new.html" />);
+    expect(screen.getByText('基准版本无此文件')).toBeInTheDocument();
+    expect(screen.queryByTitle('Base HTML Artifact')).not.toBeInTheDocument();
+    expect(screen.getByTitle('Target HTML Artifact')).toBeInTheDocument();
+    useWorkspaceStore.setState({ diffData: null });
   });
 
   it('ImageDiffView renders base and target image elements with onError hiding', () => {

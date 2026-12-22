@@ -114,7 +114,7 @@
   ```json
   {
     "status": "ok",
-    "version": "1.0.0"
+    "version": "1.1.0"
   }
   ```
 
@@ -313,7 +313,7 @@
 
 ### 6.3 静态流式输出二进制图片与产物
 - **方法与路径**：`GET /versions/:id/files/raw?path=artifacts/equity_curve.png`
-- **说明**：直接返回图片二进制流（支持 PNG, JPEG, SVG, WebP）。
+- **说明**：按文件扩展名返回原始流（支持 PNG, JPEG, GIF, WebP, BMP, SVG 及 HTML/HTM），默认附带 `X-Content-Type-Options: nosniff`；对 `text/html` 与 `image/svg+xml` 额外下发 `Content-Security-Policy: connect-src 'none'; form-action 'none'; base-uri 'none'`，配合前端 `sandbox="allow-scripts"` iframe 隔离宿主本地 API。
 
 ---
 
@@ -412,7 +412,11 @@
 
 ### 10.3 工作区指标展示配置
 - `GET /workspace/config`：读取策略卡片指标字段映射；
-- `PATCH /workspace/config`：更新指标展示字段（如夏普比率、最大回撤等）。
+- `PATCH /workspace/config`：更新指标展示配置。`metric_display` 字段结构：
+  - `source_file`：版本目录内 JSON/YAML 指标文件相对路径；
+  - `fields`：默认字段列表（`{ key, label, format? }`，`key` 支持点分嵌套路径如 `a.b.c`）；
+  - `match_key` (可选)：指标对象内用于分类匹配的点分路径；
+  - `profiles` (可选)：`Record<string, MetricFieldConfig[]>`，按 `String(match_key 值)` 选中对应字段组，未配置或未命中时回退至 `fields`。
 
 ---
 

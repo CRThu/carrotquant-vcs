@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { flattenObject, computeDiffRows } from '../utils/diffUtils';
+import {
+  flattenObject,
+  computeDiffRows,
+  getNestedMetricValue,
+  resolveMetricFields,
+} from '../utils/diffUtils';
 
 describe('Table Diff Extraction & Flattening Tests', () => {
   it('should flatten nested configuration keys correctly', () => {
@@ -44,5 +49,33 @@ describe('Table Diff Extraction & Flattening Tests', () => {
 
     const newRow = rows.find((r) => r.key === 'new_param')!;
     expect(newRow.status).toBe('added');
+  });
+
+  it('resolves nested dot-path metrics, literal dot keys, array indices, and missing paths', () => {
+    const data = {
+      'flat.key': 42,
+      meta: { kind: 2, empty: null },
+      series: [{ val: 1.5 }, { val: 2.5 }],
+    };
+    expect(getNestedMetricValue(data, 'flat.key')).toBe(42);
+    expect(getNestedMetricValue(data, 'meta.kind')).toBe(2);
+    expect(getNestedMetricValue(data, 'series.1.val')).toBe(2.5);
+    expect(getNestedMetricValue(data, 'meta.empty.deep')).toBeUndefined();
+    expect(getNestedMetricValue(data, 'nonexistent.a')).toBeUndefined();
+    expect(getNestedMetricValue(null, 'meta.kind')).toBeUndefined();
+
+    const cfg = {
+      source_file: 'out/summary.json',
+      match_key: 'meta.kind',
+      fields: [{ key: 'flat.key', label: 'Default' }],
+      profiles: {
+        '2': [{ key: 'series.1.val', label: 'P2' }],
+      },
+    };
+    expect(resolveMetricFields(data, cfg)).toEqual([{ key: 'series.1.val', label: 'P2' }]);
+    expect(resolveMetricFields({ meta: { kind: 'other' } }, cfg)).toEqual([
+      { key: 'flat.key', label: 'Default' },
+    ]);
+    expect(resolveMetricFields(data, undefined)).toEqual([]);
   });
 });

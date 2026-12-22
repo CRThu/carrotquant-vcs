@@ -70,8 +70,11 @@ export const DiffWindow: React.FC = () => {
   };
 
   const getFileIcon = (filePath: string) => {
-    if (/\.(png|jpe?g|gif|webp|svg)$/i.test(filePath)) {
+    if (/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(filePath)) {
       return <ImageIcon className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />;
+    }
+    if (/\.(html?)$/i.test(filePath)) {
+      return <FileCode className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />;
     }
     if (filePath.endsWith('.py')) {
       return <FileCode className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />;

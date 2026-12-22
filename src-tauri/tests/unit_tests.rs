@@ -696,6 +696,8 @@ fn test_reindex_self_healing_with_decoupled_names() {
     let overview = ws_mgr.get_overview().unwrap();
     let index = overview.workspace.unwrap();
     assert_eq!(index.versions.len(), 2);
+    // 验证 reindex 同步 next_version_id == max_id + 1（不额外跳过流水号）
+    assert_eq!(index.next_version_id, 3);
 
     // 验证分配了 v1, v2 并绑定了物理目录名
     let names: Vec<String> = index.versions.values().map(|m| m.name.clone()).collect();
@@ -712,5 +714,6 @@ fn test_reindex_self_healing_with_decoupled_names() {
     let overview2 = ws_mgr.get_overview().unwrap();
     let index2 = overview2.workspace.unwrap();
     assert_eq!(index2.versions.len(), 1);
+    assert!(index2.next_version_id >= 2);
 }
 

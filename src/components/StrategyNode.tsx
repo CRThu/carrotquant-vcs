@@ -12,7 +12,11 @@ import {
 import { DagNodeData } from '../types';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import * as api from '../api/client';
-import { formatMetricValue } from '../utils/diffUtils';
+import {
+  formatMetricValue,
+  getNestedMetricValue,
+  resolveMetricFields,
+} from '../utils/diffUtils';
 import { getBranchBadgeClass } from '../utils/branchColors';
 
 export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
@@ -34,6 +38,7 @@ export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
     const isLocked = Boolean(version?.is_locked);
     const isActive = Boolean(version?.is_active);
     const metricConfig = overview?.workspace?.metric_display;
+    const activeMetricFields = resolveMetricFields(version?.metrics, metricConfig);
 
     // 打开 IDE
     const handleOpenIde = async (e: React.MouseEvent) => {
@@ -128,12 +133,12 @@ export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
           )}
 
           {/* 指标展示 */}
-          {version.metrics && metricConfig?.fields && metricConfig.fields.length > 0 && (
+          {version.metrics && activeMetricFields.length > 0 && (
             <div className="grid grid-cols-3 gap-1 bg-[#0b0f19] p-1.5 rounded border border-[#1e293b] font-mono text-[9px]">
-              {metricConfig.fields.map((f) => {
-                const val = version.metrics?.[f.key];
+              {activeMetricFields.map((f, idx) => {
+                const val = getNestedMetricValue(version.metrics, f.key);
                 return (
-                  <div key={f.key} className="flex flex-col items-center">
+                  <div key={`${f.key}-${idx}`} className="flex flex-col items-center">
                     <span className="text-slate-500 text-[8px] uppercase tracking-wider truncate">{f.label}</span>
                     <span className="font-semibold text-slate-200 mt-0.5">
                       {formatMetricValue(val, f.format)}

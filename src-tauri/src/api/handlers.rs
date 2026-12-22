@@ -520,6 +520,17 @@ pub async fn stream_version_file_raw(
         header::CONTENT_TYPE,
         HeaderValue::from_str(&mime_type).unwrap_or(HeaderValue::from_static("application/octet-stream")),
     );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    // 针对 HTML / SVG 产物强制封锁外连与表单提交，防止沙箱内脚本访问本地未鉴权 API（如 127.0.0.1:28888）
+    if mime_type.starts_with("text/html") || mime_type.starts_with("image/svg+xml") {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("connect-src 'none'; form-action 'none'; base-uri 'none'"),
+        );
+    }
 
     Ok((StatusCode::OK, headers, Body::from(data)).into_response())
 }

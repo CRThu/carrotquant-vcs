@@ -1,6 +1,6 @@
 [package]
 name = "carrotquant-vcs"
-version = "1.0.0"
+version = "1.1.0"
 description = "CarrotQuant Version Control System"
 authors = ["CarrotQuant Team"]
 license = "Apache-2.0"
@@ -15,15 +15,20 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 name = "vcs"
 path = "src/main.rs"
 
+[features]
+default = ["gui"]
+# 启用桌面图形界面 (Tauri 2 + WebView2)；关闭时仅编译轻量 CLI 与 REST Server
+gui = ["dep:tauri", "dep:tauri-plugin-shell"]
+
 [build-dependencies]
-tauri-build = { version = "2.0.0", features = [] }
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
-tauri = { version = "2.0.0", features = [] }
-tauri-plugin-shell = "2.0.0"
-tokio = { version = "1.40", features = ["full"] }
-axum = { version = "0.7", features = ["multipart", "ws"] }
+tauri = { version = "2", features = [], optional = true }
+tauri-plugin-shell = { version = "2", optional = true }
+tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "net", "signal", "fs", "time"] }
+axum = { version = "0.8", features = ["multipart", "ws"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["cors", "trace", "fs", "set-header"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -31,7 +36,6 @@ serde_json = "1.0"
 serde_yaml = "0.9"
 zip = { version = "2.2", default-features = false, features = ["deflate", "time"] }
 walkdir = "2.5"
-glob = "0.3"
 regex = "1.10"
 chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"
@@ -39,10 +43,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 thiserror = "2.0"
 mime_guess = "2.0"
 similar = { version = "2.6", features = ["text", "inline"] }
-dirs = "5.0"
-tempfile = "3.13"
+dirs = "6.0"
 indexmap = { version = "2.6", features = ["serde"] }
 
 [dev-dependencies]
 reqwest = { version = "0.12", features = ["json", "stream"] }
+tempfile = "3.13"
 tokio-test = "0.4"

@@ -57,15 +57,10 @@ if !errorlevel! neq 0 (
 echo.
 echo [*] Copying artifacts to %BIN_DIR%...
 
-:: Remove obsolete separate server binary if present
-if exist "%BIN_DIR%\carrotquant-vcs-server.exe" del /f /q "%BIN_DIR%\carrotquant-vcs-server.exe" >nul 2>nul
-
 if exist "%SRC_TAURI_DIR%\target\release\vcs.exe" (
     copy /Y "%SRC_TAURI_DIR%\target\release\vcs.exe" "%BIN_DIR%\vcs.exe" >nul
-    copy /Y "%SRC_TAURI_DIR%\target\release\vcs.exe" "%BIN_DIR%\carrotquant-vcs.exe" >nul
 ) else if exist "%SRC_TAURI_DIR%\target\release\carrotquant-vcs.exe" (
     copy /Y "%SRC_TAURI_DIR%\target\release\carrotquant-vcs.exe" "%BIN_DIR%\vcs.exe" >nul
-    copy /Y "%SRC_TAURI_DIR%\target\release\carrotquant-vcs.exe" "%BIN_DIR%\carrotquant-vcs.exe" >nul
 ) else (
     echo [!] Warning: Compiled binary not found in target\release.
 )

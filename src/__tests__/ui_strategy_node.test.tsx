@@ -151,4 +151,101 @@ describe('UI: StrategyNode Card Component', () => {
     fireEvent.click(diffBtn);
     expect(useWorkspaceStore.getState().isDiffOpen).toBe(true);
   });
+
+  it('resolves nested dot-path metrics via match_key profiles and falls back to fields', () => {
+    useWorkspaceStore.setState({
+      overview: {
+        active: true,
+        workspace_path: '/fake',
+        recent_workspaces: [],
+        workspace: {
+          workspace_name: 'Test_WS',
+          active_version: 'v2_nested',
+          active_branch: 'main',
+          next_version_id: 3,
+          branches: { main: 'v2_nested' },
+          tags: {},
+          versions: {},
+          metric_display: {
+            source_file: 'out/summary.json',
+            match_key: 'meta.kind',
+            fields: [{ key: 'stats.fallback', label: 'FB', format: 'number' }],
+            profiles: {
+              kind_a: [
+                { key: 'stats.score', label: 'SCORE', format: 'number' },
+                { key: 'stats.ratio', label: 'RATIO', format: 'percent' },
+              ],
+            },
+          },
+        },
+        dag: null,
+      },
+    });
+
+    const matchedNode = {
+      id: 'v2_nested',
+      version: {
+        ...mockNodeData.version,
+        id: 'v2_nested',
+        metrics: {
+          meta: { kind: 'kind_a' },
+          stats: { score: 1.85, ratio: 0.42 },
+        },
+      },
+    };
+    const { rerender } = render(
+      <ReactFlowProvider>
+        <StrategyNode
+          id="v2_nested"
+          data={matchedNode as any}
+          selected={false}
+          type="strategyNode"
+          zIndex={1}
+          isConnectable={false}
+          positionAbsoluteX={0}
+          positionAbsoluteY={0}
+          dragging={false}
+          deletable={false}
+          selectable={true}
+          draggable={false}
+        />
+      </ReactFlowProvider>
+    );
+    expect(screen.getByText('SCORE')).toBeInTheDocument();
+    expect(screen.getByText('1.85')).toBeInTheDocument();
+    expect(screen.getByText('42.0%')).toBeInTheDocument();
+
+    // 未命中 profile 时回退到默认 fields
+    const unmatchedNode = {
+      id: 'v3_other',
+      version: {
+        ...mockNodeData.version,
+        id: 'v3_other',
+        metrics: {
+          meta: { kind: 'unknown' },
+          stats: { fallback: 9.5 },
+        },
+      },
+    };
+    rerender(
+      <ReactFlowProvider>
+        <StrategyNode
+          id="v3_other"
+          data={unmatchedNode as any}
+          selected={false}
+          type="strategyNode"
+          zIndex={1}
+          isConnectable={false}
+          positionAbsoluteX={0}
+          positionAbsoluteY={0}
+          dragging={false}
+          deletable={false}
+          selectable={true}
+          draggable={false}
+        />
+      </ReactFlowProvider>
+    );
+    expect(screen.getByText('FB')).toBeInTheDocument();
+    expect(screen.getByText('9.50')).toBeInTheDocument();
+  });
 });

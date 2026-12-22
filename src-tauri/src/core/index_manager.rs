@@ -150,11 +150,11 @@ impl IndexManager {
         caps.get(1)?.as_str().parse::<u64>().ok()
     }
 
-    /// 计算并推进下一个自增版本 ID (保证全局单调自增)
-    pub fn allocate_next_version_id(
+    /// 只读计算下一个自增版本 ID（扫描 index.yaml 与磁盘实体目录，保证全局单调递增）
+    pub fn compute_next_version_id(
         &self,
         workspace_root: &Path,
-        index: &mut WorkspaceIndex,
+        index: &WorkspaceIndex,
     ) -> u64 {
         let mut max_id = index.next_version_id.saturating_sub(1);
 
@@ -184,7 +184,16 @@ impl IndexManager {
             }
         }
 
-        let allocated = max_id + 1;
+        max_id + 1
+    }
+
+    /// 计算并推进下一个自增版本 ID (保证全局单调自增)
+    pub fn allocate_next_version_id(
+        &self,
+        workspace_root: &Path,
+        index: &mut WorkspaceIndex,
+    ) -> u64 {
+        let allocated = self.compute_next_version_id(workspace_root, index);
         index.next_version_id = allocated + 1;
         allocated
     }

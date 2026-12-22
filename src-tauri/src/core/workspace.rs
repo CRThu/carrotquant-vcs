@@ -282,8 +282,8 @@ impl WorkspaceManager {
             fixed_nodes += 1;
         }
 
-        // 3. 重新同步 next_version_id
-        let _ = self.index_manager.allocate_next_version_id(&ws_path, &mut index);
+        // 3. 重新同步 next_version_id（仅对齐 max_id + 1，不额外消耗流水号）
+        index.next_version_id = self.index_manager.compute_next_version_id(&ws_path, &index);
 
         // 4. 指针与活跃版本推进（单一自洽逻辑）
         if let Some(latest_added) = newly_added_versions.last() {

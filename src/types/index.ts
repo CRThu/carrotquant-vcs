@@ -7,6 +7,8 @@ export interface MetricFieldConfig {
 export interface MetricDisplayConfig {
   source_file: string;
   fields: MetricFieldConfig[];
+  match_key?: string;
+  profiles?: Record<string, MetricFieldConfig[]>;
 }
 
 export interface VersionMeta {

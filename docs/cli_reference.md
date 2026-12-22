@@ -8,6 +8,7 @@
 
 - **零守护进程开销 (Zero-Daemon)**：无需预先启动 Axum HTTP 服务或 Tauri GUI 窗口，任何脚本或 Agent 直接通过 `vcs` 命令行进程即开即用。
 - **单一权威内核**：CLI 与 REST API 共同调用 `core::VersionService` 和 `core::BranchService`，业务规则与错误逻辑 100% 相同。
+- **可选轻量构建**：默认构建（`default = ["gui"]`）仍产出包含 GUI / Server / CLI 的单文件 `vcs.exe`；仅需 CLI 与 REST Server 时可附加 `--no-default-features`（`cargo build --release --no-default-features --bin vcs`）跳过 Tauri / WebView2 依赖。
 - **自愈式工作区感知**：支持在工作区任意子目录执行（内部逐级向上递归查找 `index.yaml`），也可通过 `-C <path>` 显式指定根路径。
 - **状态机守恒与物理 SSOT**：每次指令执行完成后物理状态立即落盘，杜绝内存脏状态泄漏。
 
