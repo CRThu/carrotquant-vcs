@@ -4,9 +4,9 @@ use std::process::Command;
 use tempfile::tempdir;
 use serde_json::Value;
 
-/// 获取编译出的 vcs 二进制路径
+/// 获取编译出的 cqvcs 二进制路径
 fn get_vcs_bin() -> PathBuf {
-    if let Ok(path) = std::env::var("CARGO_BIN_EXE_vcs") {
+    if let Ok(path) = std::env::var("CARGO_BIN_EXE_cqvcs") {
         return PathBuf::from(path);
     }
     let mut path = std::env::current_exe().unwrap();
@@ -14,7 +14,7 @@ fn get_vcs_bin() -> PathBuf {
     if path.ends_with("deps") {
         path.pop();
     }
-    let exe = if cfg!(windows) { "vcs.exe" } else { "vcs" };
+    let exe = if cfg!(windows) { "cqvcs.exe" } else { "cqvcs" };
     path.push(exe);
     path
 }
@@ -38,7 +38,7 @@ fn test_cli_init_and_status() {
 
     // 1. 初始化工作区
     let (ok, stdout, stderr) = run_vcs(&["init", &tmp_path, "--name", "AlphaRepo", "--json"]);
-    assert!(ok, "vcs init failed: {}", stderr);
+    assert!(ok, "cqvcs init failed: {}", stderr);
     let val: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(val["success"], true);
     assert_eq!(val["workspace_name"], "AlphaRepo");
@@ -47,7 +47,7 @@ fn test_cli_init_and_status() {
 
     // 2. 查看状态 (JSON 模式)
     let (ok, stdout, stderr) = run_vcs(&["-C", &tmp_path, "status", "--json"]);
-    assert!(ok, "vcs status --json failed: {}", stderr);
+    assert!(ok, "cqvcs status --json failed: {}", stderr);
     let val: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(val["active_branch"], "main");
     assert_eq!(val["versions_count"], 0);
@@ -368,7 +368,7 @@ fn test_cli_reindex_unindexed_raw_project() {
     // 确认为无 index 状态
     assert!(!tmp.path().join("index.yaml").exists());
 
-    // 对该原始工程执行 vcs reindex
+    // 对该原始工程执行 cqvcs reindex
     let (ok, stdout, stderr) = run_vcs(&["-C", &tmp_path, "reindex", "--json"]);
     assert!(ok, "reindex failed: {}", stderr);
     let val: Value = serde_json::from_str(&stdout).unwrap();

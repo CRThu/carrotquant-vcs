@@ -44,7 +44,7 @@ if not exist "%ROOT_DIR%node_modules" (
     )
 )
 
-:: 4. Build Unified Executable (vcs.exe containing GUI, Server, and Git-like CLI)
+:: 4. Build Unified Executable (cqvcs.exe containing GUI, Server, and Git-like CLI)
 echo.
 echo [*] Building Unified Executable (No-Bundle)...
 call !TAURI_CMD! build --no-bundle
@@ -57,10 +57,10 @@ if !errorlevel! neq 0 (
 echo.
 echo [*] Copying artifacts to %BIN_DIR%...
 
-if exist "%SRC_TAURI_DIR%\target\release\vcs.exe" (
-    copy /Y "%SRC_TAURI_DIR%\target\release\vcs.exe" "%BIN_DIR%\vcs.exe" >nul
+if exist "%SRC_TAURI_DIR%\target\release\cqvcs.exe" (
+    copy /Y "%SRC_TAURI_DIR%\target\release\cqvcs.exe" "%BIN_DIR%\cqvcs.exe" >nul
 ) else if exist "%SRC_TAURI_DIR%\target\release\carrotquant-vcs.exe" (
-    copy /Y "%SRC_TAURI_DIR%\target\release\carrotquant-vcs.exe" "%BIN_DIR%\vcs.exe" >nul
+    copy /Y "%SRC_TAURI_DIR%\target\release\carrotquant-vcs.exe" "%BIN_DIR%\cqvcs.exe" >nul
 ) else (
     echo [!] Warning: Compiled binary not found in target\release.
 )

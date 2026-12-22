@@ -8,7 +8,7 @@
 
 - **定位**：专为量化策略研究员打造的物理平铺式策略版本控制系统 (CarrotQuant VCS)，未来无缝嵌入 `CarrotQuant Studio` 统一大工作台。
 - **分层底座**：
-  - **后端内核 (`src-tauri/src/`)**：Rust Tokio/Axum 驱动的独立 RESTful 子服务 (`/api/v1/...`)，桌面端 (Tauri 2.0) 与 CLI 命令行 (`vcs`) 共享单一权威内核 (`core::VersionService`, `core::BranchService`)。
+  - **后端内核 (`src-tauri/src/`)**：Rust Tokio/Axum 驱动的独立 RESTful 子服务 (`/api/v1/...`)，桌面端 (Tauri 2.0) 与 CLI 命令行 (`cqvcs`) 共享单一权威内核 (`core::VersionService`, `core::BranchService`)。
   - **前端视图 (`src/`)**：React 18 + TypeScript + Zustand + ReactFlow + Monaco Editor 构筑的暗黑工业风高密交互视窗。
 
 ---

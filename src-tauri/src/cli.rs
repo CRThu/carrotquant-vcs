@@ -17,7 +17,7 @@ use crate::errors::VcsError;
 
 #[derive(Parser, Debug, Clone)]
 #[command(
-    name = "vcs",
+    name = "cqvcs",
     about = "CarrotQuant VCS - 物理平铺式量化策略版本控制系统",
     version = env!("CARGO_PKG_VERSION"),
     propagate_version = true
@@ -230,7 +230,7 @@ pub fn find_workspace_root(custom: Option<&Path>) -> Result<PathBuf, VcsError> {
     }
 
     Err(VcsError::WorkspaceNotFound(
-        "当前目录及其父级目录中未找到策略工作区 (缺少 index.yaml)。\n请在策略仓库目录下运行，或使用 'vcs init' 初始化，或使用 '-C <PATH>' 指定路径。".to_string(),
+        "当前目录及其父级目录中未找到策略工作区 (缺少 index.yaml)。\n请在策略仓库目录下运行，或使用 'cqvcs init' 初始化，或使用 '-C <PATH>' 指定路径。".to_string(),
     ))
 }
 

@@ -90,19 +90,19 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           bun run tauri build --no-bundle
-          $fullBin = "src-tauri/target/release/vcs.exe"
+          $fullBin = "src-tauri/target/release/cqvcs.exe"
           if (-not (Test-Path $fullBin)) { throw "未找到全量构建产物: $fullBin" }
-          Copy-Item -Force $fullBin "release-assets/vcs-windows-x64.exe"
+          Copy-Item -Force $fullBin "release-assets/cqvcs-windows-x64.exe"
 
       # 2. 构建轻量单文件 exe（仅 CLI + REST Server，不含 Tauri/WebView2）
-      # 注意：两个构建共用 target/release/vcs.exe，必须先拷出全量产物再执行轻量构建
+      # 注意：两个构建共用 target/release/cqvcs.exe，必须先拷出全量产物再执行轻量构建
       - name: Build Lightweight CLI/Server Release Binary
         shell: pwsh
         run: |
-          cargo build --release --no-default-features --bin vcs --manifest-path src-tauri/Cargo.toml
-          $cliBin = "src-tauri/target/release/vcs.exe"
+          cargo build --release --no-default-features --bin cqvcs --manifest-path src-tauri/Cargo.toml
+          $cliBin = "src-tauri/target/release/cqvcs.exe"
           if (-not (Test-Path $cliBin)) { throw "未找到轻量构建产物: $cliBin" }
-          Copy-Item -Force $cliBin "release-assets/vcs-cli-windows-x64.exe"
+          Copy-Item -Force $cliBin "release-assets/cqvcs-cli-windows-x64.exe"
 
       # 3. 生成 SHA256 校验清单
       - name: Generate Checksums

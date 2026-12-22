@@ -5,14 +5,14 @@ description = "CarrotQuant Version Control System"
 authors = ["CarrotQuant Team"]
 license = "Apache-2.0"
 edition = "2021"
-default-run = "vcs"
+default-run = "cqvcs"
 
 [lib]
 name = "carrotquant_vcs_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]
-name = "vcs"
+name = "cqvcs"
 path = "src/main.rs"
 
 [features]

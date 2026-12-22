@@ -36,7 +36,7 @@ async fn main() -> ExitCode {
             }
             #[cfg(not(feature = "gui"))]
             {
-                eprintln!("当前构建未启用 gui feature；请使用默认全量版 (`cargo build`) 或改用 `vcs server` / CLI 子命令。");
+                eprintln!("当前构建未启用 gui feature；请使用默认全量版 (`cargo build`) 或改用 `cqvcs server` / CLI 子命令。");
                 ExitCode::from(1)
             }
         }
