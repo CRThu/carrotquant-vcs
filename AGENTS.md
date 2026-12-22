@@ -16,8 +16,8 @@
 ## 二、 核心架构物理红线 (Non-Negotiable Constraints)
 
 1. **物理单一事实来源 (Physical SSOT)**：
-   - 物理磁盘文件夹 `strategies/v{id}_{name}/` 与根目录 `index.yaml` 是唯一真相；
-   - 锁定状态完全由物理 `.lock` 空文件的存在性决定，严禁在 `index.yaml` 中冗余维护 `is_locked`；
+   - 工作区根目录平铺的版本文件夹 `<workspace>/<name>/` 与根目录 `index.yaml` 是唯一真相（无额外 `strategies/` 子目录）；
+   - 锁定状态完全由物理 `.lock` 空文件的存在性决定，严禁在 `index.yaml` 中冗余维护 `is_locked`（当前为逻辑软锁，拦截通过 VCS 删除版本、修改元数据与重命名目录，不施加 OS 只读权限）；
    - 策略版本自增流水号 `next_version_id` 必须通过扫描磁盘实际最大数字 + 1 动态自愈推导。
 2. **原子性与单源并发保护**：
    - 创建、克隆、Merge、写索引与还原等写入操作，必须在临时目录/临时文件操作完成后执行原子重命名 (`rename`)，任一步骤失败立即物理回滚，退出绝不残留脏状态。
@@ -31,7 +31,7 @@
 ## 三、 UI/UX 工业级交互与零 AI 味道规范
 
 1. **暗黑工业级质感**：严格遵循 Linear / VS Code 暗黑工业风设计 (`#0b0f19`, `#111827`, `#161f30`, `#1e293b`)，严禁粗糙廉价的荧光辉光与刺眼投影，采用精细暗边框与柔和微光聚焦 (`ring-1 ring-emerald-500/50`)。
-2. **文案零 AI 味道**：文案保持精炼、中立、短动词驱动，拒绝解释性套话与原型感词汇（统一采用“新建版本”、“分支合并”、“基础模板”等标准量化工程词汇）。
+2. **文案零 AI 味道**：文案保持精炼、中立、短动词驱动，拒绝解释性套话与原型感词汇（统一采用“新建版本”、“分支合并”、“空目录”等标准量化工程词汇）。
 3. **零阻塞与可逆体验**：严禁调用破坏视觉上下文的原生阻塞弹窗 (`alert`/`confirm`)，统一使用内置自洽组件；破坏性操作必须物理隔离（Danger Zone）并支持明确二次确认。
 4. **版式容错**：严格防御文本溢出与错位折行；模态框统一采用常驻底部操作栏 (Sticky Footer)，确保提交按钮永不被长内容挤出视窗。
 
@@ -58,5 +58,6 @@ bun run build
 ## 五、 关联技术契约指引 (按需查阅)
 
 - **RESTful API 全量接口契约与请求示例**：请参阅 [`docs/api_reference.md`](./docs/api_reference.md)。
-- **Agent 自动化 CLI 交互规范与 Git 映射表**：请参阅 [`docs/cli_reference.md`](./docs/cli_reference.md)。
+- **Agent 自动化 CLI 交互规范**：请参阅 [`docs/cli_reference.md`](./docs/cli_reference.md)。
+- **Agent Skill 精炼操作指南**：请参阅 [`skills/cqvcs/SKILL.md`](./skills/cqvcs/SKILL.md)。
 - **端到端测试**：使用 `chrome-devtools` MCP 工具在本地 `http://localhost:5173` 模拟用户行为验证。

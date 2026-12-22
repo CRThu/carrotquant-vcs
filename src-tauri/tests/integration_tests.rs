@@ -123,6 +123,24 @@ async fn test_api_workspace_and_branches_flow() {
     let ver3: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(ver3["id"], "v3");
 
+    // 5. POST /api/v1/versions/merge (重复父版本必须被拒绝返回 400)
+    let req_dup = Request::builder()
+        .uri("/api/v1/versions/merge")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "combo_dup",
+                "branch": "main",
+                "parents": ["v2", "v2"],
+                "title": "重复父版本"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let res_dup = app.clone().oneshot(req_dup).await.unwrap();
+    assert_eq!(res_dup.status(), StatusCode::BAD_REQUEST);
+
     // 5. POST /api/v1/versions/merge (多父合并演进 -> 逻辑 ID: v4)
     let req = Request::builder()
         .uri("/api/v1/versions/merge")
@@ -186,7 +204,11 @@ async fn test_api_workspace_and_branches_flow() {
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
 
-    // 6. GET /api/v1/diff
+    // 6. GET /api/v1/diff (写入真实文件，避免空目录弱断言假阳性；v1 已于步骤 5.1 重命名为 new_base)
+    std::fs::create_dir_all(tmp.path().join("new_base/src")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("combo/src")).unwrap();
+    std::fs::write(tmp.path().join("new_base/src/strategy.py"), "print('v1')\n").unwrap();
+    std::fs::write(tmp.path().join("combo/src/strategy.py"), "print('v4')\n").unwrap();
     let req = Request::builder()
         .uri("/api/v1/diff?base=v1&target=v4&path=src/strategy.py")
         .method("GET")
@@ -199,7 +221,8 @@ async fn test_api_workspace_and_branches_flow() {
     let diff: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(diff["base_version"], "v1");
     assert_eq!(diff["target_version"], "v4");
-    assert!(diff["file_diff"].is_object());
+    assert_eq!(diff["file_diff"]["base_content"], "print('v1')\n");
+    assert_eq!(diff["file_diff"]["target_content"], "print('v4')\n");
 
     // 7. POST /api/v1/versions (留空名称与标题自动 Fallback 测试)
     let req = Request::builder()
@@ -441,6 +464,7 @@ async fn test_api_backups_and_raw_files_and_settings() {
 
     // 写入一个二进制测试图片到物理目录 raw_test
     let png_path = tmp.path().join("raw_test").join("artifacts").join("chart.png");
+    std::fs::create_dir_all(png_path.parent().unwrap()).unwrap();
     std::fs::write(&png_path, vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();
 
     // GET /api/v1/versions/v1/files/raw?path=artifacts/chart.png

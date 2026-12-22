@@ -45,7 +45,7 @@ pub struct MergeVersionRequest {
     pub name: String,
     pub branch: String,
     pub parents: Vec<String>,
-    pub seed_parent: Option<String>, // 作为物理底子拷贝的父版本 ID（如果为 None 则使用空白模板）
+    pub seed_parent: Option<String>, // 作为物理底子拷贝的父版本 ID（为 None 时默认克隆 parents[0]）
     #[serde(default)]
     pub title: String,
     #[serde(default)]

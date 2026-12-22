@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::core::backup_engine::BackupEngine;
@@ -35,7 +36,7 @@ pub struct MergeVersionsArgs {
 pub struct VersionService;
 
 impl VersionService {
-    /// 提交创建新版本（支持基于当前HEAD派生、指定历史版本派生或创建初始模板）
+    /// 提交创建新版本（支持基于当前 HEAD 派生、指定历史版本派生或创建空目录版本）
     pub fn create_version(
         ws_path: &Path,
         index_manager: &IndexManager,
@@ -81,7 +82,7 @@ impl VersionService {
         };
 
         if args.is_empty || parents.is_empty() {
-            file_ops::create_version_skeleton(&target_dir, &final_title, &args.summary)?;
+            file_ops::create_empty_version_dir(&target_dir)?;
         } else {
             let parent_meta = index.versions.get(&parents[0]).unwrap();
             let parent_dir_name = if parent_meta.name.is_empty() {
@@ -90,11 +91,13 @@ impl VersionService {
                 &parent_meta.name
             };
             let parent_dir = ws_path.join(parent_dir_name);
-            if parent_dir.is_dir() {
-                file_ops::clone_version_dir(&parent_dir, &target_dir, &ignore_rules)?;
-            } else {
-                file_ops::create_version_skeleton(&target_dir, &final_title, &args.summary)?;
+            if !parent_dir.is_dir() {
+                return Err(VcsError::VersionNotFound(format!(
+                    "父版本 '{}' 物理目录不存在: {:?}",
+                    parents[0], parent_dir
+                )));
             }
+            file_ops::clone_version_dir(&parent_dir, &target_dir, &ignore_rules)?;
         }
 
         let target_branch = if args.branch.trim().is_empty() {
@@ -136,14 +139,42 @@ impl VersionService {
             ));
         }
 
+        let unique_parents: HashSet<&String> = args.parents.iter().collect();
+        if unique_parents.len() < 2 {
+            return Err(VcsError::InvalidOperation(
+                "合并操作至少需要两个不同的父版本".to_string(),
+            ));
+        }
+
         for p_id in &args.parents {
             if !index.versions.contains_key(p_id) {
                 return Err(VcsError::VersionNotFound(p_id.clone()));
             }
         }
 
-        // 自动触发合并前全库快照备份
-        let _ = BackupEngine::create_backup(ws_path, &index.workspace_name, Some("合并前自动快照"));
+        let seed_id = args.seed_parent.as_ref().unwrap_or(&args.parents[0]).clone();
+        if !args.parents.contains(&seed_id) {
+            return Err(VcsError::InvalidOperation(format!(
+                "seed 版本 '{}' 必须属于合并父版本 {:?} 之一",
+                seed_id, args.parents
+            )));
+        }
+        let seed_meta = index
+            .versions
+            .get(&seed_id)
+            .ok_or_else(|| VcsError::VersionNotFound(seed_id.clone()))?;
+        let seed_dir_name = if seed_meta.name.is_empty() {
+            seed_id.as_str()
+        } else {
+            seed_meta.name.as_str()
+        };
+        let seed_dir = ws_path.join(seed_dir_name);
+        if !seed_dir.is_dir() {
+            return Err(VcsError::VersionNotFound(format!(
+                "seed 版本 '{}' 物理目录不存在: {:?}",
+                seed_id, seed_dir
+            )));
+        }
 
         let next_id = index_manager.allocate_next_version_id(ws_path, &mut index);
         let raw_name = args.name.trim();
@@ -162,6 +193,9 @@ impl VersionService {
             )));
         }
 
+        // 所有参数与物理边界校验通过后，再触发合并前全库快照备份
+        let _ = BackupEngine::create_backup(ws_path, &index.workspace_name, Some("合并前自动快照"));
+
         let new_ver_id = format!("v{}", next_id);
 
         let final_title = if args.title.trim().is_empty() {
@@ -172,17 +206,7 @@ impl VersionService {
 
         let ignore_rules = file_ops::load_vcsignore(ws_path);
 
-        let seed_id = args.seed_parent.as_ref().unwrap_or(&args.parents[0]);
-        let seed_meta = index.versions.get(seed_id);
-        let seed_dir_name = seed_meta
-            .map(|m| if m.name.is_empty() { seed_id.as_str() } else { m.name.as_str() })
-            .unwrap_or(seed_id.as_str());
-        let seed_dir = ws_path.join(seed_dir_name);
-        if seed_dir.is_dir() {
-            file_ops::clone_version_dir(&seed_dir, &target_dir, &ignore_rules)?;
-        } else {
-            file_ops::create_version_skeleton(&target_dir, &final_title, &args.summary)?;
-        }
+        file_ops::clone_version_dir(&seed_dir, &target_dir, &ignore_rules)?;
 
         let target_branch = if args.branch.trim().is_empty() {
             index.active_branch.clone()

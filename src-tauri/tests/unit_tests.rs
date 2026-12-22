@@ -69,14 +69,14 @@ fn test_dag_topological_sort_and_edges() {
     );
 
     // 创建对应物理目录
-    for (dir_name, title) in [
+    for (dir_name, _title) in [
         ("sma_base", "sma_base"),
         ("rsi_filter", "rsi_filter"),
         ("atr_stop", "atr_stop"),
         ("combo_merge", "combo_merge"),
     ] {
         let v_dir = root.join(dir_name);
-        file_ops::create_version_skeleton(&v_dir, title, "").unwrap();
+        file_ops::create_empty_version_dir(&v_dir).unwrap();
     }
 
     let graph = DagEngine::build_dag_graph(root, &index_mgr, &index).unwrap();
@@ -470,7 +470,8 @@ fn test_trash_and_backup_disaster_recovery() {
     let mut index = index_mgr.init_index(root, "Disaster-Recovery").unwrap();
 
     let v1_dir = root.join("cta_strat");
-    file_ops::create_version_skeleton(&v1_dir, "CTA", "Summary").unwrap();
+    file_ops::create_empty_version_dir(&v1_dir).unwrap();
+    fs::write(v1_dir.join("strategy.py"), "print('cta')\n").unwrap();
     index.versions.insert(
         "v1".to_string(),
         VersionMeta {
@@ -514,7 +515,7 @@ fn test_trash_and_backup_disaster_recovery() {
     assert!(!v1_dir.exists());
 
     BackupEngine::restore_backup(root, &backup_item.filename).unwrap();
-    assert!(root.join("cta_strat").join("src/strategy.py").is_file());
+    assert!(root.join("cta_strat").join("strategy.py").is_file());
 }
 
 #[test]
@@ -685,8 +686,8 @@ fn test_reindex_self_healing_with_decoupled_names() {
     // 1. 手动在磁盘创建两个未登记的策略目录
     let strat_a = ws_path.join("manual_alpha");
     let strat_b = ws_path.join("manual_trend");
-    file_ops::create_version_skeleton(&strat_a, "Manual Alpha", "").unwrap();
-    file_ops::create_version_skeleton(&strat_b, "Manual Trend", "").unwrap();
+    file_ops::create_empty_version_dir(&strat_a).unwrap();
+    file_ops::create_empty_version_dir(&strat_b).unwrap();
 
     // 2. 执行 reindex 物理自愈
     let res = ws_mgr.reindex().unwrap();

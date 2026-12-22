@@ -394,7 +394,7 @@ export const EvolveModal: React.FC = () => {
             </div>
           )}
 
-          {/* 单父模式下的代码继承/基础模板切换 */}
+          {/* 单父模式下的代码继承/空目录切换 */}
           {isSingleParent && (
             <div className="grid grid-cols-2 gap-1.5 bg-[#0b0f19] p-1 rounded-lg border border-slate-800">
               <button
@@ -417,7 +417,7 @@ export const EvolveModal: React.FC = () => {
                   }`}
               >
                 <FilePlus className="w-3 h-3" />
-                <span>基础模板</span>
+                <span>空目录</span>
               </button>
             </div>
           )}

@@ -79,7 +79,7 @@ pub enum Commands {
         #[arg(short = 'b', long, help = "指定提交所属分支 (默认当前活跃分支)")]
         branch: Option<String>,
 
-        #[arg(long, help = "创建初始空模板 (不克隆父版本代码)")]
+        #[arg(long, help = "创建空目录版本 (不克隆父版本文件)")]
         empty: bool,
     },
 

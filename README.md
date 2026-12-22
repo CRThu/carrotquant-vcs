@@ -30,14 +30,14 @@ CarrotQuant VCS 是一个面向策略研究员的轻量级版本控制工具。�
 
 ## ✨ 功能特性
 
-- **物理平铺存储**：每个策略版本对应一个独立文件夹（如 `strategies/baseline/`），不依赖黑盒数据库，支持直接使用文件管理器或外部 IDE 读写。
+- **物理平铺存储**：每个策略版本直接平铺在工作区根目录下的独立文件夹（如 `<workspace>/sma_cross_baseline/`），不依赖黑盒数据库，支持直接使用文件管理器或外部 IDE 读写。
 - **DAG 演进拓扑**：支持新建版本、开辟分支与多父分支合并，拓扑画布自动排版并展示策略回测指标（Sharpe、MaxDD 等）。
 - **多模式差异比对**：
   - **代码对比**：内置 Monaco Editor 双栏代码比对；
   - **参数对比**：结构化 YAML / JSON 参数表格增删改及数值差值比对；
   - **图表比对**：支持净值曲线等图片产物流式渲染比对。
 - **保护与灾备**：
-  - **物理锁定**：通过 `.lock` 文件防止重要版本被修改或删除；
+  - **物理锁定**：通过 `.lock` 空文件防止版本被 VCS 删除、修改元数据或重命名（逻辑软锁，不修改 OS 只读权限）；
   - **回收站**：删除版本进入 `.trash/`，下游节点自动继承祖父节点保持拓扑连贯；
   - **快照备份**：支持将工作区一键打包为 `.backup/*.zip` 归档并支持完整还原。
 - **三维一体运行模式**：支持以 Tauri 桌面应用运行，也可作为独立 Axum REST 服务运行，同时提供原生 Git 风格 CLI 命令行工具 (`cqvcs`)，无缝适配量化研究员与 AI Agent 自动化。
@@ -54,12 +54,12 @@ CTA_Alpha_Trend_Portfolio/          # 工作区根目录
 ├── .trash/                          # 回收站目录
 ├── .backup/                         # ZIP 备份归档目录
 │   └── 20260827_113000_snapshot.zip
-├── sma_cross_baseline/              # 策略版本 1 (name: sma_cross_baseline)
+├── sma_cross_baseline/              # 策略版本 1 (name: sma_cross_baseline，内容结构完全自定义)
 │   ├── .lock                        # 锁定标识文件 (可选)
-│   ├── src/strategy.py              # 策略主代码
-│   ├── docs/readme.md               # 说明文档
-│   ├── config/params.yaml           # 参数配置
-│   └── artifacts/metrics.yaml       # 回测指标产物
+│   ├── research.yaml                # 示例：策略/研究配置
+│   ├── run_backtest.py              # 示例：策略脚本
+│   ├── NOTES.md                     # 示例：单版本实验笔记
+│   └── report/                      # 示例：回测报告与指标产物
 ├── rsi_filter/                      # 策略版本 2 (从 v1 派生)
 ├── bollinger_breakout/              # 策略版本 3 (从 v1 派生)
 ├── combo_alpha/                     # 策略版本 4 (合并 v2 + v3)
@@ -143,12 +143,12 @@ bun run build
 | `cqvcs init [PATH]` | 初始化新策略工作区 | `cqvcs init` 或 `cqvcs init ./my_workspace -n my_ws` |
 | `cqvcs status` | 查看当前工作区状态、HEAD 版本与分支概况 | `cqvcs status` |
 | `cqvcs show [VERSION]` | 查看指定版本或当前版本的详细元信息与回测指标 | `cqvcs show` 或 `cqvcs show v2` |
-| `cqvcs commit -m <MSG>` | 提交并创建新版本（推进分支指针，自动克隆父版本） | `cqvcs commit -m "优化均线周期"` |
+| `cqvcs commit -m <MSG>` | 提交并创建新版本（推进分支指针，默认克隆父版本，`--empty` 创建空目录） | `cqvcs commit -m "优化均线周期"` |
 | `cqvcs checkout <TARGET>` | 检出并切换至指定分支或策略版本 | `cqvcs checkout dev` 或 `cqvcs checkout v1` |
 | `cqvcs checkout -b <NAME>` | 开辟新分支并立即检出切换 | `cqvcs checkout -b experiment` |
 | `cqvcs branch` | 分支管理（查看列表、创建、删除、重命名） | `cqvcs branch` 或 `cqvcs branch feat-ml` 或 `cqvcs branch -d old` |
 | `cqvcs merge <TARGET> -m <MSG>` | 合并目标分支或版本代码至当前分支 | `cqvcs merge feat-ml -m "合并机器学习特征"` |
-| `cqvcs diff <BASE> <TARGET>` | 双版本代码/配置彩色逐行差异比对 | `cqvcs diff v1 v2` 或 `cqvcs diff v1 v2 -p src/strategy.py` |
+| `cqvcs diff <BASE> <TARGET>` | 双版本代码/配置彩色逐行差异比对 | `cqvcs diff v1 v2` 或 `cqvcs diff v1 v2 -p run_backtest.py` |
 | `cqvcs log` | 查看拓扑演进历史记录 | `cqvcs log` 或 `cqvcs log --oneline -n 5` |
 | `cqvcs tag [NAME] [VERSION]` | 标签管理（列表、打标、删除） | `cqvcs tag release-1.0 v3` 或 `cqvcs tag -d old-tag` |
 | `cqvcs lock [VERSION]` | 物理锁定版本（防误删误改） | `cqvcs lock v1` |
@@ -169,10 +169,10 @@ cqvcs --json commit -m "agent: tune hyperparams"
 
 # 规范退出码：
 # 0 表示执行成功，stdout 输出结构化 JSON 结果
-# 非 0 表示执行失败，stderr 输出统一强类型错误：{"error": "...", "code": "..."}
+# 非 0 表示执行失败，stderr 输出统一强类型错误：{"success": false, "error": "...", "error_code": "..."}
 ```
 
-完整指令参数、Git 同构映射与 Agent 最佳实践请参阅：[**CLI 命令行参考手册 (docs/cli_reference.md)**](docs/cli_reference.md)。
+完整指令参数与 Agent 最佳实践请参阅：[**CLI 命令行参考手册 (docs/cli_reference.md)**](docs/cli_reference.md) 与 [**Agent Skill (skills/cqvcs/SKILL.md)**](skills/cqvcs/SKILL.md)。
 
 ---
 
@@ -190,7 +190,7 @@ Axum 后端对外提供 11 类标准 RESTful API 端点（默认前缀 `/api/v1`
 - **回收站**：`GET /trash` · `POST /trash/:id/restore` · `DELETE /trash`
 - **备份归档**：`GET /backups` · `POST /backups` · `POST /backups/:filename/restore`
 - **配置管理**：`GET/PUT /config` · `GET/PATCH /workspace/config`
-- **系统调用**：`POST /system/open` · `POST /system/pick-directory`
+- **系统调用**：`POST /system/open` · `GET /system/browse-dirs`
 
 详细请求参数、JSON Schema 与错误码定义请参阅：[**RESTful API 契约手册 (docs/api_reference.md)**](docs/api_reference.md)。
 
@@ -201,7 +201,7 @@ Axum 后端对外提供 11 类标准 RESTful API 端点（默认前缀 `/api/v1`
 - **[CarrotQuant (主仓库)](https://github.com/CRThu/carrotquant)**：CarrotQuant 量化平台核心框架
 - **[carrotquant-data](https://github.com/CRThu/carrotquant-data)**：行情数据与特征中枢
 - **[carrotquant-engine](https://github.com/CRThu/carrotquant-engine)**：事件驱动回测与交易执行引擎
-- **[carrotquant-annalytics](https://github.com/CRThu/carrotquant-annalytics)**：组合分析与绩效归因工具
+- **[carrotquant-analytics](https://github.com/CRThu/carrotquant-analytics)**：组合分析与绩效归因工具
 
 ---
 

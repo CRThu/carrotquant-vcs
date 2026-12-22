@@ -65,7 +65,7 @@ fn test_cli_commit_and_log() {
     let tmp_path = tmp.path().to_string_lossy().to_string();
     run_vcs(&["init", &tmp_path]);
 
-    // 1. 初始空提交 (v1)
+    // 1. 初始空提交 (v1，仅创建空目录)
     let (ok, stdout, stderr) = run_vcs(&[
         "-C", &tmp_path, "commit", "-m", "初始基准策略", "--name", "v1_baseline", "--empty", "--json",
     ]);
@@ -74,7 +74,12 @@ fn test_cli_commit_and_log() {
     assert_eq!(val["success"], true);
     assert_eq!(val["version"]["id"], "v1");
     assert_eq!(val["version"]["meta"]["name"], "v1_baseline");
-    assert!(tmp.path().join("v1_baseline/src/strategy.py").is_file());
+    let v1_dir = tmp.path().join("v1_baseline");
+    assert!(v1_dir.is_dir());
+    assert_eq!(fs::read_dir(&v1_dir).unwrap().count(), 0);
+
+    // 写入研究文件后再派生，验证 clone 继承
+    fs::write(v1_dir.join("run_backtest.py"), "print('v1')\n").unwrap();
 
     // 2. 派生提交 (v2，默认从活跃版本 v1 派生)
     let (ok, stdout, stderr) = run_vcs(&[
@@ -84,7 +89,7 @@ fn test_cli_commit_and_log() {
     let val: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(val["version"]["id"], "v2");
     assert_eq!(val["version"]["meta"]["parents"][0], "v1");
-    assert!(tmp.path().join("v2_rsi/src/strategy.py").is_file());
+    assert!(tmp.path().join("v2_rsi/run_backtest.py").is_file());
 
     // 3. 查看历史拓扑 log
     let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "log", "--json"]);
@@ -143,26 +148,49 @@ fn test_cli_merge_flow() {
 
     // v1: base
     run_vcs(&["-C", &tmp_path, "commit", "-m", "Base", "--name", "base", "--empty"]);
+    fs::write(tmp.path().join("base/strategy.py"), "print('base')\n").unwrap();
 
-    // branch A -> commit v2
+    // branch A -> commit v2 (写入独立标记)
     run_vcs(&["-C", &tmp_path, "checkout", "-b", "branch_a"]);
     run_vcs(&["-C", &tmp_path, "commit", "-m", "Feature A", "--name", "feat_a"]);
+    fs::write(tmp.path().join("feat_a/strategy.py"), "print('feat_a')\n").unwrap();
 
-    // branch B -> commit v3
+    // branch B -> commit v3 (写入不同标记)
     run_vcs(&["-C", &tmp_path, "checkout", "main"]);
     run_vcs(&["-C", &tmp_path, "checkout", "-b", "branch_b"]);
     run_vcs(&["-C", &tmp_path, "commit", "-m", "Feature B", "--name", "feat_b"]);
+    fs::write(tmp.path().join("feat_b/strategy.py"), "print('feat_b')\n").unwrap();
 
-    // Merge branch_a into branch_b
+    // 非法目录名必须在前置校验直接失败，且不触发全库备份
+    let (ok_bad_name, _, stderr_bad_name) = run_vcs(&[
+        "-C", &tmp_path, "merge", "branch_a", "-m", "Bad name", "--name", "bad/name", "--json",
+    ]);
+    assert!(!ok_bad_name, "invalid merge name should fail");
+    assert!(stderr_bad_name.contains("INVALID_VERSION_NAME"));
+    assert!(!tmp.path().join(".backup").exists());
+
+    // 非法 --seed（误传分支名或不在 parents 中）必须显式失败，不能静默建空目录
+    let (ok_bad, _, stderr_bad) = run_vcs(&[
+        "-C", &tmp_path, "merge", "branch_a", "-m", "Bad seed", "--name", "combo_bad", "--seed", "branch_a", "--json",
+    ]);
+    assert!(!ok_bad, "invalid seed should fail");
+    assert!(stderr_bad.contains("INVALID_OPERATION"));
+    assert!(!tmp.path().join("combo_bad").exists());
+    assert!(!tmp.path().join(".backup").exists());
+
+    // Merge branch_a (v2) into branch_b (v3)，显式指定 --seed v2 继承 branch_a 代码
     let (ok, stdout, stderr) = run_vcs(&[
-        "-C", &tmp_path, "merge", "branch_a", "-m", "Merge branch A into B", "--name", "combo_ab", "--json",
+        "-C", &tmp_path, "merge", "branch_a", "-m", "Merge branch A into B", "--name", "combo_ab", "--seed", "v2", "--json",
     ]);
     assert!(ok, "merge failed: {}", stderr);
     let val: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(val["success"], true);
     assert_eq!(val["version"]["id"], "v4");
     assert_eq!(val["version"]["meta"]["parents"].as_array().unwrap().len(), 2);
-    assert!(tmp.path().join("combo_ab/src/strategy.py").is_file());
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("combo_ab/strategy.py")).unwrap(),
+        "print('feat_a')\n"
+    );
 }
 
 #[test]
@@ -202,6 +230,9 @@ fn test_cli_diff_and_stat() {
     run_vcs(&["init", &tmp_path]);
 
     run_vcs(&["-C", &tmp_path, "commit", "-m", "v1", "--name", "v1", "--empty"]);
+    let v1_src = tmp.path().join("v1/src");
+    fs::create_dir_all(&v1_src).unwrap();
+    fs::write(v1_src.join("strategy.py"), "# Baseline strategy\n").unwrap();
     run_vcs(&["-C", &tmp_path, "commit", "-m", "v2", "--name", "v2"]);
 
     // 修改 v2 中的 strategy.py
