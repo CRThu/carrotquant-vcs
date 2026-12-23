@@ -55,9 +55,12 @@ test.describe('CarrotQuant VCS E2E smoke flow', () => {
 
     // 2. 派生新版本 v2 (beta)
     await page.getByRole('button', { name: '新建版本' }).first().click();
-    await page.getByPlaceholder('策略名称').fill('beta');
+    const nameInput = page.getByPlaceholder('策略名称');
+    await expect(nameInput).toBeVisible();
+    await nameInput.fill('beta');
     await page.getByPlaceholder('策略标题').fill('Beta Iteration');
     await page.getByRole('button', { name: /创建版本/ }).click();
+    await expect(nameInput).toBeHidden();
 
     await expect(page.getByRole('heading', { name: 'Beta Iteration' })).toBeVisible();
     await page.getByRole('heading', { name: 'Beta Iteration' }).click();
