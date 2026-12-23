@@ -3,7 +3,7 @@ import { Handle, Position, NodeProps, Node } from '@xyflow/react';
 import {
   Lock,
   Unlock,
-  Code2,
+  Copy,
   GitFork,
   ArrowLeftRight,
   Trash2,
@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import { DagNodeData } from '../types';
 import { useWorkspaceStore } from '../store/workspaceStore';
-import * as api from '../api/client';
 import {
   formatMetricValue,
   getNestedMetricValue,
@@ -40,14 +39,17 @@ export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
     const metricConfig = overview?.workspace?.metric_display;
     const activeMetricFields = resolveMetricFields(version?.metrics, metricConfig);
 
-    // 打开 IDE
-    const handleOpenIde = async (e: React.MouseEvent) => {
+    // 复制物理目录路径（纯前端操作，零外部进程调用）
+    const handleCopyPath = async (e: React.MouseEvent) => {
       e.stopPropagation();
       if (!version?.id) return;
+      const wsPath = overview?.workspace_path;
+      const dirName = meta?.name || version.id;
+      const fullPath = wsPath ? `${wsPath.replace(/[\\/]+$/, '')}/${dirName}` : dirName;
       try {
-        await api.openSystemTarget('ide', version.id);
-      } catch (err: any) {
-        console.error('唤起 IDE 失败:', err);
+        await navigator.clipboard?.writeText(fullPath);
+      } catch (err) {
+        console.error('复制路径失败:', err);
       }
     };
 
@@ -153,12 +155,12 @@ export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
           <div className="pt-2 border-t border-[#1e293b] flex items-center justify-between text-[10px]">
             <div className="flex items-center space-x-1">
               <button
-                onClick={handleOpenIde}
+                onClick={handleCopyPath}
                 className="flex items-center space-x-0.5 px-1.5 py-0.5 bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white rounded border border-slate-700/60 transition-colors font-mono"
-                title="打开 IDE"
+                title="复制路径"
               >
-                <Code2 className="w-2.5 h-2.5 text-sky-400" />
-                <span>IDE</span>
+                <Copy className="w-2.5 h-2.5 text-sky-400" />
+                <span>路径</span>
               </button>
 
               <button

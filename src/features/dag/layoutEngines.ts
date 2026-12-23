@@ -121,44 +121,8 @@ export function sortBranchesTopologically(nodes: DagNode[]): string[] {
 }
 
 /**
- * 拓扑深度 (Rank) 计算
- */
-export function calculateTopologicalRanks(nodes: DagNode[]): Map<string, number> {
-  const nodeMap = new Map<string, DagNode>();
-  nodes.forEach((n) => nodeMap.set(n.id, n));
-
-  const rankMap = new Map<string, number>();
-
-  function computeRank(id: string, visited = new Set<string>()): number {
-    if (rankMap.has(id)) return rankMap.get(id)!;
-    if (visited.has(id)) return 0;
-    visited.add(id);
-
-    const node = nodeMap.get(id);
-    const parents = node?.data?.version?.meta?.parents || [];
-    if (!node || parents.length === 0) {
-      rankMap.set(id, 0);
-      return 0;
-    }
-
-    let maxParentRank = -1;
-    for (const parentId of parents) {
-      const pRank = computeRank(parentId, visited);
-      if (pRank > maxParentRank) maxParentRank = pRank;
-    }
-
-    const rank = maxParentRank + 1;
-    rankMap.set(id, rank);
-    return rank;
-  }
-
-  nodes.forEach((n) => computeRank(n.id));
-  return rankMap;
-}
-
-/**
  * 1. 分支泳道排版引擎 (Branch-Lane Layout Engine)
- * 每个分支占独立一行，按拓扑血统与时序单调展开，保证任意两节点零重叠与横向清晰对齐
+ * 每个分支占独立一行，直接复用后端计算的 DAG rank，按拓扑血统与时序单调展开
  */
 export function computeBranchLaneLayout(nodes: DagNode[], edges: Edge[]): LayoutResult {
   if (!nodes || nodes.length === 0) return { nodes: [], edges, orderedBranches: [] };
@@ -167,13 +131,10 @@ export function computeBranchLaneLayout(nodes: DagNode[], edges: Edge[]): Layout
   const branchLaneMap = new Map<string, number>();
   orderedBranches.forEach((b, idx) => branchLaneMap.set(b, idx));
 
-  // 1. 全局 DAG 拓扑 Rank 计算
-  const rankMap = calculateTopologicalRanks(nodes);
-
-  // 2. 按全局拓扑 Rank 升序（同 Rank 按创建时间）稳定排列所有节点
+  // 直接复用后端权威拓扑 Rank，避免前端重复计算图结构
   const allNodesSorted = [...nodes].sort((a, b) => {
-    const rankA = rankMap.get(a.id) ?? 0;
-    const rankB = rankMap.get(b.id) ?? 0;
+    const rankA = a.rank ?? 0;
+    const rankB = b.rank ?? 0;
     if (rankA !== rankB) return rankA - rankB;
 
     const timeA = a.data?.version?.meta?.created_at || '';
@@ -189,7 +150,7 @@ export function computeBranchLaneLayout(nodes: DagNode[], edges: Edge[]): Layout
 
   allNodesSorted.forEach((node) => {
     const branch = node.data?.version?.meta?.branch || 'main';
-    const minRank = rankMap.get(node.id) ?? 0;
+    const minRank = node.rank ?? 0;
 
     // 获取所有父节点的实际列坐标
     const parents = node.data?.version?.meta?.parents || [];
@@ -213,7 +174,7 @@ export function computeBranchLaneLayout(nodes: DagNode[], edges: Edge[]): Layout
   const layoutedNodes: Node<DagNodeData>[] = nodes.map((node) => {
     const branch = node.data?.version?.meta?.branch || 'main';
     const laneIndex = branchLaneMap.get(branch) ?? 0;
-    const colIndex = nodeColMap.get(node.id) ?? (rankMap.get(node.id) ?? 0);
+    const colIndex = nodeColMap.get(node.id) ?? node.rank ?? 0;
 
     const x = colIndex * LANE_CONFIG.colWidth + LANE_CONFIG.startX;
     const y = laneIndex * LANE_CONFIG.laneHeight + LANE_CONFIG.startY;
@@ -243,12 +204,11 @@ export function computeCompactLayout(nodes: DagNode[], edges: Edge[]): LayoutRes
   if (!nodes || nodes.length === 0) return { nodes: [], edges, orderedBranches: [] };
 
   const orderedBranches = sortBranchesTopologically(nodes);
-  const rankMap = calculateTopologicalRanks(nodes);
 
-  // 统计每个 rank 下的节点列表
+  // 直接复用后端权威拓扑 Rank，统计每个 rank 下的节点列表
   const rankBuckets = new Map<number, DagNode[]>();
   nodes.forEach((node) => {
-    const rank = rankMap.get(node.id) ?? 0;
+    const rank = node.rank ?? 0;
     if (!rankBuckets.has(rank)) rankBuckets.set(rank, []);
     rankBuckets.get(rank)!.push(node);
   });

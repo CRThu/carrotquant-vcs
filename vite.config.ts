@@ -45,7 +45,6 @@ export default defineConfig({
         '**/bin/**',
         '**/target/**',
         '**/.trash/**',
-        '**/.backup/**',
         '**/strategies/**',
         '**/demo_workspace/**',
       ],

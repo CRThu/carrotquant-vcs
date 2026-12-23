@@ -62,8 +62,7 @@ const mockOverview: WorkspaceOverview = {
     nodes: [
       {
         id: 'v1',
-        type: 'strategyNode',
-        position: { x: 0, y: 0 },
+        rank: 0,
         data: {
           id: 'v1',
           version: {
@@ -83,8 +82,7 @@ const mockOverview: WorkspaceOverview = {
       },
       {
         id: 'v2',
-        type: 'strategyNode',
-        position: { x: 0, y: 0 },
+        rank: 1,
         data: {
           id: 'v2',
           version: {
@@ -108,8 +106,6 @@ const mockOverview: WorkspaceOverview = {
         id: 'e1',
         source: 'v1',
         target: 'v2',
-        label: undefined,
-        animated: false,
       },
     ],
   },

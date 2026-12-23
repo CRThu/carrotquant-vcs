@@ -102,13 +102,12 @@ describe('API Client: Full Coverage Test Suite', () => {
     expect(postSpy).toHaveBeenCalledWith('/versions/v1/activate');
   });
 
-  it('covers tags, diff, files, locks, trash, backups, config and system endpoints', async () => {
+  it('covers tags, diff, files, locks, trash, config and system endpoints', async () => {
     const getSpy = vi.spyOn(client.apiClient, 'get').mockResolvedValue({
       data: {
         files: [],
         cleared_locks_count: 3,
         items: [],
-        backups: [],
       },
     });
     const postSpy = vi.spyOn(client.apiClient, 'post').mockResolvedValue({ data: {} });
@@ -143,6 +142,11 @@ describe('API Client: Full Coverage Test Suite', () => {
     const rawUrl = client.getRawFileUrl('v1', 'artifacts/curve.png');
     expect(rawUrl).toContain('/versions/v1/files/raw?path=artifacts%2Fcurve.png');
 
+    client.setApiToken('secret_tok_123');
+    expect(client.getApiToken()).toBe('secret_tok_123');
+    expect(client.getRawFileUrl('v1', 'artifacts/curve.png')).toContain('&token=secret_tok_123');
+    client.setApiToken(null);
+
     // Locks
     await client.lockVersion('v1');
     expect(postSpy).toHaveBeenCalledWith('/versions/v1/lock');
@@ -159,27 +163,40 @@ describe('API Client: Full Coverage Test Suite', () => {
     expect(postSpy).toHaveBeenCalledWith('/trash/v1/restore');
     expect(deleteSpy).toHaveBeenCalledWith('/trash');
 
-    // Backups
-    await client.listBackups();
-    await client.createBackup('Test Backup');
-    await client.restoreBackup('backup.zip');
-    expect(postSpy).toHaveBeenCalledWith('/backups', { note: 'Test Backup' });
-    expect(postSpy).toHaveBeenCalledWith('/backups/backup.zip/restore');
-
     // Config
     await client.getGlobalConfig();
-    await client.updateGlobalConfig({ editor_command: 'code' });
-    expect(putSpy).toHaveBeenCalledWith('/config', { editor_command: 'code' });
+    await client.updateGlobalConfig({ server_port: 29999 });
+    expect(putSpy).toHaveBeenCalledWith('/config', { server_port: 29999 });
 
     await client.getWorkspaceConfig();
     await client.updateWorkspaceConfig({ workspace_name: 'New WS' });
     expect(patchSpy).toHaveBeenCalledWith('/workspace/config', { workspace_name: 'New WS' });
 
-    // System
-    await client.openSystemTarget('ide', 'v1');
-    expect(postSpy).toHaveBeenCalledWith('/system/open', { target: 'ide', version_id: 'v1' });
-
+    // System directory browser
     await client.browseDirectories('C:/Users');
     expect(getSpy).toHaveBeenCalledWith('/system/browse-dirs', { params: { path: 'C:/Users' } });
+  });
+
+  it('covers initApiAuth token discovery (URL query & Tauri invoke fallback) and request interceptor', async () => {
+    const origSearch = window.location.search;
+    window.history.replaceState({}, '', '/?token=url_secret_tok');
+    await client.initApiAuth();
+    expect(client.getApiToken()).toBe('url_secret_tok');
+
+    // 验证请求拦截器注入 Authorization Bearer 头
+    const handler = (client.apiClient.interceptors.request as any).handlers[0].fulfilled;
+    const reqCfg = handler({ headers: {} });
+    expect(reqCfg.headers.Authorization).toBe('Bearer url_secret_tok');
+
+    // 验证 Tauri 环境下 invoke 失败时安全降级到 URL token
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    (window as any).__TAURI_INTERNALS__ = {};
+    await client.initApiAuth();
+    expect(consoleSpy).toHaveBeenCalled();
+    expect(client.getApiToken()).toBe('url_secret_tok');
+    delete (window as any).__TAURI_INTERNALS__;
+
+    window.history.replaceState({}, '', origSearch || '/');
+    client.setApiToken(null);
   });
 });

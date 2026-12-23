@@ -1,15 +1,14 @@
 use std::collections::{BTreeMap, HashSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use walkdir::WalkDir;
 
 use crate::errors::VcsError;
-use crate::models::{
-    ChangedFileInfo, DiffResponse, FileChangeStatus, FileDiffDetail,
-};
+use crate::models::{ChangedFileInfo, DiffResponse, FileChangeStatus, FileDiffDetail};
 use super::file_ops;
 
 const MAX_DIFF_FILE_SIZE: u64 = 10 * 1024 * 1024; // 10MB 大文件防御限制
+const COMPARE_CHUNK_SIZE: usize = 64 * 1024;
 
 /// 差异比对与变动提取引擎
 pub struct DiffEngine;
@@ -35,8 +34,7 @@ impl DiffEngine {
 
         // 读取前 8KB 探测是否存在 \0 空字节
         if path.is_file() {
-            if let Ok(file) = fs::File::open(path) {
-                use std::io::Read;
+            if let Ok(file) = File::open(path) {
                 let mut buffer = [0u8; 8192];
                 let mut handle = file.take(8192);
                 if let Ok(n) = handle.read(&mut buffer) {
@@ -76,6 +74,65 @@ impl DiffEngine {
         }
     }
 
+    /// 流式分块比对两个同大小文件是否字节完全一致（避免整文件读入内存）
+    fn files_equal_streaming(a: &Path, b: &Path) -> Result<bool, VcsError> {
+        let mut fa = File::open(a)?;
+        let mut fb = File::open(b)?;
+        let mut buf_a = vec![0u8; COMPARE_CHUNK_SIZE];
+        let mut buf_b = vec![0u8; COMPARE_CHUNK_SIZE];
+
+        loop {
+            let n_a = fa.read(&mut buf_a)?;
+            let n_b = fb.read(&mut buf_b)?;
+            if n_a != n_b {
+                return Ok(false);
+            }
+            if n_a == 0 {
+                return Ok(true);
+            }
+            if buf_a[..n_a] != buf_b[..n_b] {
+                return Ok(false);
+            }
+        }
+    }
+
+    /// 扫描版本目录并按内核跳过规则及 .vcsignore 剪枝收集文件清单
+    fn collect_files(
+        dir: &Path,
+        matcher: &ignore::gitignore::Gitignore,
+    ) -> Result<BTreeMap<String, (PathBuf, u64)>, VcsError> {
+        let mut files = BTreeMap::new();
+        for item in file_ops::walk_version_entries(dir, matcher, true) {
+            let (entry, rel) = item?;
+            if entry.file_type().is_file() {
+                let norm_path = rel.to_string_lossy().replace('\\', "/");
+                let size = entry
+                    .metadata()
+                    .map_err(|e| VcsError::IoError(e.to_string()))?
+                    .len();
+                files.insert(norm_path, (entry.path().to_path_buf(), size));
+            }
+        }
+        Ok(files)
+    }
+
+    /// 读取单侧文件内容供文本 Diff（含大小上限保护）
+    fn read_diff_text(path: &Path, is_binary: bool) -> String {
+        if is_binary {
+            return "[ 二进制文件，暂不支持直接文本比对 ]".to_string();
+        }
+        if !path.is_file() {
+            return String::new();
+        }
+        match path.metadata() {
+            Ok(meta) if meta.len() > MAX_DIFF_FILE_SIZE => {
+                "[ 文件超出 10MB 限制，已跳过文本比对 ]".to_string()
+            }
+            Ok(_) => fs::read_to_string(path).unwrap_or_else(|_| "[ 非 UTF-8 文本 ]".to_string()),
+            Err(_) => String::new(),
+        }
+    }
+
     /// 扫描两版本目录，计算变动文件列表与指定文件的 Monaco Diff 源码
     pub fn compute_diff(
         workspace_root: &Path,
@@ -83,8 +140,8 @@ impl DiffEngine {
         target_version: &str,
         selected_file_path: Option<&str>,
     ) -> Result<DiffResponse, VcsError> {
-        let base_dir = workspace_root.join(base_version);
-        let target_dir = workspace_root.join(target_version);
+        let base_dir = file_ops::resolve_safe_child(workspace_root, base_version)?;
+        let target_dir = file_ops::resolve_safe_child(workspace_root, target_version)?;
 
         if !base_dir.is_dir() {
             return Err(VcsError::VersionNotFound(format!(
@@ -99,37 +156,11 @@ impl DiffEngine {
             )));
         }
 
-        let ignore_rules = file_ops::load_vcsignore(workspace_root);
+        let ignore_matcher = file_ops::load_vcsignore(workspace_root);
 
-        // 1. 扫描 base 目录下的所有文件
-        let mut base_files: BTreeMap<String, (PathBuf, u64)> = BTreeMap::new();
-        for entry in WalkDir::new(&base_dir).into_iter().filter_map(|e| e.ok()) {
-            if entry.file_type().is_file() {
-                let rel = entry.path().strip_prefix(&base_dir).unwrap();
-                if file_ops::is_ignored(rel, &ignore_rules) {
-                    continue;
-                }
-                let norm_path = rel.to_string_lossy().replace('\\', "/");
-                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                base_files.insert(norm_path, (entry.path().to_path_buf(), size));
-            }
-        }
+        let base_files = Self::collect_files(&base_dir, &ignore_matcher)?;
+        let target_files = Self::collect_files(&target_dir, &ignore_matcher)?;
 
-        // 2. 扫描 target 目录下的所有文件
-        let mut target_files: BTreeMap<String, (PathBuf, u64)> = BTreeMap::new();
-        for entry in WalkDir::new(&target_dir).into_iter().filter_map(|e| e.ok()) {
-            if entry.file_type().is_file() {
-                let rel = entry.path().strip_prefix(&target_dir).unwrap();
-                if file_ops::is_ignored(rel, &ignore_rules) {
-                    continue;
-                }
-                let norm_path = rel.to_string_lossy().replace('\\', "/");
-                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                target_files.insert(norm_path, (entry.path().to_path_buf(), size));
-            }
-        }
-
-        // 3. 汇总全集路径并计算状态
         let mut all_paths: HashSet<String> = HashSet::new();
         for p in base_files.keys() {
             all_paths.insert(p.clone());
@@ -157,15 +188,10 @@ impl DiffEngine {
                     let is_bin = Self::is_binary_file(b_path) || Self::is_binary_file(t_path);
                     if b_sz != t_sz {
                         (FileChangeStatus::Modified, is_bin, *b_sz, *t_sz)
+                    } else if Self::files_equal_streaming(b_path, t_path)? {
+                        (FileChangeStatus::Unchanged, is_bin, *b_sz, *t_sz)
                     } else {
-                        // 大小相同，比对内容哈希/字节
-                        let b_bytes = fs::read(b_path).unwrap_or_default();
-                        let t_bytes = fs::read(t_path).unwrap_or_default();
-                        if b_bytes == t_bytes {
-                            (FileChangeStatus::Unchanged, is_bin, *b_sz, *t_sz)
-                        } else {
-                            (FileChangeStatus::Modified, is_bin, *b_sz, *t_sz)
-                        }
+                        (FileChangeStatus::Modified, is_bin, *b_sz, *t_sz)
                     }
                 }
                 (None, None) => continue,
@@ -180,52 +206,20 @@ impl DiffEngine {
             });
         }
 
-        // 按照路径字典序排序
         changed_files.sort_by(|a, b| a.path.cmp(&b.path));
 
-        // 4. 若指定了 selected_file_path，提取详细 diff 文本
         let file_diff = if let Some(req_path) = selected_file_path {
             let clean_rel = file_ops::sanitize_relative_path(req_path)?;
             let clean_str = clean_rel.to_string_lossy().replace('\\', "/");
 
-            let b_path = base_dir.join(&clean_rel);
-            let t_path = target_dir.join(&clean_rel);
+            let b_path = file_ops::resolve_safe_child(&base_dir, &clean_str)?;
+            let t_path = file_ops::resolve_safe_child(&target_dir, &clean_str)?;
 
             let is_binary = (b_path.exists() && Self::is_binary_file(&b_path))
                 || (t_path.exists() && Self::is_binary_file(&t_path));
 
-            let base_content = if is_binary {
-                "[ 二进制文件，暂不支持直接文本比对 ]".to_string()
-            } else if b_path.is_file() {
-                if let Ok(meta) = b_path.metadata() {
-                    if meta.len() > MAX_DIFF_FILE_SIZE {
-                        "[ 文件超出 10MB 限制，已跳过文本比对 ]".to_string()
-                    } else {
-                        fs::read_to_string(&b_path).unwrap_or_else(|_| "[ 非 UTF-8 文本 ]".to_string())
-                    }
-                } else {
-                    "".to_string()
-                }
-            } else {
-                "".to_string()
-            };
-
-            let target_content = if is_binary {
-                "[ 二进制文件，暂不支持直接文本比对 ]".to_string()
-            } else if t_path.is_file() {
-                if let Ok(meta) = t_path.metadata() {
-                    if meta.len() > MAX_DIFF_FILE_SIZE {
-                        "[ 文件超出 10MB 限制，已跳过文本比对 ]".to_string()
-                    } else {
-                        fs::read_to_string(&t_path).unwrap_or_else(|_| "[ 非 UTF-8 文本 ]".to_string())
-                    }
-                } else {
-                    "".to_string()
-                }
-            } else {
-                "".to_string()
-            };
-
+            let base_content = Self::read_diff_text(&b_path, is_binary);
+            let target_content = Self::read_diff_text(&t_path, is_binary);
             let language = Self::infer_monaco_language(&clean_str);
 
             Some(FileDiffDetail {

@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
   sortBranchesTopologically,
-  calculateTopologicalRanks,
   computeBranchLaneLayout,
   computeCompactLayout,
   computeLayout,
@@ -13,8 +12,7 @@ import { DagNode } from '../types';
 const mockNodes: DagNode[] = [
   {
     id: 'v1_sma',
-    type: 'strategyNode',
-    position: { x: 0, y: 0 },
+    rank: 0,
     data: {
       id: 'v1_sma',
       version: {
@@ -34,8 +32,7 @@ const mockNodes: DagNode[] = [
   },
   {
     id: 'v2_rsi',
-    type: 'strategyNode',
-    position: { x: 0, y: 0 },
+    rank: 1,
     data: {
       id: 'v2_rsi',
       version: {
@@ -55,8 +52,7 @@ const mockNodes: DagNode[] = [
   },
   {
     id: 'v3_boll',
-    type: 'strategyNode',
-    position: { x: 0, y: 0 },
+    rank: 1,
     data: {
       id: 'v3_boll',
       version: {
@@ -76,8 +72,7 @@ const mockNodes: DagNode[] = [
   },
   {
     id: 'v4_combo',
-    type: 'strategyNode',
-    position: { x: 0, y: 0 },
+    rank: 2,
     data: {
       id: 'v4_combo',
       version: {
@@ -97,8 +92,7 @@ const mockNodes: DagNode[] = [
   },
   {
     id: 'v5_prod',
-    type: 'strategyNode',
-    position: { x: 0, y: 0 },
+    rank: 3,
     data: {
       id: 'v5_prod',
       version: {
@@ -126,16 +120,6 @@ describe('Layout Engines - Pure Algorithm Suite', () => {
     expect(branches.indexOf('feature/rsi')).toBeLessThan(branches.indexOf('feature/combo'));
     expect(branches.indexOf('feature/boll')).toBeLessThan(branches.indexOf('feature/combo'));
     expect(branches[branches.length - 1]).toBe('prod-release');
-  });
-
-  it('calculates topological depth ranks accurately', () => {
-    const ranks = calculateTopologicalRanks(mockNodes);
-
-    expect(ranks.get('v1_sma')).toBe(0);
-    expect(ranks.get('v2_rsi')).toBe(1);
-    expect(ranks.get('v3_boll')).toBe(1);
-    expect(ranks.get('v4_combo')).toBe(2);
-    expect(ranks.get('v5_prod')).toBe(3);
   });
 
   it('computes branch-lane layout with distinct Y coordinates per branch', () => {
@@ -183,8 +167,7 @@ describe('Layout Engines - Pure Algorithm Suite', () => {
       ...mockNodes,
       {
         id: 'v8_combo_risk',
-        type: 'strategyNode',
-        position: { x: 0, y: 0 },
+        rank: 3,
         data: {
           id: 'v8_combo_risk',
           version: {
@@ -205,8 +188,7 @@ describe('Layout Engines - Pure Algorithm Suite', () => {
       },
       {
         id: 'v10_deep_rl',
-        type: 'strategyNode',
-        position: { x: 0, y: 0 },
+        rank: 3,
         data: {
           id: 'v10_deep_rl',
           version: {
@@ -246,7 +228,11 @@ describe('Layout Engines - Pure Algorithm Suite', () => {
   it('calculates symmetrical viewport with exact centering and edge padding', () => {
     // 1. Empty nodes fallback
     expect(calculateSymmetricalViewport([], 1920, 1080)).toEqual({ x: 0, y: 0, zoom: 1 });
-    expect(calculateSymmetricalViewport(mockNodes, 0, 0)).toEqual({ x: 0, y: 0, zoom: 1 });
+    expect(calculateSymmetricalViewport(computeBranchLaneLayout(mockNodes, []).nodes, 0, 0)).toEqual({
+      x: 0,
+      y: 0,
+      zoom: 1,
+    });
 
     // 2. Symmetrical viewport calculation
     const vp = calculateSymmetricalViewport(

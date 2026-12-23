@@ -46,11 +46,6 @@ export interface WorkspaceIndex {
   versions: Record<string, VersionMeta>;
 }
 
-export interface NodePosition {
-  x: number;
-  y: number;
-}
-
 export interface DagNodeData extends Record<string, unknown> {
   id: string;
   version: VersionDetail;
@@ -58,8 +53,7 @@ export interface DagNodeData extends Record<string, unknown> {
 
 export interface DagNode {
   id: string;
-  type: string;
-  position: NodePosition;
+  rank: number;
   data: DagNodeData;
 }
 
@@ -67,8 +61,6 @@ export interface DagEdge {
   id: string;
   source: string;
   target: string;
-  label?: string;
-  animated?: boolean;
 }
 
 export interface DagGraph {
@@ -121,18 +113,9 @@ export interface TrashItem {
   original_meta?: VersionMeta;
 }
 
-export interface BackupItem {
-  filename: string;
-  created_at: string;
-  size_bytes: number;
-  note?: string;
-}
-
 export interface GlobalConfig {
   recent_workspaces: string[];
-  editor_command: string;
   server_port: number;
-  theme: string;
 }
 
 export interface ReindexResponse {

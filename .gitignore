@@ -58,3 +58,5 @@ Thumbs.db
 # 6. 本地测试工作区与截图样例 (Test Workspaces & Screenshots)
 demo_workspace/
 test_workspace*/
+test-results/
+playwright-report/

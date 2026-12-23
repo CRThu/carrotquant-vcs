@@ -53,7 +53,7 @@ goto :run_web
 :run_web
 echo.
 echo [*] Starting Axum REST Backend in background...
-start "CarrotQuant VCS Backend" cmd /k "cargo run --bin cqvcs --manifest-path ""%SRC_TAURI_DIR%\Cargo.toml"" -- server"
+start "CarrotQuant VCS Backend" cmd /k "cargo run --no-default-features --bin cqvcs --manifest-path ""%SRC_TAURI_DIR%\Cargo.toml"" -- server"
 
 echo [*] Waiting for Axum Backend to be ready on port 28888...
 :wait_backend
@@ -83,7 +83,7 @@ goto :eof
 :run_server
 echo.
 echo [*] Starting Standalone Axum REST Server [Debug Mode]...
-cargo run --bin cqvcs --manifest-path "%SRC_TAURI_DIR%\Cargo.toml" -- server
+cargo run --no-default-features --bin cqvcs --manifest-path "%SRC_TAURI_DIR%\Cargo.toml" -- server
 goto :eof
 
 :cleanup_occupied_ports

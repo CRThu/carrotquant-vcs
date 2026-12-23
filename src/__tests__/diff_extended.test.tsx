@@ -50,7 +50,7 @@ describe('Diff Extended Coverage: ImageDiffView & SourceDiffView', () => {
     useWorkspaceStore.setState({ diffData: null });
   });
 
-  it('ImageDiffView renders base and target image elements with onError hiding', () => {
+  it('ImageDiffView renders base and target image elements with error placeholder on load failure', () => {
     render(<ImageDiffView baseVersion="v1" targetVersion="v2" filePath="artifacts/equity.png" />);
     expect(screen.getByText('基准: v1')).toBeInTheDocument();
     expect(screen.getByText('目标: v2')).toBeInTheDocument();
@@ -60,9 +60,9 @@ describe('Diff Extended Coverage: ImageDiffView & SourceDiffView', () => {
     expect(imgs[0]).toHaveAttribute('src', expect.stringContaining('/versions/v1/files/raw?path=artifacts%2Fequity.png'));
     expect(imgs[1]).toHaveAttribute('src', expect.stringContaining('/versions/v2/files/raw?path=artifacts%2Fequity.png'));
 
-    // Trigger onError handler
+    // Trigger onError handler -> shows explicit error placeholder
     fireEvent.error(imgs[0]);
-    expect(imgs[0].style.display).toBe('none');
+    expect(screen.getByText('基准图片加载失败')).toBeInTheDocument();
   });
 
   it('SourceDiffView shows binary notice when isBinary is true', () => {

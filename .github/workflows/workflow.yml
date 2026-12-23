@@ -51,11 +51,14 @@ jobs:
         with:
           workspaces: "src-tauri"
 
-      - name: Run Rust Tests (CLI/Server + Default GUI)
+      - name: Run Rust Tests & GUI Check
         shell: pwsh
         run: |
           cargo test --no-default-features --manifest-path src-tauri/Cargo.toml
-          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo check --bin cqvcs-gui --manifest-path src-tauri/Cargo.toml
+
+      - name: Run Playwright E2E Smoke Test
+        run: bun run test:e2e
 
   release:
     name: Build Release Binaries & Publish
@@ -84,25 +87,24 @@ jobs:
         with:
           workspaces: "src-tauri"
 
-      # 1. 构建全量单文件 exe（GUI + REST Server + CLI）
-      - name: Build Full Release Binary (GUI + Server + CLI)
+      # 1. 构建零 Tauri 轻量无头程序（CLI + REST Server）
+      - name: Build Headless CLI/Server Release Binary
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
-          bun run tauri build --no-bundle
-          $fullBin = "src-tauri/target/release/cqvcs.exe"
-          if (-not (Test-Path $fullBin)) { throw "未找到全量构建产物: $fullBin" }
-          Copy-Item -Force $fullBin "release-assets/cqvcs-windows-x64.exe"
-
-      # 2. 构建轻量单文件 exe（仅 CLI + REST Server，不含 Tauri/WebView2）
-      # 注意：两个构建共用 target/release/cqvcs.exe，必须先拷出全量产物再执行轻量构建
-      - name: Build Lightweight CLI/Server Release Binary
-        shell: pwsh
-        run: |
           cargo build --release --no-default-features --bin cqvcs --manifest-path src-tauri/Cargo.toml
           $cliBin = "src-tauri/target/release/cqvcs.exe"
-          if (-not (Test-Path $cliBin)) { throw "未找到轻量构建产物: $cliBin" }
-          Copy-Item -Force $cliBin "release-assets/cqvcs-cli-windows-x64.exe"
+          if (-not (Test-Path $cliBin)) { throw "未找到无头构建产物: $cliBin" }
+          Copy-Item -Force $cliBin "release-assets/cqvcs-windows-x64.exe"
+
+      # 2. 构建独立桌面 GUI 程序（Tauri 2，windows_subsystem = windows）
+      - name: Build Desktop GUI Release Binary
+        shell: pwsh
+        run: |
+          bun run tauri build --no-bundle
+          $guiBin = "src-tauri/target/release/cqvcs-gui.exe"
+          if (-not (Test-Path $guiBin)) { throw "未找到桌面端构建产物: $guiBin" }
+          Copy-Item -Force $guiBin "release-assets/cqvcs-gui-windows-x64.exe"
 
       # 3. 生成 SHA256 校验清单
       - name: Generate Checksums

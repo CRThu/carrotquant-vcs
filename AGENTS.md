@@ -8,7 +8,7 @@
 
 - **定位**：专为量化策略研究员打造的物理平铺式策略版本控制系统 (CarrotQuant VCS)，未来无缝嵌入 `CarrotQuant Studio` 统一大工作台。
 - **分层底座**：
-  - **后端内核 (`src-tauri/src/`)**：Rust Tokio/Axum 驱动的独立 RESTful 子服务 (`/api/v1/...`)，桌面端 (Tauri 2.0) 与 CLI 命令行 (`cqvcs`) 共享单一权威内核 (`core::VersionService`, `core::BranchService`)。
+  - **后端内核 (`src-tauri/src/`)**：Rust Tokio/Axum 驱动的独立 RESTful 子服务 (`/api/v1/...`)，拆分为双二进制共享单一权威内核 (`core::VersionService`, `core::BranchService`)：`cqvcs`（CLI 与 `cqvcs server --bind <IP:PORT>`，可通过 `--no-default-features` 实现编译期与运行期零 Tauri 依赖）和 `cqvcs-gui`（独立 Tauri 2.0 桌面端，固定回环地址 + CSPRNG 会话 Token）。
   - **前端视图 (`src/`)**：React 18 + TypeScript + Zustand + ReactFlow + Monaco Editor 构筑的暗黑工业风高密交互视窗。
 
 ---
@@ -16,9 +16,10 @@
 ## 二、 核心架构物理红线 (Non-Negotiable Constraints)
 
 1. **物理单一事实来源 (Physical SSOT)**：
-   - 工作区根目录平铺的版本文件夹 `<workspace>/<name>/` 与根目录 `index.yaml` 是唯一真相（无额外 `strategies/` 子目录）；
-   - 锁定状态完全由物理 `.lock` 空文件的存在性决定，严禁在 `index.yaml` 中冗余维护 `is_locked`（当前为逻辑软锁，拦截通过 VCS 删除版本、修改元数据与重命名目录，不施加 OS 只读权限）；
-   - 策略版本自增流水号 `next_version_id` 必须通过扫描磁盘实际最大数字 + 1 动态自愈推导。
+   - 工作区根目录平铺的版本文件夹 `<workspace>/<name>/` 与根目录 `cqvcs.yaml` 是唯一真相（无额外 `strategies/` 子目录）；
+   - 锁定状态完全由物理 `.lock` 空文件的存在性决定，严禁在 `cqvcs.yaml` 中冗余维护 `is_locked`（当前为逻辑软锁，拦截通过 VCS 删除版本、修改元数据、重命名目录及重命名分支，不施加 OS 只读权限）；
+   - 策略版本逻辑 ID 严格为 `v{N}`，与物理目录名完全解耦；`next_version_id` 仅基于 `cqvcs.yaml` 中的 `next_version_id` 与 `versions` 逻辑 ID 推导，严禁从物理目录名猜测数字；
+   - `.vcsignore` 使用 `ignore` crate 解析完整 `.gitignore` 语法，运行时无隐藏硬编码忽略规则；仅 `.lock`（克隆/Diff/文件列表跳过）与 `.tmp_*` 属于内核硬排除规则；版本目录白名单由 `cqvcs.yaml` 中的 `versions` 决定。
 2. **原子性与单源并发保护**：
    - 创建、克隆、Merge、写索引与还原等写入操作，必须在临时目录/临时文件操作完成后执行原子重命名 (`rename`)，任一步骤失败立即物理回滚，退出绝不残留脏状态。
 3. **祖父节点血统桥接继承 (Parent Adoption & Lineage Bridging)**：
@@ -45,12 +46,19 @@
 # 1. 一键全量门禁闭环 (包含 tsc 静态类型检查 + Vitest 前端测试 + Cargo 后端测试)
 bun run test:all
 
-# 2. 前端单项构建检查
+# 2. Playwright 端到端冒烟测试 (复用本机 Chrome，独立端口 5174 / 38888)
+bun run test:e2e
+
+# 3. 零 Tauri 无头二进制编译验证
+cargo build --no-default-features --bin cqvcs --manifest-path src-tauri/Cargo.toml
+
+# 4. 前端单项构建检查
 bun run build
 
-# 3. 本地全栈开发调试
+# 5. 本地全栈开发调试
 .\dev.bat          # Web 模式
 .\dev.bat desktop  # Tauri 桌面模式
+.\dev.bat server   # 独立无头 REST 服务模式
 ```
 
 ---
@@ -60,4 +68,4 @@ bun run build
 - **RESTful API 全量接口契约与请求示例**：请参阅 [`docs/api_reference.md`](./docs/api_reference.md)。
 - **Agent 自动化 CLI 交互规范**：请参阅 [`docs/cli_reference.md`](./docs/cli_reference.md)。
 - **Agent Skill 精炼操作指南**：请参阅 [`skills/cqvcs/SKILL.md`](./skills/cqvcs/SKILL.md)。
-- **端到端测试**：使用 `chrome-devtools` MCP 工具在本地 `http://localhost:5173` 模拟用户行为验证。
+- **端到端测试**：优先运行 Playwright 冒烟套件 `bun run test:e2e`（[`e2e/smoke.spec.ts`](./e2e/smoke.spec.ts)）；需要交互式排查时使用 `chrome-devtools` MCP 工具在本地 `http://localhost:5173` 模拟用户行为验证。

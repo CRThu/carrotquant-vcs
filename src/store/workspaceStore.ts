@@ -35,6 +35,7 @@ interface WorkspaceState {
   isSettingsModalOpen: boolean;
   isDeleteModalOpen: boolean;
   versionToDelete: string | null;
+  deleteError: string | null;
 
   // Actions
   loadOverview: () => Promise<void>;
@@ -62,6 +63,8 @@ interface WorkspaceState {
   confirmDelete: () => Promise<void>;
 }
 
+let selectVersionSeq = 0;
+
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   overview: null,
   isLoading: false,
@@ -84,6 +87,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   isSettingsModalOpen: false,
   isDeleteModalOpen: false,
   versionToDelete: null,
+  deleteError: null,
 
   loadOverview: async () => {
     set({ isLoading: true, error: null });
@@ -174,6 +178,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   selectVersion: async (id: string | null) => {
+    selectVersionSeq += 1;
+    const reqSeq = selectVersionSeq;
     if (!id) {
       set({ selectedVersionId: null, selectedVersion: null });
       return;
@@ -181,9 +187,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ selectedVersionId: id });
     try {
       const detail = await api.getVersion(id);
-      set({ selectedVersion: detail });
+      if (reqSeq === selectVersionSeq) {
+        set({ selectedVersion: detail });
+      }
     } catch (err: any) {
-      console.error('获取版本详情失败:', err);
+      if (reqSeq === selectVersionSeq) {
+        set({ error: api.extractErrorMessage(err) });
+      }
     }
   },
 
@@ -198,15 +208,23 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   toggleLock: async (id: string) => {
-    const detail = get().selectedVersion;
+    const nodeVersion = get().overview?.dag?.nodes?.find((n) => n.id === id)?.data?.version;
+    const selected = get().selectedVersion;
+    const currentlyLocked =
+      nodeVersion !== undefined
+        ? Boolean(nodeVersion.is_locked)
+        : Boolean(selected && selected.id === id && selected.is_locked);
+
     try {
-      if (detail && detail.id === id && detail.is_locked) {
+      if (currentlyLocked) {
         await api.unlockVersion(id);
       } else {
         await api.lockVersion(id);
       }
       await get().loadOverview();
-      await get().selectVersion(id);
+      if (get().selectedVersionId === id) {
+        await get().selectVersion(id);
+      }
     } catch (err: any) {
       set({ error: api.extractErrorMessage(err) });
     }
@@ -260,26 +278,28 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   setSettingsModalOpen: (open: boolean) => set({ isSettingsModalOpen: open }),
 
   openDeleteModal: (id: string) => {
-    set({ isDeleteModalOpen: true, versionToDelete: id });
+    set({ isDeleteModalOpen: true, versionToDelete: id, deleteError: null });
   },
 
   closeDeleteModal: () => {
-    set({ isDeleteModalOpen: false, versionToDelete: null });
+    set({ isDeleteModalOpen: false, versionToDelete: null, deleteError: null });
   },
 
   confirmDelete: async () => {
     const id = get().versionToDelete;
     if (!id) return;
 
+    set({ deleteError: null });
     try {
       await api.deleteVersion(id);
-      set({ isDeleteModalOpen: false, versionToDelete: null });
+      set({ isDeleteModalOpen: false, versionToDelete: null, deleteError: null });
       await get().loadOverview();
       if (get().selectedVersionId === id) {
         set({ selectedVersionId: null, selectedVersion: null });
       }
     } catch (err: any) {
-      set({ error: api.extractErrorMessage(err) });
+      const msg = api.extractErrorMessage(err);
+      set({ error: msg, deleteError: msg });
     }
   },
 }));

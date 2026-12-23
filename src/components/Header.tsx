@@ -90,6 +90,7 @@ export const Header: React.FC = () => {
       .filter(([id, meta]) => {
         return (
           id.toLowerCase().includes(q) ||
+          (meta.name || '').toLowerCase().includes(q) ||
           meta.branch.toLowerCase().includes(q) ||
           meta.title.toLowerCase().includes(q) ||
           meta.summary.toLowerCase().includes(q)

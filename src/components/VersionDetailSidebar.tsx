@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import {
   X,
-  Code2,
+  Copy,
+  Check,
   GitFork,
   ArrowLeftRight,
   Lock,
@@ -19,9 +20,11 @@ import {
 import { useWorkspaceStore } from '../store/workspaceStore';
 import * as api from '../api/client';
 import { FileNode } from '../types';
+import { validateVersionName } from '../utils/validation';
 
 export const VersionDetailSidebar: React.FC = () => {
   const {
+    overview,
     selectedVersion,
     selectVersion,
     openDiff,
@@ -38,8 +41,10 @@ export const VersionDetailSidebar: React.FC = () => {
   const [titleInput, setTitleInput] = useState('');
   const [summaryInput, setSummaryInput] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [newTagInput, setNewTagInput] = useState('');
   const [isAddingTag, setIsAddingTag] = useState(false);
+  const [copiedPath, setCopiedPath] = useState(false);
 
   useEffect(() => {
     if (selectedVersion) {
@@ -48,11 +53,13 @@ export const VersionDetailSidebar: React.FC = () => {
       setSummaryInput(selectedVersion.meta.summary);
       setIsEditingMeta(false);
       setEditError(null);
+      setActionError(null);
+      setCopiedPath(false);
 
       api
         .getVersionFiles(selectedVersion.id)
         .then(setFiles)
-        .catch((err) => console.error('加载文件树失败:', err));
+        .catch((err) => setActionError(`加载文件列表失败: ${api.extractErrorMessage(err)}`));
     }
   }, [selectedVersion]);
 
@@ -60,12 +67,9 @@ export const VersionDetailSidebar: React.FC = () => {
 
   const handleSaveMeta = async () => {
     setEditError(null);
-    if (!nameInput.trim()) {
-      setEditError('策略目录名称不能为空');
-      return;
-    }
-    if (!/^[a-zA-Z0-9_-]+$/.test(nameInput.trim())) {
-      setEditError('目录名称仅支持英文字母、数字、下划线(_)与短横线(-)');
+    const nameErr = validateVersionName(nameInput, '策略目录名称');
+    if (nameErr) {
+      setEditError(nameErr);
       return;
     }
 
@@ -85,6 +89,7 @@ export const VersionDetailSidebar: React.FC = () => {
 
   const handleAddTag = async () => {
     if (!newTagInput.trim()) return;
+    setActionError(null);
     try {
       await api.setTag(newTagInput.trim(), selectedVersion.id);
       setNewTagInput('');
@@ -92,17 +97,32 @@ export const VersionDetailSidebar: React.FC = () => {
       await loadOverview();
       await selectVersion(selectedVersion.id);
     } catch (err: any) {
-      console.error('添加标签失败:', err);
+      setActionError(`添加标签失败: ${api.extractErrorMessage(err)}`);
     }
   };
 
   const handleDeleteTag = async (tagName: string) => {
+    setActionError(null);
     try {
       await api.deleteTag(tagName);
       await loadOverview();
       await selectVersion(selectedVersion.id);
     } catch (err: any) {
-      console.error('删除标签失败:', err);
+      setActionError(`删除标签失败: ${api.extractErrorMessage(err)}`);
+    }
+  };
+
+  const handleCopyPath = async () => {
+    setActionError(null);
+    const wsPath = overview?.workspace_path;
+    const dirName = selectedVersion.meta.name || selectedVersion.id;
+    const fullPath = wsPath ? `${wsPath.replace(/[\\/]+$/, '')}/${dirName}` : dirName;
+    try {
+      await navigator.clipboard?.writeText(fullPath);
+      setCopiedPath(true);
+      setTimeout(() => setCopiedPath(false), 1500);
+    } catch (err: any) {
+      setActionError(`复制路径失败: ${err?.message || '剪贴板不可用'}`);
     }
   };
 
@@ -151,6 +171,11 @@ export const VersionDetailSidebar: React.FC = () => {
 
       {/* 内容区域 */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs text-slate-300">
+        {actionError && (
+          <div className="p-2 bg-rose-950/60 border border-rose-800/80 rounded text-rose-300 text-[11px]">
+            {actionError}
+          </div>
+        )}
         {/* 版本描述 */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
@@ -372,11 +397,20 @@ export const VersionDetailSidebar: React.FC = () => {
       <div className="p-3 bg-[#161f30] border-t border-[#1e293b] space-y-2 text-xs">
         <div className="grid grid-cols-2 gap-2">
           <button
-            onClick={() => api.openSystemTarget('ide', selectedVersion.id)}
+            onClick={handleCopyPath}
             className="flex items-center justify-center space-x-1.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded font-medium border border-slate-700/60 transition-colors"
           >
-            <Code2 className="w-3.5 h-3.5 text-sky-400" />
-            <span>打开 IDE</span>
+            {copiedPath ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                <span>已复制</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5 text-sky-400" />
+                <span>复制路径</span>
+              </>
+            )}
           </button>
 
           <button

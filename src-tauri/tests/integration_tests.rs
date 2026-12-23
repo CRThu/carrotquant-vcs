@@ -15,7 +15,7 @@ use std::sync::Mutex;
 static TEST_MUTEX: Mutex<()> = Mutex::new(());
 
 async fn setup_test_app() -> (axum::Router, tempfile::TempDir, std::sync::MutexGuard<'static, ()>) {
-    let guard = TEST_MUTEX.lock().unwrap();
+    let guard = TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
     let tmp = tempdir().unwrap();
     // 环境变量隔离测试配置，确保不会污染宿主机 ~/.carrotquant/vcs/config.yaml
     let test_config_path = tmp.path().join("test_config.yaml");
@@ -25,7 +25,10 @@ async fn setup_test_app() -> (axum::Router, tempfile::TempDir, std::sync::MutexG
     // 打开测试工作区
     ws_mgr.open_workspace(tmp.path()).unwrap();
 
-    let state = Arc::new(AppState { ws_mgr });
+    let state = Arc::new(AppState {
+        ws_mgr,
+        api_token: None,
+    });
     let app = create_router(state);
     (app, tmp, guard)
 }
@@ -189,7 +192,7 @@ async fn test_api_workspace_and_branches_flow() {
     assert!(tmp.path().join("new_base").is_dir());
     assert!(!tmp.path().join("base").exists());
 
-    // 5.2 重命名防同名冲突测试 (尝试将 v2 重命名为已存在的 new_base -> 应被拦截返回 400)
+    // 5.2 重命名防同名冲突测试 (尝试将 v2 重命名为已存在的 new_base -> 应被拦截返回 409)
     let req = Request::builder()
         .uri("/api/v1/versions/v2")
         .method("PATCH")
@@ -202,7 +205,7 @@ async fn test_api_workspace_and_branches_flow() {
         ))
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(res.status(), StatusCode::CONFLICT);
 
     // 6. GET /api/v1/diff (写入真实文件，避免空目录弱断言假阳性；v1 已于步骤 5.1 重命名为 new_base)
     std::fs::create_dir_all(tmp.path().join("new_base/src")).unwrap();
@@ -369,6 +372,47 @@ async fn test_api_locks_and_trash_and_tags_lifecycle() {
     let tags: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(tags["live_production"], "v1");
 
+    // 标签防覆盖保护：新建第二版本后不传 force 必须返回 400，传 force: true 才允许覆盖
+    let req_v2 = Request::builder()
+        .uri("/api/v1/versions")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "test_strat_2",
+                "branch": "main",
+                "parent": "v1",
+                "is_empty": true,
+                "title": "测试2",
+                "summary": ""
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let _ = app.clone().oneshot(req_v2).await.unwrap();
+    let req_dup_tag = Request::builder()
+        .uri("/api/v1/tags")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "name": "live_production", "version_id": "v2" }).to_string()))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_dup_tag).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    let req_force_tag = Request::builder()
+        .uri("/api/v1/tags")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({ "name": "live_production", "version_id": "v2", "force": true }).to_string(),
+        ))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_force_tag).await.unwrap().status(),
+        StatusCode::OK
+    );
+
     // 6. 安全删除未锁定版本 DELETE /api/v1/versions/v1
     let req = Request::builder()
         .uri("/api/v1/versions/v1")
@@ -409,7 +453,7 @@ async fn test_api_locks_and_trash_and_tags_lifecycle() {
 }
 
 #[tokio::test]
-async fn test_api_backups_and_raw_files_and_settings() {
+async fn test_api_raw_files_and_settings() {
     let (app, tmp, _guard) = setup_test_app().await;
 
     // 创建策略版本 -> 逻辑 ID: v1, 物理名称: raw_test
@@ -431,29 +475,7 @@ async fn test_api_backups_and_raw_files_and_settings() {
         .unwrap();
     let _ = app.clone().oneshot(req).await.unwrap();
 
-    // 1. 创建全库备份 POST /api/v1/backups
-    let req = Request::builder()
-        .uri("/api/v1/backups")
-        .method("POST")
-        .header("Content-Type", "application/json")
-        .body(Body::from(json!({ "note": "集成测试备份" }).to_string()))
-        .unwrap();
-    let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
-    let backup_info: Value = serde_json::from_slice(&body).unwrap();
-    let filename = backup_info["filename"].as_str().unwrap().to_string();
-
-    // 2. 模拟灾难并还原 POST /api/v1/backups/:filename/restore
-    let req = Request::builder()
-        .uri(format!("/api/v1/backups/{}/restore", filename))
-        .method("POST")
-        .body(Body::empty())
-        .unwrap();
-    let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-
-    // 3. 测试文件列表与 Raw 流式输出 GET /api/v1/versions/v1/files
+    // 测试文件列表与 Raw 流式输出 GET /api/v1/versions/v1/files
     let req = Request::builder()
         .uri("/api/v1/versions/v1/files")
         .method("GET")
@@ -648,7 +670,7 @@ async fn test_api_health_and_recent_workspaces_management() {
 async fn test_api_global_config_full_lifecycle_and_persistence() {
     let (app, _tmp, _guard) = setup_test_app().await;
 
-    // 1. GET /api/v1/config (读取全部 5 个字段初始状态)
+    // 1. GET /api/v1/config
     let req = Request::builder()
         .uri("/api/v1/config")
         .method("GET")
@@ -659,20 +681,18 @@ async fn test_api_global_config_full_lifecycle_and_persistence() {
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     let initial_cfg: Value = serde_json::from_slice(&body).unwrap();
     assert!(initial_cfg["recent_workspaces"].is_array());
-    assert_eq!(initial_cfg["editor_command"], "code");
+    assert!(initial_cfg.get("editor_command").is_none());
+    assert!(initial_cfg.get("theme").is_none());
     assert_eq!(initial_cfg["server_port"], 28888);
-    assert_eq!(initial_cfg["theme"], "dark");
 
-    // 2. PUT /api/v1/config (全量更新配置各项)
+    // 2. PUT /api/v1/config
     let req = Request::builder()
         .uri("/api/v1/config")
         .method("PUT")
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "editor_command": "pycharm64.exe",
-                "server_port": 29999,
-                "theme": "light"
+                "server_port": 29999
             })
             .to_string(),
         ))
@@ -680,7 +700,7 @@ async fn test_api_global_config_full_lifecycle_and_persistence() {
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
 
-    // 3. GET /api/v1/config (验证更新后的每一项)
+    // 3. GET /api/v1/config
     let req = Request::builder()
         .uri("/api/v1/config")
         .method("GET")
@@ -690,17 +710,54 @@ async fn test_api_global_config_full_lifecycle_and_persistence() {
     assert_eq!(res.status(), StatusCode::OK);
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     let updated_cfg: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(updated_cfg["editor_command"], "pycharm64.exe");
     assert_eq!(updated_cfg["server_port"], 29999);
-    assert_eq!(updated_cfg["theme"], "light");
 
-    // 4. 物理磁盘真相校验 (从物理 YAML 文件直读反序列化)
+    // 4. 物理磁盘真相校验
     let config_file_path = std::env::var("CARROTQUANT_VCS_CONFIG_PATH").unwrap();
     let yaml_raw = std::fs::read_to_string(&config_file_path).unwrap();
     let disk_cfg: carrotquant_vcs_lib::models::GlobalConfig = serde_yaml::from_str(&yaml_raw).unwrap();
-    assert_eq!(disk_cfg.editor_command, "pycharm64.exe");
     assert_eq!(disk_cfg.server_port, 29999);
-    assert_eq!(disk_cfg.theme, "light");
+
+    // 5. 安全回归：GET /api/v1/diff 未知版本返回 404，metric source_file 越界返回 400，/system/open 已移除
+    let req_diff_traversal = Request::builder()
+        .uri("/api/v1/diff?base=..&target=v1")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_diff_traversal).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+
+    let req_metric_traversal = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "metric_display": {
+                    "source_file": "../../secret.yaml",
+                    "fields": []
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_metric_traversal).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    let req_system_open = Request::builder()
+        .uri("/api/v1/system/open")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "target": "ide" }).to_string()))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_system_open).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]
@@ -820,7 +877,481 @@ async fn test_api_metric_profiles_and_html_raw_stream() {
         "expected CSP connect-src 'none', got: {}",
         csp
     );
+    let referrer_policy = res
+        .headers()
+        .get("referrer-policy")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert_eq!(referrer_policy, "no-referrer");
     let raw_bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     assert_eq!(std::str::from_utf8(&raw_bytes).unwrap(), html_body);
+}
+
+#[tokio::test]
+async fn test_api_optional_token_auth_bearer_and_query() {
+    let guard = TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+    let tmp = tempdir().unwrap();
+    std::env::set_var(
+        "CARROTQUANT_VCS_CONFIG_PATH",
+        tmp.path().join("auth_test_config.yaml").to_str().unwrap(),
+    );
+
+    let ws_mgr = Arc::new(WorkspaceManager::new());
+    ws_mgr.open_workspace(tmp.path()).unwrap();
+
+    let token = carrotquant_vcs_lib::generate_api_token().unwrap();
+    assert_eq!(token.len(), 64);
+    assert_ne!(token, carrotquant_vcs_lib::generate_api_token().unwrap());
+
+    let app = create_router(Arc::new(AppState {
+        ws_mgr,
+        api_token: Some(token.clone()),
+    }));
+
+    // 1. /health 免鉴权
+    let req_health = Request::builder()
+        .uri("/api/v1/health")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_health).await.unwrap().status(),
+        StatusCode::OK
+    );
+
+    // 2. 无 Token -> 401
+    let req_no_tok = Request::builder()
+        .uri("/api/v1/workspace")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_no_tok).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    // 3. 错误 Token -> 401
+    let req_bad_tok = Request::builder()
+        .uri("/api/v1/workspace")
+        .header("Authorization", "Bearer wrong_token")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_bad_tok).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    // 4. Authorization: Bearer 合法 Token -> 200
+    let req_bearer = Request::builder()
+        .uri("/api/v1/workspace")
+        .header("Authorization", format!("Bearer {}", token))
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_bearer).await.unwrap().status(),
+        StatusCode::OK
+    );
+
+    // 5. Query ?token= 合法 Token -> 200
+    let req_query = Request::builder()
+        .uri(format!("/api/v1/workspace?token={}", token))
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_query).await.unwrap().status(),
+        StatusCode::OK
+    );
+
+    // 6. CORS 允许任意 Origin
+    let req_cors = Request::builder()
+        .uri("/api/v1/health")
+        .header("Origin", "https://studio.example.com")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res_cors = app.clone().oneshot(req_cors).await.unwrap();
+    assert_eq!(res_cors.status(), StatusCode::OK);
+    assert_eq!(
+        res_cors
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some("*")
+    );
+
+    drop(guard);
+}
+
+#[tokio::test]
+async fn test_api_unified_resolve_ref_and_guards() {
+    let guard = TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+    let tmp = tempdir().unwrap();
+    std::env::set_var(
+        "CARROTQUANT_VCS_CONFIG_PATH",
+        tmp.path().join("ref_test_config.yaml").to_str().unwrap(),
+    );
+
+    let ws_mgr = Arc::new(WorkspaceManager::new());
+    ws_mgr.open_workspace(tmp.path()).unwrap();
+    let app = create_router(Arc::new(AppState {
+        ws_mgr,
+        api_token: None,
+    }));
+
+    // 创建 v1 (base_alpha) 和 v2 (child_beta)
+    let req_v1 = Request::builder()
+        .uri("/api/v1/versions")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({ "name": "base_alpha", "branch": "main", "is_empty": true, "title": "Base" })
+                .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_v1).await.unwrap().status(), StatusCode::OK);
+
+    let req_v2 = Request::builder()
+        .uri("/api/v1/versions")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({ "name": "child_beta", "branch": "main", "parent": "v1", "title": "Child" })
+                .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_v2).await.unwrap().status(), StatusCode::OK);
+
+    // 打 tag 供引用解析测试
+    let req_tag = Request::builder()
+        .uri("/api/v1/tags")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "name": "prod", "version_id": "base_alpha" }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_tag).await.unwrap().status(), StatusCode::OK);
+
+    // REST 统一 resolve_ref：HEAD / 目录名 / tag / branch
+    for (ref_str, expected_id) in [("HEAD", "v2"), ("base_alpha", "v1"), ("prod", "v1"), ("main", "v2")] {
+        let req = Request::builder()
+            .uri(format!("/api/v1/versions/{}", ref_str))
+            .method("GET")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "ref {} failed", ref_str);
+        let body: Value = serde_json::from_slice(&to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(body["id"], expected_id);
+    }
+
+    // diff 与 lock 支持非 ID 引用
+    let req_diff = Request::builder()
+        .uri("/api/v1/diff?base=prod&target=HEAD")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_diff).await.unwrap().status(), StatusCode::OK);
+
+    let req_lock = Request::builder()
+        .uri("/api/v1/versions/prod/lock")
+        .method("POST")
+        .body(Body::empty())
+        .unwrap();
+    let res_lock = app.clone().oneshot(req_lock).await.unwrap();
+    assert_eq!(res_lock.status(), StatusCode::OK);
+    let lock_body: Value = serde_json::from_slice(&to_bytes(res_lock.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(lock_body["version_id"], "v1");
+
+    // 历史节点 v1 往已有 main 分支（HEAD=v2）提交被拦截 (400)
+    let req_rewind = Request::builder()
+        .uri("/api/v1/versions")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({ "name": "rewind_err", "branch": "main", "parent": "v1", "title": "Err" })
+                .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_rewind).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    // update_workspace_config 拒绝空白 workspace_name (400)
+    let req_empty_name = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "workspace_name": "   " }).to_string()))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_empty_name).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    drop(guard);
+}
+
+#[tokio::test]
+async fn test_api_untested_routes_full_coverage() {
+    let guard = TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+    let tmp = tempdir().unwrap();
+    let ws_dir = tmp.path().join("ws_full");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+    std::env::set_var(
+        "CARROTQUANT_VCS_CONFIG_PATH",
+        tmp.path().join("full_routes_config.yaml").to_str().unwrap(),
+    );
+
+    let ws_mgr = Arc::new(WorkspaceManager::new());
+    let app = create_router(Arc::new(AppState {
+        ws_mgr,
+        api_token: None,
+    }));
+
+    // 0. 未打开工作区时请求 versions 应返回 404 (WorkspaceNotFound)
+    let req_no_ws = Request::builder()
+        .uri("/api/v1/versions")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_no_ws).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // 1. PUT /api/v1/workspace 打开工作区 & 普通文件路径被拦截
+    let regular_file = tmp.path().join("not_a_dir.txt");
+    std::fs::write(&regular_file, "file").unwrap();
+    let req_open_bad = Request::builder()
+        .uri("/api/v1/workspace")
+        .method("PUT")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "path": regular_file.to_string_lossy() }).to_string()))
+        .unwrap();
+    assert_ne!(
+        app.clone().oneshot(req_open_bad).await.unwrap().status(),
+        StatusCode::OK
+    );
+
+    let req_open = Request::builder()
+        .uri("/api/v1/workspace")
+        .method("PUT")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "path": ws_dir.to_string_lossy() }).to_string()))
+        .unwrap();
+    let res_open = app.clone().oneshot(req_open).await.unwrap();
+    assert_eq!(res_open.status(), StatusCode::OK);
+
+    // 创建 v1 与 v2
+    for (name, branch, parent) in [("base_v1", "main", json!(null)), ("feat_v2", "main", json!("v1"))] {
+        let req = Request::builder()
+            .uri("/api/v1/versions")
+            .method("POST")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                json!({
+                    "name": name,
+                    "branch": branch,
+                    "parent": parent,
+                    "is_empty": name == "base_v1",
+                    "title": name,
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::OK);
+    }
+
+    // 写入文件供 GET /versions/{id}/files/content 验证
+    std::fs::write(ws_dir.join("base_v1/alpha.py"), "x = 42\n").unwrap();
+
+    // 2. GET /api/v1/versions 列表与按分支筛选
+    let req_list = Request::builder()
+        .uri("/api/v1/versions?branch=main")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res_list = app.clone().oneshot(req_list).await.unwrap();
+    assert_eq!(res_list.status(), StatusCode::OK);
+    let list_val: Value = serde_json::from_slice(&to_bytes(res_list.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(list_val.as_array().unwrap().len(), 2);
+
+    // 3. GET /api/v1/versions/v1/files/content (正常 + 路径穿越拦截)
+    let req_content = Request::builder()
+        .uri("/api/v1/versions/v1/files/content?path=alpha.py")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res_content = app.clone().oneshot(req_content).await.unwrap();
+    assert_eq!(res_content.status(), StatusCode::OK);
+    let content_val: Value = serde_json::from_slice(&to_bytes(res_content.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(content_val["content"], "x = 42\n");
+
+    let req_content_trav = Request::builder()
+        .uri("/api/v1/versions/v1/files/content?path=..%2F..%2Fsecret.txt")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_content_trav).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    // 4. POST /api/v1/versions/v1/activate
+    let req_act = Request::builder()
+        .uri("/api/v1/versions/v1/activate")
+        .method("POST")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_act).await.unwrap().status(), StatusCode::OK);
+
+    // 5. 分支全生命周期: POST -> GET -> 锁定拦截 PATCH (403) -> 解锁 -> PATCH -> DELETE
+    let req_br_create = Request::builder()
+        .uri("/api/v1/branches")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "name": "exp/one", "base_version": "v1" }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_br_create).await.unwrap().status(), StatusCode::OK);
+
+    let req_br_dup = Request::builder()
+        .uri("/api/v1/branches")
+        .method("POST")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "name": "exp/one", "base_version": "v1" }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_br_dup).await.unwrap().status(), StatusCode::BAD_REQUEST);
+
+    let req_br_list = Request::builder()
+        .uri("/api/v1/branches")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res_br_list = app.clone().oneshot(req_br_list).await.unwrap();
+    assert_eq!(res_br_list.status(), StatusCode::OK);
+    let br_val: Value = serde_json::from_slice(&to_bytes(res_br_list.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(br_val["exp/one"], "v1");
+
+    // 锁定 v1 与 v2 后测试 DELETE /api/v1/locks 与分支重命名软锁拦截
+    for vid in ["v1", "v2"] {
+        let req_lock = Request::builder()
+            .uri(format!("/api/v1/versions/{}/lock", vid))
+            .method("POST")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(app.clone().oneshot(req_lock).await.unwrap().status(), StatusCode::OK);
+    }
+
+    let req_br_rename_locked = Request::builder()
+        .uri("/api/v1/branches/main")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "new_name": "main_renamed" }).to_string()))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_br_rename_locked).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+
+    let req_clear_locks = Request::builder()
+        .uri("/api/v1/locks")
+        .method("DELETE")
+        .body(Body::empty())
+        .unwrap();
+    let res_clear = app.clone().oneshot(req_clear_locks).await.unwrap();
+    assert_eq!(res_clear.status(), StatusCode::OK);
+    let clear_val: Value = serde_json::from_slice(&to_bytes(res_clear.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(clear_val["cleared_locks_count"], 2);
+
+    let req_br_rename = Request::builder()
+        .uri("/api/v1/branches/exp%2Fone")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "new_name": "exp/two" }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_br_rename).await.unwrap().status(), StatusCode::OK);
+
+    // POST /api/v1/branches 默认激活新分支，删除活跃分支被拦截 (400)；切回 main 后可正常删除 (200)
+    let req_br_del_active = Request::builder()
+        .uri("/api/v1/branches/exp%2Ftwo")
+        .method("DELETE")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_br_del_active).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    let req_act_back = Request::builder()
+        .uri("/api/v1/versions/v1/activate")
+        .method("POST")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_act_back).await.unwrap().status(), StatusCode::OK);
+
+    let req_br_del = Request::builder()
+        .uri("/api/v1/branches/exp%2Ftwo")
+        .method("DELETE")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_br_del).await.unwrap().status(), StatusCode::OK);
+
+    // 6. DELETE /api/v1/trash 清空回收站
+    let req_del_v2 = Request::builder()
+        .uri("/api/v1/versions/v2")
+        .method("DELETE")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_del_v2).await.unwrap().status(), StatusCode::OK);
+
+    let req_purge = Request::builder()
+        .uri("/api/v1/trash")
+        .method("DELETE")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_purge).await.unwrap().status(), StatusCode::OK);
+    assert!(!ws_dir.join(".trash/v2").exists());
+
+    // 7. POST /api/v1/workspace/reindex 纳入外部新增目录
+    std::fs::create_dir_all(ws_dir.join("external_v3")).unwrap();
+    let req_reindex = Request::builder()
+        .uri("/api/v1/workspace/reindex")
+        .method("POST")
+        .body(Body::empty())
+        .unwrap();
+    let res_reindex = app.clone().oneshot(req_reindex).await.unwrap();
+    assert_eq!(res_reindex.status(), StatusCode::OK);
+    let reindex_val: Value = serde_json::from_slice(&to_bytes(res_reindex.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(reindex_val["fixed_nodes"], 1);
+
+    // 8. GET /api/v1/system/browse-dirs 不存在路径应显式报错
+    let req_browse_bad = Request::builder()
+        .uri(format!(
+            "/api/v1/system/browse-dirs?path={}",
+            ws_dir.join("nonexistent_sub").to_string_lossy()
+        ))
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    assert_ne!(
+        app.clone().oneshot(req_browse_bad).await.unwrap().status(),
+        StatusCode::OK
+    );
+
+    // 9. POST /api/v1/workspace/close
+    let req_close = Request::builder()
+        .uri("/api/v1/workspace/close")
+        .method("POST")
+        .body(Body::empty())
+        .unwrap();
+    let res_close = app.clone().oneshot(req_close).await.unwrap();
+    assert_eq!(res_close.status(), StatusCode::OK);
+    let close_val: Value = serde_json::from_slice(&to_bytes(res_close.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(close_val["active"], false);
+
+    drop(guard);
 }
 

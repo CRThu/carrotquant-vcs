@@ -1,7 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "CarrotQuant VCS",
-  "version": "1.2.0",
+  "mainBinaryName": "cqvcs-gui",
+  "version": "1.3.0",
   "identifier": "com.carrotquant.vcs",
   "build": {
     "beforeDevCommand": "bun run dev",

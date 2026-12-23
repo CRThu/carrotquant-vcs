@@ -9,7 +9,6 @@ vi.mock('../api/client', () => ({
   updateVersionMeta: vi.fn(),
   setTag: vi.fn(),
   deleteTag: vi.fn(),
-  openSystemTarget: vi.fn(),
   getWorkspaceOverview: vi.fn(),
   extractErrorMessage: vi.fn((err: any) => err?.message || 'Error'),
 }));
@@ -121,12 +120,24 @@ describe('UI: VersionDetailSidebar Actions & Tags & Metadata', () => {
     }
   });
 
-  it('handles action buttons (Open IDE, Open Diff for file, Activate, Delete)', async () => {
+  it('handles action buttons (Copy Path, Open Diff for file, Activate, Delete)', async () => {
     const openDiffMock = vi.fn();
     const activateMock = vi.fn();
     const deleteMock = vi.fn();
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
 
     useWorkspaceStore.setState({
+      overview: {
+        active: true,
+        workspace_path: 'D:/Quant',
+        workspace: null,
+        dag: null,
+        recent_workspaces: [],
+      },
       openDiff: openDiffMock,
       activateVersion: activateMock,
       openDeleteModal: deleteMock,
@@ -134,10 +145,12 @@ describe('UI: VersionDetailSidebar Actions & Tags & Metadata', () => {
 
     render(<VersionDetailSidebar />);
 
-    // Open IDE
-    const ideBtn = screen.getByText('打开 IDE');
-    fireEvent.click(ideBtn);
-    expect(api.openSystemTarget).toHaveBeenCalledWith('ide', 'v2');
+    // Copy Path
+    const copyBtn = screen.getByText('复制路径');
+    fireEvent.click(copyBtn);
+    await waitFor(() => {
+      expect(writeTextMock).toHaveBeenCalledWith('D:/Quant/rsi_adaptive');
+    });
 
     // Click file to open diff
     await waitFor(() => {

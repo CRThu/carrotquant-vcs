@@ -37,12 +37,20 @@ jobs:
         run: bun run build
 
   rust:
-    name: Rust (CLI/Server tests + GUI check)
+    name: Rust (CLI/Server + GUI check + E2E)
     runs-on: windows-latest
 
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+
+      - name: Setup Bun Environment
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install Frontend Dependencies
+        run: bun install --frozen-lockfile
 
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -55,5 +63,8 @@ jobs:
       - name: Run CLI/Server Tests (--no-default-features)
         run: cargo test --no-default-features --manifest-path src-tauri/Cargo.toml
 
-      - name: Check Default GUI Feature Compilation
-        run: cargo check --manifest-path src-tauri/Cargo.toml
+      - name: Check Default GUI Binary Compilation
+        run: cargo check --bin cqvcs-gui --manifest-path src-tauri/Cargo.toml
+
+      - name: Run Playwright E2E Smoke Test
+        run: bun run test:e2e

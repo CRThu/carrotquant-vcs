@@ -7,7 +7,7 @@
 ![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-3178C6?style=flat-square&logo=typescript)
 ![TailwindCSS](https://img.shields.io/badge/Tailwind-3.4-06B6D4?style=flat-square&logo=tailwindcss)
-![Axum](https://img.shields.io/badge/Axum-0.7-black?style=flat-square)
+![Axum](https://img.shields.io/badge/Axum-0.8-black?style=flat-square)
 ![License](https://img.shields.io/badge/License-Apache_2.0-blue?style=flat-square)
 
 **基于物理文件夹与 DAG 拓扑的量化策略版本控制系统**
@@ -24,7 +24,7 @@
 
 ## 📌 项目介绍
 
-CarrotQuant VCS 是一个面向策略研究员的轻量级版本控制工具。系统采用物理平铺目录存储策略代码与回测产物，通过单个 `index.yaml` 文件记录演进拓扑与元数据，并提供 DAG 可视化画布、多模式差异比对和独立 RESTful API 服务。
+CarrotQuant VCS 是一个面向策略研究员的轻量级版本控制工具。系统采用物理平铺目录存储策略代码与回测产物，通过单个 `cqvcs.yaml` 文件记录演进拓扑与元数据，并提供 DAG 可视化画布、多模式差异比对和独立 RESTful API 服务。
 
 ---
 
@@ -36,12 +36,11 @@ CarrotQuant VCS 是一个面向策略研究员的轻量级版本控制工具。�
   - **代码对比**：内置 Monaco Editor 双栏代码比对；
   - **参数对比**：结构化 YAML / JSON 参数表格增删改及数值差值比对；
   - **图表比对**：支持净值曲线等图片产物流式渲染比对。
-- **保护与灾备**：
+- **保护机制**：
   - **物理锁定**：通过 `.lock` 空文件防止版本被 VCS 删除、修改元数据或重命名（逻辑软锁，不修改 OS 只读权限）；
-  - **回收站**：删除版本进入 `.trash/`，下游节点自动继承祖父节点保持拓扑连贯；
-  - **快照备份**：支持将工作区一键打包为 `.backup/*.zip` 归档并支持完整还原。
-- **三维一体运行模式**：支持以 Tauri 桌面应用运行，也可作为独立 Axum REST 服务运行，同时提供原生 Git 风格 CLI 命令行工具 (`cqvcs`)，无缝适配量化研究员与 AI Agent 自动化。
-- **Git 同构命令行 (`cqvcs`)**：为自动化和研究员脚本提供原生命令行支持，涵盖 `status`, `commit`, `checkout`, `branch`, `merge`, `diff`, `log`, `show`, `tag`, `lock`, `unlock`, `reindex`, `backup` 等核心命令，全局支持 `--json` 结构化输出与退出码，具备自动向上逐级追溯工作区根目录能力。
+  - **回收站**：删除版本进入 `.trash/`，下游节点自动继承祖父节点保持拓扑连贯。
+- **双二进制物理隔离**：`cqvcs`（零 Tauri 依赖的 Git 风格 CLI 与独立 Axum REST Server，支持 `--bind <IP:PORT>` 与可选 Token 鉴权）与 `cqvcs-gui`（独立 Tauri 桌面端），无缝适配量化研究员与 AI Agent 自动化。
+- **Git 同构命令行 (`cqvcs`)**：为自动化和研究员脚本提供原生命令行支持，涵盖 `status`, `commit`, `update`, `delete`, `trash`, `checkout`, `branch`, `merge`, `diff`, `compare`, `log`, `show`, `tag`, `lock`, `unlock`, `reindex`, `doctor` 等核心命令，统一支持 `HEAD`/ID/目录名/标签/分支引用解析、`--expect-head` 并发校验、全局 `--json` 结构化输出（含 `abs_path`）与退出码。
 
 ---
 
@@ -49,11 +48,9 @@ CarrotQuant VCS 是一个面向策略研究员的轻量级版本控制工具。�
 
 ```text
 CTA_Alpha_Trend_Portfolio/          # 工作区根目录
-├── index.yaml                       # 索引文件 (以 v1, v2 为唯一索引，记录 name、parents、分支与指标)
+├── cqvcs.yaml                       # 索引文件 (以 v1, v2 为唯一索引，记录 name、parents、分支与指标)
 ├── .vcsignore                       # 文件忽略规则
 ├── .trash/                          # 回收站目录
-├── .backup/                         # ZIP 备份归档目录
-│   └── 20260827_113000_snapshot.zip
 ├── sma_cross_baseline/              # 策略版本 1 (name: sma_cross_baseline，内容结构完全自定义)
 │   ├── .lock                        # 锁定标识文件 (可选)
 │   ├── research.yaml                # 示例：策略/研究配置
@@ -97,11 +94,11 @@ bun run dev:server
 ### 2. 独立 REST 服务端运行 (CLI)
 
 ```bash
-# 启动独立后端服务
-cargo run --bin cqvcs --manifest-path src-tauri/Cargo.toml -- server
+# 启动独立后端服务（无 Tauri 依赖）
+cargo run --no-default-features --bin cqvcs --manifest-path src-tauri/Cargo.toml -- server
 
-# 指定监听端口
-cargo run --bin cqvcs --manifest-path src-tauri/Cargo.toml -- server --port 28888
+# 指定监听地址与端口
+cargo run --no-default-features --bin cqvcs --manifest-path src-tauri/Cargo.toml -- server --bind 0.0.0.0:28888
 ```
 
 ### 3. 生产构建打包
@@ -112,16 +109,23 @@ build.bat
 ```
 
 编译产物：
-- `bin/cqvcs.exe`：三合一统一可执行程序（内置桌面 GUI、独立 REST 控制台 Server 与 Git 风格 CLI）
+- `bin/cqvcs.exe`：零 Tauri 依赖的轻量无头程序（Git 风格 CLI 与独立 REST Server）
+- `bin/cqvcs-gui.exe`：独立 Tauri 桌面图形界面（双击无控制台窗口）
 
 ### 4. 自动化测试
 
 ```bash
-# 运行后端 Rust 单元测试、REST API 集成测试与 CLI 测试 (35 项)
+# 一键全量门禁闭环 (TypeScript 检查 + 前端 Vitest + 后端 Cargo 测试)
+bun run test:all
+
+# 运行后端 Rust 单元测试、REST API 集成测试与 CLI 测试 (47 项)
 cargo test --manifest-path src-tauri/Cargo.toml -- --nocapture
 
-# 运行前端 Vitest 单元测试 (102 项)
+# 运行前端 Vitest 单元测试 (114 项)
 bun run test
+
+# 运行 Playwright 端到端冒烟测试 (复用本机 Chrome，独立端口 5174 / 38888)
+bun run test:e2e
 
 # 检查前端类型并构建
 bun run build
@@ -137,24 +141,28 @@ bun run build
 
 | 命令 | 说明 | 示例 |
 | :--- | :--- | :--- |
-| `cqvcs` *(无子命令)* | **默认推荐**：直接拉起桌面图形界面 GUI（双击 `cqvcs.exe` 或终端运行） | `cqvcs` |
-| `cqvcs gui` | 显式启动桌面图形界面 GUI | `cqvcs gui` |
-| `cqvcs server [--port]` | 启动独立 Axum REST API 控制台后端服务 | `cqvcs server` 或 `cqvcs server --port 28888` |
+| `cqvcs-gui` | 独立桌面图形界面可执行程序（双击即用，无控制台黑框） | `cqvcs-gui` |
+| `cqvcs` *(无子命令)* | 打印命令帮助信息并退出（不拉起 GUI） | `cqvcs` |
+| `cqvcs server [--bind]` | 启动独立 Axum REST API 后端服务 | `cqvcs server` 或 `cqvcs server --bind 0.0.0.0:28888` |
 | `cqvcs init [PATH]` | 初始化新策略工作区 | `cqvcs init` 或 `cqvcs init ./my_workspace -n my_ws` |
 | `cqvcs status` | 查看当前工作区状态、HEAD 版本与分支概况 | `cqvcs status` |
 | `cqvcs show [VERSION]` | 查看指定版本或当前版本的详细元信息与回测指标 | `cqvcs show` 或 `cqvcs show v2` |
 | `cqvcs commit -m <MSG>` | 提交并创建新版本（推进分支指针，默认克隆父版本，`--empty` 创建空目录） | `cqvcs commit -m "优化均线周期"` |
-| `cqvcs checkout <TARGET>` | 检出并切换至指定分支或策略版本 | `cqvcs checkout dev` 或 `cqvcs checkout v1` |
+| `cqvcs update <REF>` | 修改版本元数据或原子重命名物理目录（拦截 `.lock`） | `cqvcs update v2 -n rsi_v2 -t "RSI V2"` |
+| `cqvcs delete <REF>` | 安全删除版本至 `.trash/` 并自动桥接下游血统（拦截 `.lock`） | `cqvcs delete v2` |
+| `cqvcs trash <CMD>` | 回收站管理（`list` / `restore <VER_ID>` / `purge`） | `cqvcs trash list` 或 `cqvcs trash restore v2` |
+| `cqvcs checkout <TARGET>` | 检出并切换至指定分支、版本或标签 | `cqvcs checkout dev` 或 `cqvcs checkout v1` |
 | `cqvcs checkout -b <NAME>` | 开辟新分支并立即检出切换 | `cqvcs checkout -b experiment` |
 | `cqvcs branch` | 分支管理（查看列表、创建、删除、重命名） | `cqvcs branch` 或 `cqvcs branch feat-ml` 或 `cqvcs branch -d old` |
 | `cqvcs merge <TARGET> -m <MSG>` | 合并目标分支或版本代码至当前分支 | `cqvcs merge feat-ml -m "合并机器学习特征"` |
 | `cqvcs diff <BASE> <TARGET>` | 双版本代码/配置彩色逐行差异比对 | `cqvcs diff v1 v2` 或 `cqvcs diff v1 v2 -p run_backtest.py` |
+| `cqvcs compare [REF...]` | 横向对比多个版本（省略参数对比全部）的回测指标 | `cqvcs compare v1 v2` |
 | `cqvcs log` | 查看拓扑演进历史记录 | `cqvcs log` 或 `cqvcs log --oneline -n 5` |
 | `cqvcs tag [NAME] [VERSION]` | 标签管理（列表、打标、删除） | `cqvcs tag release-1.0 v3` 或 `cqvcs tag -d old-tag` |
 | `cqvcs lock [VERSION]` | 物理锁定版本（防误删误改） | `cqvcs lock v1` |
 | `cqvcs unlock [VERSION]` | 解除版本物理锁定 | `cqvcs unlock v1` |
 | `cqvcs reindex` | 扫描物理磁盘自愈 DAG 拓扑与自增流水号 | `cqvcs reindex` |
-| `cqvcs backup [ACTION]` | 工作区灾备归档（`create` / `list` / `restore`） | `cqvcs backup create -m "实盘前完整快照"` |
+| `cqvcs doctor` | 只读体检（环路、悬空引用、重复目录名、孤儿锁、无效 `.vcsignore`） | `cqvcs doctor --json` |
 
 ### 面向 AI Agent 的自动化规范
 
@@ -178,19 +186,18 @@ cqvcs --json commit -m "agent: tune hyperparams"
 
 ## 🔌 REST API
 
-Axum 后端对外提供 11 类标准 RESTful API 端点（默认前缀 `/api/v1`）：
+Axum 后端对外提供 10 类标准 RESTful API 端点（默认前缀 `/api/v1`）：
 
-- **工作区**：`GET /workspace` · `PUT /workspace` · `POST /workspace/reindex`
-- **分支**：`GET /branches` · `POST /branches` · `DELETE /branches/:name`
-- **版本**：`GET /versions` · `POST /versions` · `POST /versions/merge` · `DELETE /versions/:id`
-- **标签**：`GET /tags` · `POST /tags` · `DELETE /tags/:name`
+- **工作区**：`GET/PUT /workspace` · `POST /workspace/close` · `POST /workspace/reindex` · `GET/DELETE /workspace/recent`
+- **分支**：`GET/POST /branches` · `PATCH/DELETE /branches/{name}`
+- **版本**：`GET/POST /versions` · `POST /versions/merge` · `GET/PATCH/DELETE /versions/{id}` · `POST /versions/{id}/activate`
+- **标签**：`GET/POST /tags` · `DELETE /tags/{name}`
 - **差异比对**：`GET /diff`
-- **文件读取**：`GET /versions/:id/files` · `GET /versions/:id/files/content` · `GET /versions/:id/files/raw`
-- **锁定管理**：`POST/DELETE /versions/:id/lock` · `DELETE /locks`
-- **回收站**：`GET /trash` · `POST /trash/:id/restore` · `DELETE /trash`
-- **备份归档**：`GET /backups` · `POST /backups` · `POST /backups/:filename/restore`
+- **文件读取**：`GET /versions/{id}/files` · `GET /versions/{id}/files/content` · `GET /versions/{id}/files/raw`
+- **锁定管理**：`POST/DELETE /versions/{id}/lock` · `DELETE /locks`
+- **回收站**：`GET/DELETE /trash` · `POST /trash/{id}/restore`
 - **配置管理**：`GET/PUT /config` · `GET/PATCH /workspace/config`
-- **系统调用**：`POST /system/open` · `GET /system/browse-dirs`
+- **系统调用**：`GET /system/browse-dirs`
 
 详细请求参数、JSON Schema 与错误码定义请参阅：[**RESTful API 契约手册 (docs/api_reference.md)**](docs/api_reference.md)。
 

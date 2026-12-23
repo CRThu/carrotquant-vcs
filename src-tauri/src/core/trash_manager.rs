@@ -1,25 +1,28 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::errors::VcsError;
 use crate::models::{TrashItem, VersionMeta, WorkspaceIndex};
+use super::{file_ops, index_manager::IndexManager};
 
 /// 安全回收站管理器 (.trash/)
 pub struct TrashManager;
 
 impl TrashManager {
-    /// 将策略版本物理移入回收站
+    fn trash_meta_path(workspace_root: &Path, version_id: &str) -> PathBuf {
+        workspace_root
+            .join(".trash")
+            .join(format!("{}.meta.json", version_id))
+    }
+
+    /// 将策略版本物理移入回收站（不覆写既有同名暂存项）
     pub fn move_to_trash(
         workspace_root: &Path,
         version_id: &str,
         meta: &VersionMeta,
     ) -> Result<(), VcsError> {
-        let dir_name = if meta.name.is_empty() {
-            version_id
-        } else {
-            &meta.name
-        };
-        let src_dir = workspace_root.join(dir_name);
+        file_ops::validate_version_name(version_id)?;
+        let src_dir = IndexManager::resolve_version_dir(workspace_root, version_id, meta)?;
         if !src_dir.is_dir() {
             return Err(VcsError::VersionNotFound(format!(
                 "策略目录不存在: {:?}",
@@ -30,28 +33,50 @@ impl TrashManager {
         let trash_root = workspace_root.join(".trash");
         fs::create_dir_all(&trash_root)?;
 
-        let dst_dir = trash_root.join(version_id);
+        let dst_dir = file_ops::resolve_safe_child(&trash_root, version_id)?;
         if dst_dir.exists() {
-            let _ = fs::remove_dir_all(&dst_dir);
+            return Err(VcsError::VersionAlreadyExists(format!(
+                "回收站中已存在版本 '{}'，请先还原或清空后再删除",
+                version_id
+            )));
         }
 
-        // 尝试原子 rename，若跨卷则 fallback 拷贝后删除
-        if let Err(_) = fs::rename(&src_dir, &dst_dir) {
-            super::file_ops::clone_version_dir(&src_dir, &dst_dir, &[])?;
-            fs::remove_dir_all(&src_dir)?;
-        }
+        // 原子移动至回收站（支持跨卷降级）
+        file_ops::move_dir_atomic(&src_dir, &dst_dir)?;
 
-        // 保存元数据 sidecar
+        // 保存元数据 sidecar（写入失败则逆向移回源目录）
         let trash_item = TrashItem {
             version_id: version_id.to_string(),
             deleted_at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
             original_meta: Some(meta.clone()),
         };
 
-        let meta_path = trash_root.join(format!("{}.meta.json", version_id));
+        let meta_path = Self::trash_meta_path(workspace_root, version_id);
         let json_str = serde_json::to_string_pretty(&trash_item)?;
-        fs::write(meta_path, json_str)?;
+        if let Err(e) = fs::write(&meta_path, json_str) {
+            let _ = file_ops::move_dir_atomic(&dst_dir, &src_dir);
+            return Err(VcsError::IoError(format!("写入回收站元数据失败: {}", e)));
+        }
 
+        Ok(())
+    }
+
+    /// 回滚移入回收站操作（用于 delete_version 写索引失败时恢复现场）
+    pub fn rollback_move_to_trash(
+        workspace_root: &Path,
+        version_id: &str,
+        meta: &VersionMeta,
+    ) -> Result<(), VcsError> {
+        file_ops::validate_version_name(version_id)?;
+        let trash_dir = file_ops::resolve_safe_child(&workspace_root.join(".trash"), version_id)?;
+        let src_dir = IndexManager::resolve_version_dir(workspace_root, version_id, meta)?;
+        if trash_dir.is_dir() && !src_dir.exists() {
+            file_ops::move_dir_atomic(&trash_dir, &src_dir)?;
+        }
+        let meta_path = Self::trash_meta_path(workspace_root, version_id);
+        if meta_path.is_file() {
+            let _ = fs::remove_file(meta_path);
+        }
         Ok(())
     }
 
@@ -63,21 +88,29 @@ impl TrashManager {
         }
 
         let mut items = Vec::new();
-        for entry in fs::read_dir(&trash_root)?.filter_map(|e| e.ok()) {
+        for entry in fs::read_dir(&trash_root)? {
+            let entry = entry?;
             if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                 let ver_id = entry.file_name().to_string_lossy().to_string();
-                let meta_path = trash_root.join(format!("{}.meta.json", ver_id));
+                let meta_path = Self::trash_meta_path(workspace_root, &ver_id);
 
                 if meta_path.is_file() {
-                    if let Ok(content) = fs::read_to_string(&meta_path) {
-                        if let Ok(item) = serde_json::from_str::<TrashItem>(&content) {
-                            items.push(item);
-                            continue;
+                    match fs::read_to_string(&meta_path) {
+                        Ok(content) => match serde_json::from_str::<TrashItem>(&content) {
+                            Ok(item) => {
+                                items.push(item);
+                                continue;
+                            }
+                            Err(e) => {
+                                tracing::warn!("解析回收站元数据失败 {:?}: {}", meta_path, e);
+                            }
+                        },
+                        Err(e) => {
+                            tracing::warn!("读取回收站元数据失败 {:?}: {}", meta_path, e);
                         }
                     }
                 }
 
-                // 兜底项
                 items.push(TrashItem {
                     version_id: ver_id,
                     deleted_at: "未知时间".to_string(),
@@ -90,14 +123,16 @@ impl TrashManager {
         Ok(items)
     }
 
-    /// 从回收站还原指定版本
+    /// 从回收站还原指定版本（在目录移回与索引持久化全部完成前保留 .meta.json）
     pub fn restore_from_trash(
         workspace_root: &Path,
         version_id: &str,
         index: &mut WorkspaceIndex,
     ) -> Result<VersionMeta, VcsError> {
+        file_ops::validate_version_name(version_id)?;
+
         let trash_root = workspace_root.join(".trash");
-        let trash_dir = trash_root.join(version_id);
+        let trash_dir = file_ops::resolve_safe_child(&trash_root, version_id)?;
 
         if !trash_dir.is_dir() {
             return Err(VcsError::TrashItemNotFound(format!(
@@ -105,17 +140,20 @@ impl TrashManager {
                 version_id
             )));
         }
+        if index.versions.contains_key(version_id) {
+            return Err(VcsError::VersionAlreadyExists(format!(
+                "索引中已存在版本: {}",
+                version_id
+            )));
+        }
 
-        // 读取 sidecar 恢复元数据
-        let meta_path = trash_root.join(format!("{}.meta.json", version_id));
+        // 读取 sidecar 元数据，暂不删除（仅在 finalize_restore 中提交成功后清理）
+        let meta_path = Self::trash_meta_path(workspace_root, version_id);
         let restored_meta = if meta_path.is_file() {
-            let content = fs::read_to_string(&meta_path).unwrap_or_default();
-            let _ = fs::remove_file(&meta_path);
-            if let Ok(item) = serde_json::from_str::<TrashItem>(&content) {
-                item.original_meta
-            } else {
-                None
-            }
+            let content = fs::read_to_string(&meta_path)?;
+            let item: TrashItem = serde_json::from_str(&content)
+                .map_err(|e| VcsError::JsonError(format!("解析回收站元数据失败: {}", e)))?;
+            item.original_meta
         } else {
             None
         };
@@ -129,12 +167,10 @@ impl TrashManager {
             summary: "从回收站还原".to_string(),
         });
 
-        let target_dir_name = if meta.name.is_empty() {
-            version_id
-        } else {
-            &meta.name
-        };
-        let target_dir = workspace_root.join(target_dir_name);
+        let target_dir_name = IndexManager::version_dir_name(version_id, &meta);
+        file_ops::validate_version_name(target_dir_name)?;
+        let target_dir = file_ops::resolve_safe_child(workspace_root, target_dir_name)?;
+
         if target_dir.exists() {
             return Err(VcsError::VersionAlreadyExists(format!(
                 "工作区中已存在同名版本目录: {}",
@@ -145,19 +181,47 @@ impl TrashManager {
         fs::create_dir_all(workspace_root)?;
 
         // 移回物理目录
-        if let Err(_) = fs::rename(&trash_dir, &target_dir) {
-            super::file_ops::clone_version_dir(&trash_dir, &target_dir, &[])?;
-            let _ = fs::remove_dir_all(&trash_dir);
-        }
+        file_ops::move_dir_atomic(&trash_dir, &target_dir)?;
 
         index.versions.insert(version_id.to_string(), meta.clone());
+
+        // 若目标分支不存在则恢复分支指针
+        if !meta.branch.is_empty() && !index.branches.contains_key(&meta.branch) {
+            index.branches.insert(meta.branch.clone(), version_id.to_string());
+        }
 
         // 若当前工作区无激活版本，自动设为该版本
         if index.active_version.is_none() {
             index.active_version = Some(version_id.to_string());
+            if !meta.branch.is_empty() {
+                index.active_branch = meta.branch.clone();
+            }
         }
 
         Ok(meta)
+    }
+
+    /// 回收站还原索引落盘成功后清理 sidecar 元数据
+    pub fn finalize_restore(workspace_root: &Path, version_id: &str) {
+        let meta_path = Self::trash_meta_path(workspace_root, version_id);
+        if meta_path.is_file() {
+            let _ = fs::remove_file(meta_path);
+        }
+    }
+
+    /// 回滚回收站还原操作（用于写索引失败时把目录退回回收站）
+    pub fn rollback_restore(
+        workspace_root: &Path,
+        version_id: &str,
+        meta: &VersionMeta,
+    ) -> Result<(), VcsError> {
+        file_ops::validate_version_name(version_id)?;
+        let target_dir = IndexManager::resolve_version_dir(workspace_root, version_id, meta)?;
+        let trash_dir = file_ops::resolve_safe_child(&workspace_root.join(".trash"), version_id)?;
+        if target_dir.is_dir() && !trash_dir.exists() {
+            file_ops::move_dir_atomic(&target_dir, &trash_dir)?;
+        }
+        Ok(())
     }
 
     /// 彻底清空回收站

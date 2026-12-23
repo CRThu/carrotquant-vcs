@@ -3,7 +3,6 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { ReactFlowProvider } from '@xyflow/react';
 import { StrategyNode } from '../components/StrategyNode';
 import { useWorkspaceStore } from '../store/workspaceStore';
-import * as api from '../api/client';
 
 vi.mock('../api/client');
 
@@ -114,8 +113,21 @@ describe('UI: StrategyNode Card Component', () => {
     expect(useWorkspaceStore.getState().selectedVersionId).toBe('v1_test_model');
   });
 
-  it('triggers action buttons (IDE, Evolve, Diff, Lock)', async () => {
-    (api.openSystemTarget as any).mockResolvedValueOnce({});
+  it('triggers action buttons (Copy Path, Evolve, Diff, Lock)', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+    useWorkspaceStore.setState({
+      overview: {
+        active: true,
+        workspace_path: 'D:/Quant',
+        workspace: null,
+        dag: null,
+        recent_workspaces: [],
+      },
+    });
 
     render(
       <ReactFlowProvider>
@@ -136,10 +148,10 @@ describe('UI: StrategyNode Card Component', () => {
       </ReactFlowProvider>
     );
 
-    // IDE button
-    const ideBtn = screen.getByTitle('打开 IDE');
-    fireEvent.click(ideBtn);
-    expect(api.openSystemTarget).toHaveBeenCalledWith('ide', 'v1_test_model');
+    // Copy Path button
+    const copyBtn = screen.getByTitle('复制路径');
+    fireEvent.click(copyBtn);
+    expect(writeTextMock).toHaveBeenCalledWith('D:/Quant/v1_test_model');
 
     // Evolve button
     const evolveBtn = screen.getByTitle('新建版本');

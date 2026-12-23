@@ -42,9 +42,6 @@ pub enum VcsError {
     #[error("回收站中未找到指定版本: {0}")]
     TrashItemNotFound(String),
 
-    #[error("灾备备份包不存在: {0}")]
-    BackupNotFound(String),
-
     #[error("物理文件系统 IO 错误: {0}")]
     IoError(String),
 
@@ -54,11 +51,11 @@ pub enum VcsError {
     #[error("JSON 解析错误: {0}")]
     JsonError(String),
 
-    #[error("ZIP 归档处理错误: {0}")]
-    ZipError(String),
-
     #[error("非法操作或业务约束冲突: {0}")]
     InvalidOperation(String),
+
+    #[error("未授权访问或 Token 无效: {0}")]
+    Unauthorized(String),
 }
 
 impl VcsError {
@@ -76,12 +73,11 @@ impl VcsError {
             VcsError::TagNotFound(_) => "TAG_NOT_FOUND",
             VcsError::FileNotFound(_) => "FILE_NOT_FOUND",
             VcsError::TrashItemNotFound(_) => "TRASH_ITEM_NOT_FOUND",
-            VcsError::BackupNotFound(_) => "BACKUP_NOT_FOUND",
             VcsError::IoError(_) => "IO_ERROR",
             VcsError::YamlError(_) => "YAML_PARSE_ERROR",
             VcsError::JsonError(_) => "JSON_PARSE_ERROR",
-            VcsError::ZipError(_) => "ZIP_ERROR",
             VcsError::InvalidOperation(_) => "INVALID_OPERATION",
+            VcsError::Unauthorized(_) => "UNAUTHORIZED",
         }
     }
 }
@@ -104,37 +100,30 @@ impl From<serde_json::Error> for VcsError {
     }
 }
 
-impl From<zip::result::ZipError> for VcsError {
-    fn from(err: zip::result::ZipError) -> Self {
-        VcsError::ZipError(err.to_string())
-    }
-}
-
 impl IntoResponse for VcsError {
     fn into_response(self) -> Response {
-        let (status, code) = match &self {
-            VcsError::WorkspaceNotFound(_) => (StatusCode::NOT_FOUND, "WORKSPACE_NOT_FOUND"),
-            VcsError::VersionNotFound(_) => (StatusCode::NOT_FOUND, "VERSION_NOT_FOUND"),
-            VcsError::VersionLocked(_) => (StatusCode::FORBIDDEN, "VERSION_LOCKED"),
-            VcsError::VersionAlreadyExists(_) => (StatusCode::CONFLICT, "VERSION_ALREADY_EXISTS"),
-            VcsError::InvalidVersionName(_) => (StatusCode::BAD_REQUEST, "INVALID_VERSION_NAME"),
-            VcsError::PathTraversal(_) => (StatusCode::BAD_REQUEST, "PATH_TRAVERSAL_FORBIDDEN"),
-            VcsError::CycleDetected(_) => (StatusCode::BAD_REQUEST, "DAG_CYCLE_DETECTED"),
-            VcsError::BranchNotFound(_) => (StatusCode::NOT_FOUND, "BRANCH_NOT_FOUND"),
-            VcsError::TagNotFound(_) => (StatusCode::NOT_FOUND, "TAG_NOT_FOUND"),
-            VcsError::FileNotFound(_) => (StatusCode::NOT_FOUND, "FILE_NOT_FOUND"),
-            VcsError::TrashItemNotFound(_) => (StatusCode::NOT_FOUND, "TRASH_ITEM_NOT_FOUND"),
-            VcsError::BackupNotFound(_) => (StatusCode::NOT_FOUND, "BACKUP_NOT_FOUND"),
-            VcsError::IoError(_) => (StatusCode::INTERNAL_SERVER_ERROR, "IO_ERROR"),
-            VcsError::YamlError(_) => (StatusCode::BAD_REQUEST, "YAML_PARSE_ERROR"),
-            VcsError::JsonError(_) => (StatusCode::BAD_REQUEST, "JSON_PARSE_ERROR"),
-            VcsError::ZipError(_) => (StatusCode::INTERNAL_SERVER_ERROR, "ZIP_ERROR"),
-            VcsError::InvalidOperation(_) => (StatusCode::BAD_REQUEST, "INVALID_OPERATION"),
+        let status = match &self {
+            VcsError::WorkspaceNotFound(_) => StatusCode::NOT_FOUND,
+            VcsError::VersionNotFound(_) => StatusCode::NOT_FOUND,
+            VcsError::VersionLocked(_) => StatusCode::FORBIDDEN,
+            VcsError::VersionAlreadyExists(_) => StatusCode::CONFLICT,
+            VcsError::InvalidVersionName(_) => StatusCode::BAD_REQUEST,
+            VcsError::PathTraversal(_) => StatusCode::BAD_REQUEST,
+            VcsError::CycleDetected(_) => StatusCode::BAD_REQUEST,
+            VcsError::BranchNotFound(_) => StatusCode::NOT_FOUND,
+            VcsError::TagNotFound(_) => StatusCode::NOT_FOUND,
+            VcsError::FileNotFound(_) => StatusCode::NOT_FOUND,
+            VcsError::TrashItemNotFound(_) => StatusCode::NOT_FOUND,
+            VcsError::IoError(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            VcsError::YamlError(_) => StatusCode::BAD_REQUEST,
+            VcsError::JsonError(_) => StatusCode::BAD_REQUEST,
+            VcsError::InvalidOperation(_) => StatusCode::BAD_REQUEST,
+            VcsError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
         };
 
         let body = Json(json!({
             "error": self.to_string(),
-            "code": code,
+            "code": self.error_code(),
         }));
 
         (status, body).into_response()

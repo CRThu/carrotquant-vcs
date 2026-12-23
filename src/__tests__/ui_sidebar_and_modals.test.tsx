@@ -19,7 +19,6 @@ vi.mock('../api/client', () => ({
   activateVersion: vi.fn().mockResolvedValue({}),
   lockVersion: vi.fn().mockResolvedValue({}),
   unlockVersion: vi.fn().mockResolvedValue({}),
-  openSystemTarget: vi.fn().mockResolvedValue({}),
   getVersionFiles: vi.fn().mockResolvedValue([
     { path: 'src/strategy.py', size: 256, is_binary: false },
   ]),
@@ -221,7 +220,7 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
   });
 
   describe('TrashModal', () => {
-    it('lists trash items and triggers restore', async () => {
+    it('lists trash items, triggers restore, and purges via in-modal confirm', async () => {
       useWorkspaceStore.setState({
         isTrashModalOpen: true,
       });
@@ -236,6 +235,16 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
 
       await waitFor(() => {
         expect(api.restoreTrash).toHaveBeenCalledWith('v1_deleted');
+      });
+
+      // 非阻塞内部确认清空弹窗
+      const purgeBtn = screen.getByRole('button', { name: '清空回收站' });
+      fireEvent.click(purgeBtn);
+      const confirmPurgeBtn = screen.getByRole('button', { name: '确认清空' });
+      fireEvent.click(confirmPurgeBtn);
+
+      await waitFor(() => {
+        expect(api.purgeTrash).toHaveBeenCalled();
       });
     });
   });
@@ -285,6 +294,39 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
         expect(api.deleteVersion).toHaveBeenCalledWith('v1_test_del');
         expect(useWorkspaceStore.getState().isDeleteModalOpen).toBe(false);
       });
+    });
+
+    it('shows downstream lineage bridging notice and deleteError banner', () => {
+      useWorkspaceStore.setState({
+        isDeleteModalOpen: true,
+        versionToDelete: 'v2',
+        deleteError: '版本已被锁定',
+        overview: {
+          active: true,
+          workspace_path: 'D:/Quant',
+          workspace: {
+            workspace_name: 'Quant',
+            active_version: 'v3',
+            active_branch: 'main',
+            next_version_id: 4,
+            branches: { main: 'v3' },
+            tags: {},
+            versions: {
+              v1: { name: 'root', parents: [], branch: 'main', title: 'R', created_at: '', summary: '' },
+              v2: { name: 'mid', parents: ['v1'], branch: 'main', title: 'M', created_at: '', summary: '' },
+              v3: { name: 'leaf', parents: ['v2'], branch: 'main', title: 'L', created_at: '', summary: '' },
+            },
+          },
+          dag: null,
+          recent_workspaces: [],
+        },
+      });
+
+      render(<DeleteConfirmModal />);
+      expect(screen.getByText('版本已被锁定')).toBeInTheDocument();
+      expect(screen.getByText(/拓扑继承/)).toBeInTheDocument();
+      expect(screen.getByText(/v3/)).toBeInTheDocument();
+      expect(screen.getByText(/v1/)).toBeInTheDocument();
     });
   });
 });

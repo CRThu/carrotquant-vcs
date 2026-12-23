@@ -133,16 +133,21 @@ const DagCanvasInner: React.FC = () => {
     const result = computeLayout(layoutMode, rawDag.nodes, edges);
     registerBranches(result.orderedBranches);
 
-    // 过滤与高亮
+    const q = searchQuery.toLowerCase();
+    // 过滤与高亮（与 Header 搜索口径严格一致）
     const finalNodes: Node<DagNodeData>[] = result.nodes.map((n) => {
       const meta = n.data?.version?.meta;
+      const name = meta?.name || '';
       const title = meta?.title || '';
       const branch = meta?.branch || '';
+      const summary = meta?.summary || '';
       const matchQuery =
         !searchQuery ||
-        n.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        branch.toLowerCase().includes(searchQuery.toLowerCase());
+        n.id.toLowerCase().includes(q) ||
+        name.toLowerCase().includes(q) ||
+        title.toLowerCase().includes(q) ||
+        branch.toLowerCase().includes(q) ||
+        summary.toLowerCase().includes(q);
 
       return {
         ...n,
@@ -193,8 +198,9 @@ const DagCanvasInner: React.FC = () => {
     }
   }, [layoutedNodes, layoutedEdges, setNodes, setEdges, setViewport]);
 
-  // 标识工作区拓扑唯一性
-  const triggerKey = `${overview?.workspace?.workspace_name || 'ws'}_${layoutMode}_${layoutedNodes.length}`;
+  // 标识工作区拓扑唯一性（包含路径与节点 ID 签名，确保切换同名工作区或等量替换时重新居中）
+  const nodesSignature = layoutedNodes.map((n) => n.id).join(',');
+  const triggerKey = `${overview?.workspace_path || overview?.workspace?.workspace_name || 'ws'}_${layoutMode}_${nodesSignature}`;
 
   return (
     <div className="flex-1 h-full w-full bg-[#0b0f19] relative overflow-hidden">

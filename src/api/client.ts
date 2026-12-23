@@ -1,6 +1,5 @@
 import axios from 'axios';
 import {
-  BackupItem,
   BrowseDirsResponse,
   DiffResponse,
   FileNode,
@@ -21,257 +20,165 @@ export const apiClient = axios.create({
   },
 });
 
+let currentApiToken: string | null = null;
+
+export function setApiToken(token: string | null): void {
+  currentApiToken = token && token.trim() ? token.trim() : null;
+}
+
+export function getApiToken(): string | null {
+  return currentApiToken;
+}
+
+// 启动时探测鉴权 Token：Tauri 桌面端自动从内核内存获取会话随机 Token；浏览器模式支持 URL ?token= 或构建变量
+export async function initApiAuth(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if ('__TAURI_INTERNALS__' in window) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const cfg = await invoke<{ port: number; token: string }>('get_api_config');
+      setApiToken(cfg.token);
+      return;
+    } catch (err) {
+      console.error('获取 Tauri API Token 失败:', err);
+    }
+  }
+  const urlToken = new URLSearchParams(window.location.search).get('token');
+  const envToken = (import.meta as any).env?.VITE_API_TOKEN as string | undefined;
+  setApiToken(urlToken || envToken || null);
+}
+
+apiClient.interceptors.request.use((config) => {
+  if (currentApiToken) {
+    config.headers = config.headers ?? {};
+    config.headers.Authorization = `Bearer ${currentApiToken}`;
+  }
+  return config;
+});
+
 // 统一提取 API 错误信息
 export function extractErrorMessage(err: any): string {
-  if (err.response?.data?.error) {
-    return err.response.data.error;
-  }
-  return err.message || '未知网络或服务器错误';
+  return err.response?.data?.error || err.message || '未知网络或服务器错误';
 }
+
+const enc = encodeURIComponent;
+const get = async <T>(url: string, params?: Record<string, any>): Promise<T> =>
+  (params ? await apiClient.get<T>(url, { params }) : await apiClient.get<T>(url)).data;
+const post = async <T = void>(url: string, data?: unknown): Promise<T> =>
+  (data !== undefined ? await apiClient.post<T>(url, data) : await apiClient.post<T>(url)).data;
+const put = async <T = void>(url: string, data?: unknown): Promise<T> =>
+  (await apiClient.put<T>(url, data)).data;
+const patch = async <T = void>(url: string, data?: unknown): Promise<T> =>
+  (await apiClient.patch<T>(url, data)).data;
+const del = async <T = void>(url: string, params?: Record<string, any>): Promise<T> =>
+  (params ? await apiClient.delete<T>(url, { params }) : await apiClient.delete<T>(url)).data;
 
 // ---------------- 0. 系统健康检测 ----------------
 
-export async function checkHealth(): Promise<{ status: string; version: string }> {
-  const res = await apiClient.get<{ status: string; version: string }>('/health');
-  return res.data;
-}
+export const checkHealth = () => get<{ status: string; version: string }>('/health');
 
 // ---------------- 1. 工作区与拓扑资源 ----------------
 
-export async function getWorkspaceOverview(): Promise<WorkspaceOverview> {
-  const res = await apiClient.get<WorkspaceOverview>('/workspace');
-  return res.data;
-}
-
-export async function openWorkspace(path: string): Promise<WorkspaceOverview> {
-  const res = await apiClient.put<{ success: boolean; workspace: WorkspaceOverview }>('/workspace', { path });
-  return res.data.workspace;
-}
-
-export async function closeWorkspace(): Promise<WorkspaceOverview> {
-  const res = await apiClient.post<WorkspaceOverview>('/workspace/close');
-  return res.data;
-}
-
-export async function reindexWorkspace(): Promise<ReindexResponse> {
-  const res = await apiClient.post<ReindexResponse>('/workspace/reindex');
-  return res.data;
-}
-
-export async function getRecentWorkspaces(): Promise<string[]> {
-  const res = await apiClient.get<string[]>('/workspace/recent');
-  return res.data;
-}
-
-export async function removeRecentWorkspace(
-  path?: string,
-  cleanInvalid?: boolean
-): Promise<string[]> {
+export const getWorkspaceOverview = () => get<WorkspaceOverview>('/workspace');
+export const openWorkspace = async (path: string) =>
+  (await put<{ success: boolean; workspace: WorkspaceOverview }>('/workspace', { path })).workspace;
+export const closeWorkspace = () => post<WorkspaceOverview>('/workspace/close');
+export const reindexWorkspace = () => post<ReindexResponse>('/workspace/reindex');
+export const getRecentWorkspaces = () => get<string[]>('/workspace/recent');
+export const removeRecentWorkspace = (path?: string, cleanInvalid?: boolean) => {
   const params: Record<string, any> = {};
   if (path) params.path = path;
   if (cleanInvalid) params.clean_invalid = true;
-  const res = await apiClient.delete<string[]>('/workspace/recent', { params });
-  return res.data;
-}
+  return del<string[]>('/workspace/recent', params);
+};
 
 // ---------------- 2. 分支指针资源 ----------------
 
-export async function getBranches(): Promise<Record<string, string>> {
-  const res = await apiClient.get<Record<string, string>>('/branches');
-  return res.data;
-}
-
-export async function createBranch(name: string, baseVersion: string): Promise<void> {
-  await apiClient.post('/branches', { name, base_version: baseVersion });
-}
-
-export async function renameBranch(oldName: string, newName: string): Promise<void> {
-  await apiClient.patch(`/branches/${encodeURIComponent(oldName)}`, { new_name: newName });
-}
-
-export async function deleteBranch(name: string): Promise<void> {
-  await apiClient.delete(`/branches/${encodeURIComponent(name)}`);
-}
+export const getBranches = () => get<Record<string, string>>('/branches');
+export const createBranch = (name: string, baseVersion: string) =>
+  post('/branches', { name, base_version: baseVersion });
+export const renameBranch = (oldName: string, newName: string) =>
+  patch(`/branches/${enc(oldName)}`, { new_name: newName });
+export const deleteBranch = (name: string) => del(`/branches/${enc(name)}`);
 
 // ---------------- 3. 策略版本生命周期 ----------------
 
-export async function listVersions(branch?: string): Promise<VersionDetail[]> {
-  const params = branch ? { branch } : {};
-  const res = await apiClient.get<VersionDetail[]>('/versions', { params });
-  return res.data;
-}
-
-export async function getVersion(id: string): Promise<VersionDetail> {
-  const res = await apiClient.get<VersionDetail>(`/versions/${id}`);
-  return res.data;
-}
-
-export async function updateVersionMeta(
+export const listVersions = (branch?: string) =>
+  get<VersionDetail[]>('/versions', branch ? { branch } : undefined);
+export const getVersion = (id: string) => get<VersionDetail>(`/versions/${enc(id)}`);
+export const updateVersionMeta = (
   id: string,
   payload: { name?: string; title?: string; summary?: string }
-): Promise<VersionDetail> {
-  const res = await apiClient.patch<VersionDetail>(`/versions/${id}`, payload);
-  return res.data;
-}
-
-export async function createVersion(payload: {
+) => patch<VersionDetail>(`/versions/${enc(id)}`, payload);
+export const createVersion = (payload: {
   name: string;
   branch: string;
   parent?: string | null;
   is_empty?: boolean;
   title: string;
   summary?: string;
-}): Promise<VersionDetail> {
-  const res = await apiClient.post<VersionDetail>('/versions', payload);
-  return res.data;
-}
-
-export async function mergeVersions(payload: {
+}) => post<VersionDetail>('/versions', payload);
+export const mergeVersions = (payload: {
   name: string;
   branch: string;
   parents: string[];
   seed_parent?: string | null;
   title: string;
   summary?: string;
-}): Promise<VersionDetail> {
-  const res = await apiClient.post<VersionDetail>('/versions/merge', payload);
-  return res.data;
-}
-
-export async function deleteVersion(id: string): Promise<void> {
-  await apiClient.delete(`/versions/${id}`);
-}
-
-export async function activateVersion(id: string): Promise<void> {
-  await apiClient.post(`/versions/${id}/activate`);
-}
+}) => post<VersionDetail>('/versions/merge', payload);
+export const deleteVersion = (id: string) => del(`/versions/${enc(id)}`);
+export const activateVersion = (id: string) => post(`/versions/${enc(id)}/activate`);
 
 // ---------------- 4. 业务标签管理 ----------------
 
-export async function getTags(): Promise<Record<string, string>> {
-  const res = await apiClient.get<Record<string, string>>('/tags');
-  return res.data;
-}
-
-export async function setTag(name: string, versionId: string): Promise<void> {
-  await apiClient.post('/tags', { name, version_id: versionId });
-}
-
-export async function deleteTag(name: string): Promise<void> {
-  await apiClient.delete(`/tags/${encodeURIComponent(name)}`);
-}
+export const getTags = () => get<Record<string, string>>('/tags');
+export const setTag = (name: string, versionId: string, force = false) =>
+  post('/tags', force ? { name, version_id: versionId, force } : { name, version_id: versionId });
+export const deleteTag = (name: string) => del(`/tags/${enc(name)}`);
 
 // ---------------- 5. 差异比对资源 ----------------
 
-export async function getDiff(base: string, target: string, path?: string): Promise<DiffResponse> {
-  const params: Record<string, string> = { base, target };
-  if (path) params.path = path;
-  const res = await apiClient.get<DiffResponse>('/diff', { params });
-  return res.data;
-}
+export const getDiff = (base: string, target: string, path?: string) =>
+  get<DiffResponse>('/diff', path ? { base, target, path } : { base, target });
 
 // ---------------- 6. 物理文件与流式直出 ----------------
 
-export async function getVersionFiles(id: string): Promise<FileNode[]> {
-  const res = await apiClient.get<{ files: FileNode[] }>(`/versions/${id}/files`);
-  return res.data.files;
-}
-
-export async function getVersionFileContent(
-  id: string,
-  path: string
-): Promise<{ path: string; content: string; mime_type: string }> {
-  const res = await apiClient.get<{ path: string; content: string; mime_type: string }>(
-    `/versions/${id}/files/content`,
-    { params: { path } }
-  );
-  return res.data;
-}
-
+export const getVersionFiles = async (id: string) =>
+  (await get<{ files: FileNode[] }>(`/versions/${enc(id)}/files`)).files;
+export const getVersionFileContent = (id: string, path: string) =>
+  get<{ path: string; content: string; mime_type: string }>(`/versions/${enc(id)}/files/content`, {
+    path,
+  });
 export function getRawFileUrl(id: string, path: string): string {
-  return `${API_BASE}/versions/${id}/files/raw?path=${encodeURIComponent(path)}`;
+  const base = `${API_BASE}/versions/${enc(id)}/files/raw?path=${enc(path)}`;
+  return currentApiToken ? `${base}&token=${enc(currentApiToken)}` : base;
 }
 
 // ---------------- 7. 极简物理锁定资源 ----------------
 
-export async function lockVersion(id: string): Promise<void> {
-  await apiClient.post(`/versions/${id}/lock`);
-}
-
-export async function unlockVersion(id: string): Promise<void> {
-  await apiClient.delete(`/versions/${id}/lock`);
-}
-
-export async function clearAllLocks(): Promise<number> {
-  const res = await apiClient.delete<{ success: boolean; cleared_locks_count: number }>('/locks');
-  return res.data.cleared_locks_count;
-}
+export const lockVersion = (id: string) => post(`/versions/${enc(id)}/lock`);
+export const unlockVersion = (id: string) => del(`/versions/${enc(id)}/lock`);
+export const clearAllLocks = async () =>
+  (await del<{ success: boolean; cleared_locks_count: number }>('/locks')).cleared_locks_count;
 
 // ---------------- 8. 安全回收站资源 ----------------
 
-export async function listTrash(): Promise<TrashItem[]> {
-  const res = await apiClient.get<{ items: TrashItem[] }>('/trash');
-  return res.data.items;
-}
+export const listTrash = async () => (await get<{ items: TrashItem[] }>('/trash')).items;
+export const restoreTrash = (id: string) => post(`/trash/${enc(id)}/restore`);
+export const purgeTrash = () => del('/trash');
 
-export async function restoreTrash(id: string): Promise<void> {
-  await apiClient.post(`/trash/${id}/restore`);
-}
+// ---------------- 9. 设置与配置资源 ----------------
 
-export async function purgeTrash(): Promise<void> {
-  await apiClient.delete('/trash');
-}
-
-// ---------------- 9. 灾备归档资源 ----------------
-
-export async function listBackups(): Promise<BackupItem[]> {
-  const res = await apiClient.get<{ backups: BackupItem[] }>('/backups');
-  return res.data.backups;
-}
-
-export async function createBackup(note?: string): Promise<BackupItem> {
-  const res = await apiClient.post<BackupItem>('/backups', { note });
-  return res.data;
-}
-
-export async function restoreBackup(filename: string): Promise<void> {
-  await apiClient.post(`/backups/${encodeURIComponent(filename)}/restore`);
-}
-
-// ---------------- 10. 设置与配置资源 ----------------
-
-export async function getGlobalConfig(): Promise<GlobalConfig> {
-  const res = await apiClient.get<GlobalConfig>('/config');
-  return res.data;
-}
-
-export async function updateGlobalConfig(payload: Partial<GlobalConfig>): Promise<void> {
-  await apiClient.put('/config', payload);
-}
-
-export async function getWorkspaceConfig(): Promise<{ workspace_name: string; metric_display?: any }> {
-  const res = await apiClient.get('/workspace/config');
-  return res.data;
-}
-
-export async function updateWorkspaceConfig(payload: {
+export const getGlobalConfig = () => get<GlobalConfig>('/config');
+export const updateGlobalConfig = (payload: Partial<GlobalConfig>) => put('/config', payload);
+export const getWorkspaceConfig = () =>
+  get<{ workspace_name: string; metric_display?: any }>('/workspace/config');
+export const updateWorkspaceConfig = (payload: {
   workspace_name?: string;
   metric_display?: any;
-}): Promise<void> {
-  await apiClient.patch('/workspace/config', payload);
-}
+}) => patch('/workspace/config', payload);
 
-// ---------------- 11. 外部环境联动与目录浏览 ----------------
+// ---------------- 10. 本地目录浏览 ----------------
 
-export async function openSystemTarget(target: 'ide' | 'explorer', versionId?: string): Promise<void> {
-  await apiClient.post('/system/open', { target, version_id: versionId });
-}
-
-export async function browseDirectories(path?: string): Promise<BrowseDirsResponse> {
-  const res = await apiClient.get<BrowseDirsResponse>('/system/browse-dirs', {
-    params: path ? { path } : undefined,
-  });
-  return res.data;
-}
-
-
+export const browseDirectories = (path?: string) =>
+  get<BrowseDirsResponse>('/system/browse-dirs', path ? { path } : undefined);

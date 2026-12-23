@@ -3,7 +3,7 @@ use std::path::Path;
 
 use crate::errors::VcsError;
 use crate::models::{
-    DagEdge, DagGraph, DagNode, DagNodeData, NodePosition, VersionMeta, WorkspaceIndex,
+    DagEdge, DagGraph, DagNode, DagNodeData, VersionMeta, WorkspaceIndex,
 };
 use super::index_manager::IndexManager;
 
@@ -119,6 +119,25 @@ impl DagEngine {
                 .max_by_key(|id| IndexManager::extract_version_number(id).unwrap_or(0))
                 .cloned();
         }
+
+        // 7. 保证分支状态机自洽：全库清空时重置为 main -> ""，避免悬空 active_branch
+        if index.branches.is_empty() {
+            index.branches.insert("main".to_string(), String::new());
+            index.active_branch = "main".to_string();
+        } else if !index.branches.contains_key(&index.active_branch) {
+            if let Some(act_ver) = &index.active_version {
+                if let Some(meta) = index.versions.get(act_ver) {
+                    if index.branches.contains_key(&meta.branch) {
+                        index.active_branch = meta.branch.clone();
+                    }
+                }
+            }
+            if !index.branches.contains_key(&index.active_branch) {
+                if let Some((first_branch, _)) = index.branches.first() {
+                    index.active_branch = first_branch.clone();
+                }
+            }
+        }
     }
 
     /// 构建供 ReactFlow 画布使用的 DAG 图谱结构（包含富节点与正向演进连线）
@@ -140,14 +159,10 @@ impl DagEngine {
             let detail = index_mgr.get_version_detail(workspace_root, index, ver_id)?;
             let rank = ranks.get(ver_id).copied().unwrap_or(0);
 
-            // 构造节点
+            // 构造纯拓扑节点（不包含前端画布坐标与渲染类型）
             nodes.push(DagNode {
                 id: ver_id.clone(),
-                node_type: "strategyNode".to_string(),
-                position: NodePosition {
-                    x: (rank as f64) * 320.0 + 80.0,
-                    y: 100.0,
-                },
+                rank,
                 data: DagNodeData {
                     id: ver_id.clone(),
                     version: detail,
@@ -161,8 +176,6 @@ impl DagEngine {
                         id: format!("edge_{}_to_{}", parent_id, ver_id),
                         source: parent_id.clone(),
                         target: ver_id.clone(),
-                        label: None,
-                        animated: false,
                     });
                 }
             }

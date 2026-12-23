@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  X,
   Folder,
   FolderOpen,
   HardDrive,
@@ -12,6 +11,7 @@ import {
 } from 'lucide-react';
 import * as api from '../../api/client';
 import { DirEntryItem } from '../../types';
+import { ModalShell } from './ModalShell';
 
 interface DirectoryPickerModalProps {
   isOpen: boolean;
@@ -99,26 +99,45 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
   const pathParts = normalizedPath.split('/').filter(Boolean);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">
-      <div className="bg-slate-900 border border-slate-800 rounded-xl w-full max-w-2xl shadow-2xl flex flex-col max-h-[85vh] overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 bg-slate-900/90">
-          <div className="flex items-center gap-2.5">
-            <div className="p-1.5 bg-emerald-500/10 border border-emerald-500/20 rounded-lg text-emerald-400">
-              <FolderOpen size={16} />
-            </div>
-            <h2 className="text-sm font-medium text-slate-100">选择目录</h2>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors"
-            title="关闭 (Esc)"
-          >
-            <X size={16} />
-          </button>
+    <ModalShell
+      title="选择目录"
+      icon={
+        <div className="p-1.5 bg-emerald-500/10 border border-emerald-500/20 rounded-lg text-emerald-400">
+          <FolderOpen size={16} />
         </div>
+      }
+      maxWidthClass="max-w-2xl"
+      closeTitle="关闭 (Esc)"
+      onClose={onClose}
+      footer={
+        <div className="flex items-center justify-between">
+          <div className="text-xs text-slate-400 truncate max-w-[340px] font-mono">
+            <span className="text-slate-400">路径: </span>
+            <span className="text-slate-200">{selectedEntry || currentPath || '未选择'}</span>
+          </div>
 
-        {/* Drives & Breadcrumbs Toolbar */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3.5 py-1.5 text-xs text-slate-300 hover:text-slate-100 hover:bg-slate-800 border border-slate-700/80 rounded-lg transition-colors"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirm}
+              disabled={!currentPath && !selectedEntry}
+              className="px-4 py-1.5 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:hover:bg-emerald-600 rounded-lg shadow-sm transition-colors flex items-center gap-1.5"
+            >
+              <Check size={14} />
+              确认选择
+            </button>
+          </div>
+        </div>
+      }
+    >
+      {/* Drives & Breadcrumbs Toolbar */}
         <div className="p-4 border-b border-slate-800/80 bg-slate-950/40 space-y-3">
           {/* Drives chips */}
           {drives.length > 0 && (
@@ -246,34 +265,6 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
             })
           )}
         </div>
-
-        {/* Sticky Footer */}
-        <div className="flex items-center justify-between p-4 border-t border-slate-800 bg-slate-900/95 sticky bottom-0">
-          <div className="text-xs text-slate-400 truncate max-w-[340px] font-mono">
-            <span className="text-slate-400">路径: </span>
-            <span className="text-slate-200">{selectedEntry || currentPath || '未选择'}</span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3.5 py-1.5 text-xs text-slate-300 hover:text-slate-100 hover:bg-slate-800 border border-slate-700/80 rounded-lg transition-colors"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              onClick={handleConfirm}
-              disabled={!currentPath && !selectedEntry}
-              className="px-4 py-1.5 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:hover:bg-emerald-600 rounded-lg shadow-sm transition-colors flex items-center gap-1.5"
-            >
-              <Check size={14} />
-              确认选择
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

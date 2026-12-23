@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { X, Plus, GitMerge, AlertCircle, Copy, FilePlus, Check } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import * as api from '../../api/client';
+import { validateVersionName } from '../../utils/validation';
+import { ModalShell } from './ModalShell';
 
 export const EvolveModal: React.FC = () => {
   const {
@@ -75,7 +77,9 @@ export const EvolveModal: React.FC = () => {
       setNewBranchName('');
       setContentMode('clone');
     }
-  }, [isEvolveModalOpen, selectedVersionId, overview]);
+    // 仅在弹窗打开瞬间初始化表单，避免后台 overview 刷新冲掉用户输入
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEvolveModalOpen]);
 
   if (!isEvolveModalOpen) return null;
 
@@ -111,13 +115,9 @@ export const EvolveModal: React.FC = () => {
     e.preventDefault();
     setError(null);
 
-    if (!name.trim()) {
-      setError('请输入策略名称');
-      return;
-    }
-
-    if (!/^[a-zA-Z0-9_-]+$/.test(name.trim())) {
-      setError('策略名称仅支持英文字母、数字、下划线(_)与短横线(-)');
+    const nameErr = validateVersionName(name, '策略名称');
+    if (nameErr) {
+      setError(nameErr);
       return;
     }
 
@@ -169,33 +169,20 @@ export const EvolveModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 select-none">
-      <div className="w-full max-w-lg bg-[#111827] border border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* 标题栏 */}
-        <div className="h-13 bg-[#161f30] border-b border-[#1e293b] px-4 flex items-center justify-between flex-shrink-0">
-          <div className="flex items-center space-x-2 text-slate-100 font-semibold text-sm">
-            {isMergeMode ? (
-              <GitMerge className="w-4 h-4 text-purple-400" />
-            ) : (
-              <Plus className="w-4 h-4 text-emerald-400" />
-            )}
-            <span>
-              {isMergeMode
-                ? '分支合并'
-                : isRootMode
-                  ? '新建初始版本'
-                  : '新建版本'}
-            </span>
-          </div>
-          <button
-            onClick={() => setEvolveModalOpen(false)}
-            className="p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded transition-colors"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* 表单内容 */}
+    <ModalShell
+      title={isMergeMode ? '分支合并' : isRootMode ? '新建初始版本' : '新建版本'}
+      icon={
+        isMergeMode ? (
+          <GitMerge className="w-4 h-4 text-purple-400" />
+        ) : (
+          <Plus className="w-4 h-4 text-emerald-400" />
+        )
+      }
+      maxWidthClass="max-w-lg"
+      heightClass="max-h-[90vh]"
+      onClose={() => setEvolveModalOpen(false)}
+    >
+      {/* 表单内容 */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
           {error && (
             <div className="p-3 bg-rose-950/50 border border-rose-800 rounded-lg flex items-center space-x-2 text-rose-300">
@@ -499,7 +486,6 @@ export const EvolveModal: React.FC = () => {
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

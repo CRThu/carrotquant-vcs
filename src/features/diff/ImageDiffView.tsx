@@ -1,5 +1,5 @@
-import React from 'react';
-import { Image as ImageIcon } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Image as ImageIcon, AlertTriangle } from 'lucide-react';
 import * as api from '../../api/client';
 import { useWorkspaceStore } from '../../store/workspaceStore';
 
@@ -17,6 +17,14 @@ export const ImageDiffView: React.FC<ImageDiffViewProps> = ({
   const fileStatus = useWorkspaceStore(
     (s) => s.diffData?.changed_files.find((f) => f.path === filePath)?.status
   );
+  const [baseImgError, setBaseImgError] = useState(false);
+  const [targetImgError, setTargetImgError] = useState(false);
+
+  useEffect(() => {
+    setBaseImgError(false);
+    setTargetImgError(false);
+  }, [baseVersion, targetVersion, filePath]);
+
   const baseImgUrl = api.getRawFileUrl(baseVersion, filePath);
   const targetImgUrl = api.getRawFileUrl(targetVersion, filePath);
   const isBaseMissing = fileStatus === 'added';
@@ -64,15 +72,18 @@ export const ImageDiffView: React.FC<ImageDiffViewProps> = ({
                 className="w-full h-full min-h-[560px] border-0 bg-white"
               />
             </div>
+          ) : baseImgError ? (
+            <div className="flex-1 min-h-[240px] flex flex-col items-center justify-center text-xs text-rose-400 space-y-1.5">
+              <AlertTriangle className="w-5 h-5" />
+              <span>基准图片加载失败</span>
+            </div>
           ) : (
             <div className="flex-1 flex items-center justify-center p-4 bg-dot-grid overflow-hidden">
               <img
                 src={baseImgUrl}
                 alt="Base Artifact"
                 className="max-h-[500px] max-w-full object-contain rounded shadow"
-                onError={(e) => {
-                  (e.target as HTMLElement).style.display = 'none';
-                }}
+                onError={() => setBaseImgError(true)}
               />
             </div>
           )}
@@ -99,15 +110,18 @@ export const ImageDiffView: React.FC<ImageDiffViewProps> = ({
                 className="w-full h-full min-h-[560px] border-0 bg-white"
               />
             </div>
+          ) : targetImgError ? (
+            <div className="flex-1 min-h-[240px] flex flex-col items-center justify-center text-xs text-rose-400 space-y-1.5">
+              <AlertTriangle className="w-5 h-5" />
+              <span>目标图片加载失败</span>
+            </div>
           ) : (
             <div className="flex-1 flex items-center justify-center p-4 bg-dot-grid overflow-hidden">
               <img
                 src={targetImgUrl}
                 alt="Target Artifact"
                 className="max-h-[500px] max-w-full object-contain rounded shadow"
-                onError={(e) => {
-                  (e.target as HTMLElement).style.display = 'none';
-                }}
+                onError={() => setTargetImgError(true)}
               />
             </div>
           )}

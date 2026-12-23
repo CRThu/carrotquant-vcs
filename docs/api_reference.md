@@ -8,7 +8,12 @@
 
 - **默认基础路径 (Base URL)**：`http://127.0.0.1:28888/api/v1`
 - **请求/响应格式**：`Content-Type: application/json; charset=utf-8`（流式二进制产物除外）
-- **CORS 跨域支持**：全端点默认放行 `GET, POST, PUT, PATCH, DELETE, OPTIONS`
+- **CORS 与鉴权边界**：
+  - CORS 默认完全开放（`CorsLayer::permissive()`），便于任意浏览器页面与未来 `CarrotQuant Studio` 工作台直连；无 `Host` 白名单限制。
+  - 支持可选 `api_token`（通过 `cqvcs server --bind <IP:PORT> --token <TOKEN>` 或环境变量 `CQVCS_API_TOKEN` 开启；`cqvcs-gui` 桌面端启动时固定绑定 `127.0.0.1` 并自动在内存中通过 OS CSPRNG 生成随机 256-bit Token，经 `get_api_config` 命令注入前端）。
+  - 启用 `api_token` 后，除 `OPTIONS` 预检与 `GET /api/v1/health` 外，所有接口校验 Token，同时兼容 `Authorization: Bearer <TOKEN>` 与 URL Query `?token=<TOKEN>`（供原生 `<img>`/`<iframe>` 直接拉取 `/files/raw`）；缺失或错误返回 `401 UNAUTHORIZED`。
+  - 日志层仅记录请求 `method` 与 `path`（不记录 query string）；`/files/raw` 响应附带 `Referrer-Policy: no-referrer`，避免 `?token=` 随外链泄露。
+  - **风险提示**：若在 `cqvcs server` 下**未配置** `api_token`（裸跑模式），服务处于无鉴权状态且允许任意 Origin 跨域访问——请仅在可信本机/内网环境运行；若需暴露至反向代理或共享网络，务必配置强 Token 并启用 HTTPS、禁止代理记录原始 query string。
 - **统一错误响应模型**（HTTP REST；注意与 CLI `--json` 错误字段 `success: false, error, error_code` 区分）：
   ```json
   {
@@ -29,9 +34,8 @@
 6. [物理文件与流式产物 (Files)](#6-物理文件与流式产物-files)
 7. [物理锁定 (Locks)](#7-物理锁定-locks)
 8. [安全回收站 (Trash)](#8-安全回收站-trash)
-9. [快照归档与灾备 (Backups)](#9-快照归档与灾备-backups)
-10. [配置与指标展示 (Config)](#10-配置与指标展示-config)
-11. [系统原生交互 (System)](#11-系统原生交互-system)
+9. [配置与指标展示 (Config)](#9-配置与指标展示-config)
+10. [系统原生交互 (System)](#10-系统原生交互-system)
 
 ---
 
@@ -123,7 +127,7 @@
   ```json
   {
     "status": "ok",
-    "version": "1.2.0"
+    "version": "1.3.0"
   }
   ```
 
@@ -141,7 +145,7 @@
   }
   ```
 
-### 2.2 创建分支（创建后自动设为 `active_branch`）
+### 2.2 创建分支（单次事务内创建并设为 `active_branch` 与 `active_version`）
 - **方法与路径**：`POST /branches`
 - **请求体**：
   ```json
@@ -150,6 +154,7 @@
     "base_version": "v1"
   }
   ```
+- **说明**：`base_version` 传空字符串时默认取当前 `active_version`。
 
 ### 2.3 重命名分支
 - **方法与路径**：`PATCH /branches/{name}`
@@ -188,6 +193,7 @@
 
 ### 3.2 新建策略版本 (克隆派生 / 创建空目录)
 - **方法与路径**：`POST /versions`
+- **说明**：`name`/`title` 留空时自动生成 `strategy_v{N}` / `未命名版本v{N}`；目标目录重名（含大小写冲突）返回 `409 VERSION_ALREADY_EXISTS`。若目标分支已存在且非空，`parent` 须等于该分支当前 HEAD（否则返回 `400 INVALID_OPERATION`，防止静默回拨分支指针）。
 - **请求体**：
   ```json
   {
@@ -203,6 +209,7 @@
 
 ### 3.3 多父分支合并版本声明 (Merge)
 - **方法与路径**：`POST /versions/merge`
+- **说明**：自动去重并解析 `parents` 引用（兼容 `HEAD` / 逻辑 ID / 唯一目录名 / tag / branch）；纯新增派生不触发全库自动备份；目标目录重名返回 `409 VERSION_ALREADY_EXISTS`；目标分支非空时 `parents` 须包含该分支当前 HEAD。
 - **请求体**：
   ```json
   {
@@ -216,7 +223,7 @@
   ```
 
 ### 3.4 获取单版本详情
-- **方法与路径**：`GET /versions/{id}`
+- **方法与路径**：`GET /versions/{id}`（`{id}` 统一支持 `resolve_ref`：`HEAD` / 逻辑 ID / 唯一目录名 / tag / branch；下同）
 
 ### 3.5 更新策略元信息（含物理目录重命名）
 - **方法与路径**：`PATCH /versions/{id}`
@@ -231,7 +238,7 @@
 
 ### 3.6 移入回收站 (祖父节点血统继承)
 - **方法与路径**：`DELETE /versions/{id}`
-- **说明**：自动快照至 `.backup/`，将策略文件夹移入 `.trash/`，其下游子节点自动继承其父版本（保持拓扑连线完整）。
+- **说明**：将策略文件夹移入 `.trash/`，其下游子节点自动继承其父版本（保持拓扑连线完整）。
 
 ### 3.7 激活版本
 - **方法与路径**：`POST /versions/{id}/activate`
@@ -257,9 +264,11 @@
   ```json
   {
     "name": "production_ready",
-    "version_id": "v2"
+    "version_id": "v2",
+    "force": false
   }
   ```
+- **说明**：若同名标签已指向其他版本，默认返回 `400 INVALID_OPERATION`；须显式传入 `"force": true` 才允许覆盖移动。
 
 ### 4.3 移除标签
 - **方法与路径**：`DELETE /tags/{name}`
@@ -271,8 +280,8 @@
 ### 5.1 获取两版本间变动与 Diff 内容
 - **方法与路径**：`GET /diff`
 - **Query 参数**：
-  - `base` (必填，基准版本 ID，如 `v1`)
-  - `target` (必填，目标版本 ID，如 `v2`)
+  - `base` (必填，基准版本逻辑 ID，如 `v1`；不存在返回 `404 VERSION_NOT_FOUND`)
+  - `target` (必填，目标版本逻辑 ID，如 `v2`；不存在返回 `404 VERSION_NOT_FOUND`)
   - `path` (可选，指定具体比对文件相对路径，如 `src/strategy.py`)
 - **响应示例 (200 OK)**：
   ```json
@@ -337,7 +346,7 @@
 
 ### 6.3 静态流式输出二进制图片与产物
 - **方法与路径**：`GET /versions/{id}/files/raw?path=artifacts/equity_curve.png`
-- **说明**：按文件扩展名返回原始流（支持 PNG, JPEG, GIF, WebP, BMP, SVG 及 HTML/HTM），默认附带 `X-Content-Type-Options: nosniff`；对 `text/html` 与 `image/svg+xml` 额外下发 `Content-Security-Policy: connect-src 'none'; form-action 'none'; base-uri 'none'`，配合前端 `sandbox="allow-scripts"` iframe 隔离宿主本地 API。
+- **说明**：使用 `ServeFile` 分块流式输出（支持 PNG, JPEG, GIF, WebP, BMP, SVG 及 HTML/HTM），默认附带 `X-Content-Type-Options: nosniff`；对 `text/html` 与 `image/svg+xml` 额外下发 `Content-Security-Policy: connect-src 'none'; form-action 'none'; base-uri 'none'`，配合前端 `sandbox="allow-scripts"` iframe 隔离宿主本地 API。
 
 ---
 
@@ -384,63 +393,32 @@
 
 ---
 
-## 9. 快照归档与灾备 (Backups)
+## 9. 配置与指标展示 (Config)
 
-### 9.1 获取快照归档清单
-- **方法与路径**：`GET /backups`
-- **响应示例 (200 OK)**：
-  ```json
-  {
-    "backups": [
-      {
-        "filename": "20260827_100000_snapshot.zip",
-        "created_at": "2026-08-27 10:00:00",
-        "size_bytes": 2048576,
-        "note": "全量重构前快照"
-      }
-    ]
-  }
-  ```
-
-### 9.2 创建全库 ZIP 快照
-- **方法与路径**：`POST /backups`
-- **请求体**：`{ "note": "里程碑快照备份" }`
-
-### 9.3 从 ZIP 快照全库还原
-- **方法与路径**：`POST /backups/{filename}/restore`
-
----
-
-## 10. 配置与指标展示 (Config)
-
-### 10.1 获取全局系统配置
+### 9.1 获取全局系统配置
 - **方法与路径**：`GET /config`
 - **说明**：读取全局持久化配置文件（`~/.carrotquant/vcs/config.yaml`）。
 - **响应示例 (200 OK)**：
   ```json
   {
     "recent_workspaces": ["D:/Projects/carrotquant-vcs/demo_workspace"],
-    "editor_command": "code",
-    "server_port": 28888,
-    "theme": "dark"
+    "server_port": 28888
   }
   ```
 
-### 10.2 更新全局系统配置
+### 9.2 更新全局系统配置
 - **方法与路径**：`PUT /config`
 - **请求体 (全量或增量可选)**：
   ```json
   {
-    "editor_command": "pycharm64.exe",
-    "server_port": 29999,
-    "theme": "dark"
+    "server_port": 29999
   }
   ```
 - **响应示例 (200 OK)**：`{ "success": true }`
 
-### 10.3 工作区指标展示配置
+### 9.3 工作区指标展示配置
 - `GET /workspace/config`：读取策略卡片指标字段映射；
-- `PATCH /workspace/config`：更新指标展示配置。`metric_display` 字段结构：
+- `PATCH /workspace/config`：更新工作区名称与指标展示配置。`metric_display` 字段结构（`source_file` 仅允许安全相对路径）：
   - `source_file`：版本目录内 JSON/YAML 指标文件相对路径；
   - `fields`：默认字段列表（`{ key, label, format? }`，`key` 支持点分嵌套路径如 `a.b.c`）；
   - `match_key` (可选)：指标对象内用于分类匹配的点分路径；
@@ -448,21 +426,10 @@
 
 ---
 
-## 11. 系统原生交互 (System)
+## 11. 系统本地目录浏览 (System)
 
-### 11.1 唤起外部 IDE 或文件资源管理器
-- **方法与路径**：`POST /system/open`
-- **请求体**：
-  ```json
-  {
-    "version_id": "v1",
-    "target": "ide"
-  }
-  ```
-  *(target 可选值: `"ide"` 或 `"explorer"`)*
-
-### 11.2 浏览服务器本地子目录
-- **方法与路径**：`GET /system/browse-dirs?path=<dir_path>`（`path` 可选，省略时返回首个盘符或用户主目录）
+### 11.1 浏览服务器本地子目录
+- **方法与路径**：`GET /system/browse-dirs?path=<dir_path>`（`path` 可选，省略时返回首个盘符或用户主目录；显式传入不存在路径返回 `404 FILE_NOT_FOUND`）
 - **响应示例 (200 OK)**：
   ```json
   {

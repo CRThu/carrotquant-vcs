@@ -14,17 +14,10 @@ vi.mock('../api/client', () => ({
   updateWorkspaceConfig: vi.fn().mockResolvedValue({}),
   getGlobalConfig: vi.fn().mockResolvedValue({
     recent_workspaces: [],
-    editor_command: 'code',
     server_port: 28888,
-    theme: 'dark',
   }),
   updateGlobalConfig: vi.fn().mockResolvedValue({}),
-  listBackups: vi.fn().mockResolvedValue([
-    { filename: '20260827_backup.zip', created_at: '2026-08-27 10:00:00', size_bytes: 1024, note: 'Daily backup' },
-  ]),
   removeRecentWorkspace: vi.fn().mockResolvedValue([]),
-  createBackup: vi.fn().mockResolvedValue({}),
-  restoreBackup: vi.fn().mockResolvedValue({}),
   clearAllLocks: vi.fn().mockResolvedValue(3),
   getWorkspaceOverview: vi.fn().mockResolvedValue({ active: true }),
   reindexWorkspace: vi.fn().mockResolvedValue({
@@ -35,7 +28,7 @@ vi.mock('../api/client', () => ({
   extractErrorMessage: vi.fn((err: any) => err?.message || 'Error'),
 }));
 
-describe('UI: SettingsModal Component (5 Tabs & Actions & In-Modal Confirm)', () => {
+describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useWorkspaceStore.setState({
@@ -62,7 +55,7 @@ describe('UI: SettingsModal Component (5 Tabs & Actions & In-Modal Confirm)', ()
     });
   });
 
-  it('switches between all 5 tabs: Workspace, Metrics, Global, Backups, and Danger Zone', async () => {
+  it('switches between all 4 tabs: Workspace, Metrics, Global, and Danger Zone', async () => {
     render(<SettingsModal />);
 
     expect(screen.getByText('设置中心')).toBeInTheDocument();
@@ -74,13 +67,7 @@ describe('UI: SettingsModal Component (5 Tabs & Actions & In-Modal Confirm)', ()
 
     // Switch to 偏好设置
     fireEvent.click(screen.getByRole('button', { name: '偏好设置' }));
-    expect(screen.getByText('外部编辑器命令')).toBeInTheDocument();
-
-    // Switch to 快照归档
-    fireEvent.click(screen.getByRole('button', { name: '快照归档' }));
-    await waitFor(() => {
-      expect(screen.getByText('20260827_backup.zip')).toBeInTheDocument();
-    });
+    expect(screen.getByText('服务端口')).toBeInTheDocument();
 
     // Switch to 危险区
     fireEvent.click(screen.getByRole('button', { name: '危险区' }));
@@ -237,6 +224,9 @@ describe('UI: SettingsModal Component (5 Tabs & Actions & In-Modal Confirm)', ()
   it('saves global configuration changes in global tab', async () => {
     render(<SettingsModal />);
     fireEvent.click(screen.getByRole('button', { name: '偏好设置' }));
+    await waitFor(() => {
+      expect(api.getGlobalConfig).toHaveBeenCalled();
+    });
 
     const saveGlobalBtn = screen.getByRole('button', { name: '保存偏好设置' });
     fireEvent.click(saveGlobalBtn);
@@ -245,6 +235,21 @@ describe('UI: SettingsModal Component (5 Tabs & Actions & In-Modal Confirm)', ()
       expect(api.updateGlobalConfig).toHaveBeenCalled();
       expect(screen.getByText('全局偏好设置已保存')).toBeInTheDocument();
     });
+  });
+
+  it('shows error and blocks saving global config when initial load fails', async () => {
+    (api.getGlobalConfig as any).mockRejectedValueOnce(new Error('config corrupted'));
+
+    render(<SettingsModal />);
+    fireEvent.click(screen.getByRole('button', { name: '偏好设置' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/加载全局配置失败: config corrupted/)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '保存偏好设置' }));
+    expect(api.updateGlobalConfig).not.toHaveBeenCalled();
+    expect(screen.getByText(/全局配置尚未成功加载/)).toBeInTheDocument();
   });
 
   it('clears all locks with custom internal confirm modal in Danger Zone', async () => {
@@ -268,40 +273,89 @@ describe('UI: SettingsModal Component (5 Tabs & Actions & In-Modal Confirm)', ()
     });
   });
 
-  it('creates and restores backup snapshot in backups tab', async () => {
-    (api.createBackup as any).mockResolvedValueOnce({
-      filename: 'backup_new.zip',
-      created_at: '2026-08-28 16:00:00',
-      size_bytes: 1024 * 1024,
-      note: 'My Note',
+  it('handles WorkspaceTab recent list actions and workspace name update', async () => {
+    const openWorkspaceSpy = vi.fn().mockResolvedValue({
+      workspace: { workspace_name: 'Other_WS' },
     });
-    (api.restoreBackup as any).mockResolvedValueOnce({});
-    (api.getWorkspaceOverview as any).mockResolvedValue({ active: true });
+    const loadOverviewSpy = vi.fn().mockResolvedValue(undefined);
+    (api.getGlobalConfig as any).mockResolvedValueOnce({
+      recent_workspaces: ['D:/Quant_Strategies', 'D:/Other_WS'],
+      server_port: 28888,
+    });
+    (api.removeRecentWorkspace as any).mockResolvedValue(['D:/Quant_Strategies']);
+    useWorkspaceStore.setState({
+      openWorkspace: openWorkspaceSpy,
+      loadOverview: loadOverviewSpy,
+      overview: {
+        active: true,
+        workspace_path: 'D:/Quant_Strategies',
+        workspace: {
+          workspace_name: 'CTA_Portfolio',
+          active_version: 'v1_base',
+          active_branch: 'main',
+          next_version_id: 2,
+          branches: { main: 'v1_base' },
+          tags: {},
+          versions: {},
+        },
+        dag: null,
+        recent_workspaces: ['D:/Quant_Strategies', 'D:/Other_WS'],
+      },
+    });
 
     render(<SettingsModal />);
-    fireEvent.click(screen.getByRole('button', { name: '快照归档' }));
 
-    const noteInput = screen.getByPlaceholderText('备份备注');
-    fireEvent.change(noteInput, { target: { value: 'My Note' } });
-
-    const createBtn = screen.getByRole('button', { name: '生成快照' });
-    fireEvent.click(createBtn);
-
+    // 等待 getGlobalConfig 载入历史工作区
     await waitFor(() => {
-      expect(api.createBackup).toHaveBeenCalledWith('My Note');
+      expect(screen.getByRole('button', { name: '清理失效路径' })).toBeInTheDocument();
     });
 
-    // 触发还原
-    const restoreBtns = screen.getAllByRole('button', { name: /还原/i });
-    if (restoreBtns.length > 0) {
-      fireEvent.click(restoreBtns[0]);
-      // 确认弹窗
-      const confirmRestoreBtn = screen.getByRole('button', { name: '确认还原快照' });
-      fireEvent.click(confirmRestoreBtn);
+    // 从历史工作区打开非当前项
+    const openButtons = screen.getAllByRole('button', { name: '打开' });
+    fireEvent.click(openButtons[openButtons.length - 1]);
+    await waitFor(() => {
+      expect(openWorkspaceSpy).toHaveBeenCalledWith('D:/Other_WS');
+    });
 
-      await waitFor(() => {
-        expect(api.restoreBackup).toHaveBeenCalled();
-      });
-    }
+    // 历史工作区清理失效路径（此时 mocked removeRecentWorkspace 返回 ['D:/Quant_Strategies']）
+    fireEvent.click(screen.getByRole('button', { name: '清理失效路径' }));
+    await waitFor(() => {
+      expect(api.removeRecentWorkspace).toHaveBeenCalledWith(undefined, true);
+      expect(screen.getByText('已清理所有物理失效路径')).toBeInTheDocument();
+    });
+
+    // 移除历史记录
+    const removeBtns = screen.getAllByTitle('从历史记录移除');
+    fireEvent.click(removeBtns[0]);
+    await waitFor(() => {
+      expect(api.removeRecentWorkspace).toHaveBeenCalledWith('D:/Quant_Strategies');
+    });
+
+    // 修改工作区名称
+    fireEvent.change(screen.getByPlaceholderText('工作区名称'), {
+      target: { value: 'CTA_Renamed' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存工作区设置' }));
+    await waitFor(() => {
+      expect(api.updateWorkspaceConfig).toHaveBeenCalledWith(
+        expect.objectContaining({ workspace_name: 'CTA_Renamed' })
+      );
+    });
+  });
+
+  it('renders inactive workspace placeholder when no workspace is open', () => {
+    useWorkspaceStore.setState({
+      isSettingsModalOpen: true,
+      overview: {
+        active: false,
+        workspace_path: null,
+        workspace: null,
+        dag: null,
+        recent_workspaces: [],
+      },
+    });
+    render(<SettingsModal />);
+    expect(screen.getByText('当前未打开工作区')).toBeInTheDocument();
+    expect(screen.getByText('暂无历史工作区记录')).toBeInTheDocument();
   });
 });

@@ -1,6 +1,15 @@
 use serde::{Deserialize, Serialize};
 
-/// 策略版本元数据（记录在 index.yaml 中）
+/// 严格从逻辑版本 ID 提取数字（仅识别 `v{N}`，如 `"v4"` -> `Some(4)`；不对物理目录名做隐式猜测）
+pub fn extract_version_number(version_id: &str) -> Option<u64> {
+    let digits = version_id.strip_prefix('v')?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()
+}
+
+/// 策略版本元数据（记录在 cqvcs.yaml 中）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VersionMeta {
     #[serde(default)]

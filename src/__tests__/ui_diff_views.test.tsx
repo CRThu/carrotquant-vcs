@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { DiffWindow } from '../features/diff/DiffWindow';
+import { TableDiffView } from '../features/diff/TableDiffView';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import { DiffResponse } from '../types';
 
@@ -117,5 +118,21 @@ describe('UI: DiffWindow & Views', () => {
     fireEvent.click(closeBtn);
 
     expect(useWorkspaceStore.getState().isDiffOpen).toBe(false);
+  });
+
+  it('renders TableDiffView statuses: added, deleted, modified (+/-), and unchanged', () => {
+    render(
+      <TableDiffView
+        filename="artifacts/metrics.yaml"
+        baseContent={'keep: 1\nremoved: 2\nup: 10\ndown: 20\n'}
+        targetContent={'keep: 1\nadded: 3\nup: 15\ndown: 12\n'}
+      />
+    );
+    expect(screen.getByText('新增')).toBeInTheDocument();
+    expect(screen.getByText('删除')).toBeInTheDocument();
+    expect(screen.getByText('一致')).toBeInTheDocument();
+    expect(screen.getAllByText('变更').length).toBe(2);
+    expect(screen.getByText('+5.0000')).toBeInTheDocument();
+    expect(screen.getByText('-8.0000')).toBeInTheDocument();
   });
 });
