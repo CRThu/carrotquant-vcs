@@ -35,13 +35,17 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Install Frontend Dependencies & Test
-        shell: pwsh
-        run: |
-          bun install --frozen-lockfile
-          bun x tsc --noEmit
-          bun run test
-          bun run build
+      - name: Install Frontend Dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Type Check
+        run: bun x tsc --noEmit
+
+      - name: Run Frontend Unit Tests
+        run: bun run test
+
+      - name: Build Frontend
+        run: bun run build
 
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -51,11 +55,11 @@ jobs:
         with:
           workspaces: "src-tauri"
 
-      - name: Run Rust Tests & GUI Check
-        shell: pwsh
-        run: |
-          cargo test --no-default-features --manifest-path src-tauri/Cargo.toml
-          cargo check --bin cqvcs-gui --manifest-path src-tauri/Cargo.toml
+      - name: Run Rust Tests (--no-default-features)
+        run: cargo test --no-default-features --manifest-path src-tauri/Cargo.toml
+
+      - name: Check Default GUI Binary Compilation
+        run: cargo check --bin cqvcs-gui --manifest-path src-tauri/Cargo.toml
 
       - name: Run Playwright E2E Smoke Test
         run: bun run test:e2e
