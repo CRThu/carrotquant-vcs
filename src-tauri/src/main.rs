@@ -5,7 +5,7 @@ use std::sync::Arc;
 use clap::{CommandFactory, Parser};
 
 use carrotquant_vcs_lib::cli::{execute_cli_subcommand, Cli, Commands};
-use carrotquant_vcs_lib::{start_server, WorkspaceManager};
+use carrotquant_vcs_lib::{normalize_token, serve_with_listener, WorkspaceManager};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -17,39 +17,56 @@ async fn main() -> ExitCode {
     };
 
     match cmd {
-        Commands::Server { bind, token } => {
+        Commands::Server { bind, token, insecure } => {
             let _ = tracing_subscriber::fmt::try_init();
 
             let ws_mgr = Arc::new(WorkspaceManager::new());
-            let global_cfg = match WorkspaceManager::load_global_config() {
-                Ok(cfg) => cfg,
-                Err(e) => {
-                    eprintln!("警告: 读取全局配置失败，回退默认配置: {}", e);
-                    Default::default()
-                }
-            };
+            let global_cfg = WorkspaceManager::load_global_config_or_default();
             let listen_addr =
                 bind.unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], global_cfg.server_port)));
-            let effective_token = token
-                .or_else(|| std::env::var("CQVCS_API_TOKEN").ok())
-                .map(|t| t.trim().to_string())
-                .filter(|t| !t.is_empty());
 
-            println!("CarrotQuant VCS REST Server listening on http://{}", listen_addr);
-            if effective_token.is_some() {
-                println!("API Token auth: enabled (Bearer / ?token=)");
-            } else if !listen_addr.ip().is_loopback() {
+            // 显式传入空白 --token "" 时拒绝静默覆盖环境变量或关闭鉴权
+            let effective_token = if let Some(raw_token) = token {
+                match normalize_token(Some(raw_token)) {
+                    Some(t) => Some(t),
+                    None => {
+                        eprintln!("错误: --token 参数不能为空白字符串。");
+                        return ExitCode::from(2);
+                    }
+                }
+            } else {
+                normalize_token(std::env::var("CQVCS_API_TOKEN").ok())
+            };
+
+            if effective_token.is_none() && !insecure {
                 eprintln!(
-                    "警告: 当前绑定非回环地址 ({}) 且未配置 --token / CQVCS_API_TOKEN，接口处于无鉴权暴露状态！",
+                    "错误: 未配置 --token / CQVCS_API_TOKEN，拒绝无鉴权启动服务 ({})。请配置 --token / CQVCS_API_TOKEN，或仅在可信环境显式传 --insecure 放行。",
                     listen_addr
                 );
+                return ExitCode::from(2);
+            }
+
+            // 先绑定端口再输出实际监听地址（避免端口冲突或 :0 时谎报地址）
+            let listener = match tokio::net::TcpListener::bind(listen_addr).await {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("Server error: 绑定监听地址 {} 失败: {}", listen_addr, e);
+                    return ExitCode::from(1);
+                }
+            };
+            let actual_addr = listener.local_addr().unwrap_or(listen_addr);
+
+            println!("CarrotQuant VCS REST Server listening on http://{}", actual_addr);
+            if effective_token.is_some() {
+                println!("API Token auth: enabled (Bearer / read-only preview Cookie)");
             } else {
                 eprintln!(
-                    "警告: 未配置 --token / CQVCS_API_TOKEN，当前处于无鉴权模式，请仅在可信本机/内网使用。"
+                    "警告: 已通过 --insecure 启用无鉴权模式 ({})，请仅限可信环境使用！",
+                    actual_addr
                 );
             }
 
-            if let Err(e) = start_server(ws_mgr, listen_addr, effective_token).await {
+            if let Err(e) = serve_with_listener(ws_mgr, listener, effective_token).await {
                 eprintln!("Server error: {}", e);
                 return ExitCode::from(1);
             }

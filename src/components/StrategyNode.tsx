@@ -17,6 +17,7 @@ import {
   resolveMetricFields,
 } from '../utils/diffUtils';
 import { getBranchBadgeClass } from '../utils/branchColors';
+import { formatVersionPath } from '../utils/versionUtils';
 
 export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
   ({ data, selected }) => {
@@ -43,11 +44,12 @@ export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
     const handleCopyPath = async (e: React.MouseEvent) => {
       e.stopPropagation();
       if (!version?.id) return;
-      const wsPath = overview?.workspace_path;
-      const dirName = meta?.name || version.id;
-      const fullPath = wsPath ? `${wsPath.replace(/[\\/]+$/, '')}/${dirName}` : dirName;
+      const fullPath = formatVersionPath(overview?.workspace_path, meta?.name, version.id);
       try {
-        await navigator.clipboard?.writeText(fullPath);
+        if (!navigator.clipboard?.writeText) {
+          throw new Error('剪贴板不可用');
+        }
+        await navigator.clipboard.writeText(fullPath);
       } catch (err) {
         console.error('复制路径失败:', err);
       }
@@ -76,7 +78,6 @@ export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
 
     return (
       <div
-        onClick={() => selectVersion(version.id)}
         className={`w-[240px] rounded-lg border transition-all duration-200 shadow-md text-slate-200 cursor-pointer overflow-hidden relative ${
           selected
             ? 'border-emerald-500 ring-1 ring-emerald-500/50 shadow-xl shadow-emerald-950/40 bg-[#121929]'

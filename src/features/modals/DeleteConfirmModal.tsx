@@ -8,6 +8,7 @@ export const DeleteConfirmModal: React.FC = () => {
     isDeleteModalOpen,
     versionToDelete,
     deleteError,
+    isDeleting,
     closeDeleteModal,
     confirmDelete,
     overview,
@@ -33,20 +34,24 @@ export const DeleteConfirmModal: React.FC = () => {
       icon={<Trash2 className="w-4 h-4 text-rose-400" />}
       variant="danger"
       maxWidthClass="max-w-md"
-      onClose={closeDeleteModal}
+      onClose={() => {
+        if (!isDeleting) closeDeleteModal();
+      }}
       footer={
         <div className="flex items-center justify-end space-x-2 text-xs">
           <button
             onClick={closeDeleteModal}
-            className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded font-medium transition-colors"
+            disabled={isDeleting}
+            className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-300 rounded font-medium transition-colors"
           >
             取消
           </button>
           <button
             onClick={confirmDelete}
-            className="px-4 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
+            disabled={isDeleting}
+            className="px-4 py-1.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
           >
-            确认删除
+            {isDeleting ? '删除中...' : '确认删除'}
           </button>
         </div>
       }

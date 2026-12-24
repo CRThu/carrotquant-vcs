@@ -1,13 +1,13 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use crate::core::index_manager::IndexManager;
 use crate::errors::VcsError;
-use crate::models::{ChangedFileInfo, DiffResponse, FileChangeStatus, FileDiffDetail};
+use crate::models::{ChangedFileInfo, DiffResponse, FileChangeStatus, FileDiffDetail, WorkspaceIndex};
 use super::file_ops;
 
-const MAX_DIFF_FILE_SIZE: u64 = 10 * 1024 * 1024; // 10MB 大文件防御限制
 const COMPARE_CHUNK_SIZE: usize = 64 * 1024;
 
 /// 差异比对与变动提取引擎
@@ -96,26 +96,6 @@ impl DiffEngine {
         }
     }
 
-    /// 扫描版本目录并按内核跳过规则及 .vcsignore 剪枝收集文件清单
-    fn collect_files(
-        dir: &Path,
-        matcher: &ignore::gitignore::Gitignore,
-    ) -> Result<BTreeMap<String, (PathBuf, u64)>, VcsError> {
-        let mut files = BTreeMap::new();
-        for item in file_ops::walk_version_entries(dir, matcher, true) {
-            let (entry, rel) = item?;
-            if entry.file_type().is_file() {
-                let norm_path = rel.to_string_lossy().replace('\\', "/");
-                let size = entry
-                    .metadata()
-                    .map_err(|e| VcsError::IoError(e.to_string()))?
-                    .len();
-                files.insert(norm_path, (entry.path().to_path_buf(), size));
-            }
-        }
-        Ok(files)
-    }
-
     /// 读取单侧文件内容供文本 Diff（含大小上限保护）
     fn read_diff_text(path: &Path, is_binary: bool) -> String {
         if is_binary {
@@ -125,12 +105,43 @@ impl DiffEngine {
             return String::new();
         }
         match path.metadata() {
-            Ok(meta) if meta.len() > MAX_DIFF_FILE_SIZE => {
-                "[ 文件超出 10MB 限制，已跳过文本比对 ]".to_string()
+            Ok(meta) if meta.len() > file_ops::MAX_TEXT_FILE_SIZE => {
+                format!(
+                    "[ 文件超出 {}MB 限制，已跳过文本比对 ]",
+                    file_ops::MAX_TEXT_FILE_SIZE / (1024 * 1024)
+                )
             }
-            Ok(_) => fs::read_to_string(path).unwrap_or_else(|_| "[ 非 UTF-8 文本 ]".to_string()),
-            Err(_) => String::new(),
+            Ok(_) => match fs::read_to_string(path) {
+                Ok(text) => text,
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                    "[ 非 UTF-8 文本 ]".to_string()
+                }
+                Err(e) => format!("[ 读取文件失败: {} ]", e),
+            },
+            Err(e) => format!("[ 获取文件元数据失败: {} ]", e),
         }
+    }
+
+    /// 单点权威按逻辑引用计算差异（供 CLI 与 REST 共享，消除外层重复引用解析与覆写）
+    pub fn compute_diff_for_refs(
+        workspace_root: &Path,
+        index: &WorkspaceIndex,
+        base_ref: &str,
+        target_ref: &str,
+        selected_file_path: Option<&str>,
+    ) -> Result<DiffResponse, VcsError> {
+        let (base_id, base_dir) =
+            IndexManager::resolve_version_entry(workspace_root, index, base_ref)?;
+        let (target_id, target_dir) =
+            IndexManager::resolve_version_entry(workspace_root, index, target_ref)?;
+        Self::compute_diff_dirs(
+            workspace_root,
+            &base_id,
+            &base_dir,
+            &target_id,
+            &target_dir,
+            selected_file_path,
+        )
     }
 
     /// 扫描两版本目录，计算变动文件列表与指定文件的 Monaco Diff 源码
@@ -142,6 +153,24 @@ impl DiffEngine {
     ) -> Result<DiffResponse, VcsError> {
         let base_dir = file_ops::resolve_safe_child(workspace_root, base_version)?;
         let target_dir = file_ops::resolve_safe_child(workspace_root, target_version)?;
+        Self::compute_diff_dirs(
+            workspace_root,
+            base_version,
+            &base_dir,
+            target_version,
+            &target_dir,
+            selected_file_path,
+        )
+    }
+
+    fn compute_diff_dirs(
+        workspace_root: &Path,
+        base_label: &str,
+        base_dir: &Path,
+        target_label: &str,
+        target_dir: &Path,
+        selected_file_path: Option<&str>,
+    ) -> Result<DiffResponse, VcsError> {
 
         if !base_dir.is_dir() {
             return Err(VcsError::VersionNotFound(format!(
@@ -158,20 +187,18 @@ impl DiffEngine {
 
         let ignore_matcher = file_ops::load_vcsignore(workspace_root);
 
-        let base_files = Self::collect_files(&base_dir, &ignore_matcher)?;
-        let target_files = Self::collect_files(&target_dir, &ignore_matcher)?;
+        let base_files = file_ops::collect_dir_files(&base_dir, &ignore_matcher, true)?;
+        let target_files = file_ops::collect_dir_files(&target_dir, &ignore_matcher, true)?;
 
-        let mut all_paths: HashSet<String> = HashSet::new();
-        for p in base_files.keys() {
-            all_paths.insert(p.clone());
-        }
-        for p in target_files.keys() {
-            all_paths.insert(p.clone());
-        }
+        let all_paths: BTreeSet<&str> = base_files
+            .keys()
+            .chain(target_files.keys())
+            .map(String::as_str)
+            .collect();
 
-        let mut changed_files = Vec::new();
+        let mut changed_files = Vec::with_capacity(all_paths.len());
 
-        for rel_path in &all_paths {
+        for rel_path in all_paths {
             let base_info = base_files.get(rel_path);
             let target_info = target_files.get(rel_path);
 
@@ -198,7 +225,7 @@ impl DiffEngine {
             };
 
             changed_files.push(ChangedFileInfo {
-                path: rel_path.clone(),
+                path: rel_path.to_string(),
                 status,
                 is_binary,
                 base_size,
@@ -206,14 +233,10 @@ impl DiffEngine {
             });
         }
 
-        changed_files.sort_by(|a, b| a.path.cmp(&b.path));
-
         let file_diff = if let Some(req_path) = selected_file_path {
-            let clean_rel = file_ops::sanitize_relative_path(req_path)?;
-            let clean_str = clean_rel.to_string_lossy().replace('\\', "/");
-
-            let b_path = file_ops::resolve_safe_child(&base_dir, &clean_str)?;
-            let t_path = file_ops::resolve_safe_child(&target_dir, &clean_str)?;
+            let (clean_rel, b_path) = file_ops::resolve_readable_file(&base_dir, req_path, true)?;
+            let (_, t_path) = file_ops::resolve_readable_file(&target_dir, req_path, true)?;
+            let clean_str = file_ops::normalize_path_str(&clean_rel);
 
             let is_binary = (b_path.exists() && Self::is_binary_file(&b_path))
                 || (t_path.exists() && Self::is_binary_file(&t_path));
@@ -234,8 +257,8 @@ impl DiffEngine {
         };
 
         Ok(DiffResponse {
-            base_version: base_version.to_string(),
-            target_version: target_version.to_string(),
+            base_version: base_label.to_string(),
+            target_version: target_label.to_string(),
             changed_files,
             file_diff,
         })

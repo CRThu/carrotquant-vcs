@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Copy,
@@ -21,6 +21,7 @@ import { useWorkspaceStore } from '../store/workspaceStore';
 import * as api from '../api/client';
 import { FileNode } from '../types';
 import { validateVersionName } from '../utils/validation';
+import { formatVersionPath } from '../utils/versionUtils';
 
 export const VersionDetailSidebar: React.FC = () => {
   const {
@@ -45,27 +46,61 @@ export const VersionDetailSidebar: React.FC = () => {
   const [newTagInput, setNewTagInput] = useState('');
   const [isAddingTag, setIsAddingTag] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
+  const [isSavingMeta, setIsSavingMeta] = useState(false);
+  const [isUpdatingTag, setIsUpdatingTag] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const selectedId = selectedVersion?.id ?? null;
 
   useEffect(() => {
-    if (selectedVersion) {
-      setNameInput(selectedVersion.meta.name || selectedVersion.id);
-      setTitleInput(selectedVersion.meta.title);
-      setSummaryInput(selectedVersion.meta.summary);
-      setIsEditingMeta(false);
-      setEditError(null);
-      setActionError(null);
-      setCopiedPath(false);
-
-      api
-        .getVersionFiles(selectedVersion.id)
-        .then(setFiles)
-        .catch((err) => setActionError(`加载文件列表失败: ${api.extractErrorMessage(err)}`));
+    if (!selectedId || !selectedVersion) {
+      setFiles([]);
+      return;
     }
-  }, [selectedVersion]);
+    let cancelled = false;
+    setFiles([]);
+    setNameInput(selectedVersion.meta.name || selectedVersion.id);
+    setTitleInput(selectedVersion.meta.title);
+    setSummaryInput(selectedVersion.meta.summary);
+    setIsEditingMeta(false);
+    setEditError(null);
+    setActionError(null);
+    setCopiedPath(false);
+    setIsAddingTag(false);
+    setNewTagInput('');
+    setIsSavingMeta(false);
+    setIsUpdatingTag(false);
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+
+    api
+      .getVersionFiles(selectedId)
+      .then((list) => {
+        if (!cancelled) setFiles(list);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setActionError(`加载文件列表失败: ${api.extractErrorMessage(err)}`);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+    // 仅在切换版本 ID 时重置表单与拉取文件列表，避免后台刷新覆盖未保存编辑
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
 
   if (!selectedVersion) return null;
 
   const handleSaveMeta = async () => {
+    if (isSavingMeta) return;
     setEditError(null);
     const nameErr = validateVersionName(nameInput, '策略目录名称');
     if (nameErr) {
@@ -73,54 +108,100 @@ export const VersionDetailSidebar: React.FC = () => {
       return;
     }
 
+    const targetId = selectedVersion.id;
+    const epoch = useWorkspaceStore.getState().sessionEpoch;
+    const isStale = () => {
+      const s = useWorkspaceStore.getState();
+      return s.sessionEpoch !== epoch || s.selectedVersionId !== targetId;
+    };
+
+    setIsSavingMeta(true);
     try {
-      await api.updateVersionMeta(selectedVersion.id, {
+      await api.updateVersionMeta(targetId, {
         name: nameInput.trim(),
         title: titleInput.trim(),
         summary: summaryInput.trim(),
       });
+      if (isStale()) return;
       setIsEditingMeta(false);
       await loadOverview();
-      await selectVersion(selectedVersion.id);
+      if (isStale()) return;
+      await selectVersion(targetId);
     } catch (err: any) {
-      setEditError(api.extractErrorMessage(err));
+      if (!isStale()) setEditError(api.extractErrorMessage(err));
+    } finally {
+      if (!isStale()) setIsSavingMeta(false);
     }
   };
 
   const handleAddTag = async () => {
-    if (!newTagInput.trim()) return;
+    if (isUpdatingTag || !newTagInput.trim()) return;
+    const targetId = selectedVersion.id;
+    const epoch = useWorkspaceStore.getState().sessionEpoch;
+    const isStale = () => {
+      const s = useWorkspaceStore.getState();
+      return s.sessionEpoch !== epoch || s.selectedVersionId !== targetId;
+    };
+
     setActionError(null);
+    setIsUpdatingTag(true);
     try {
-      await api.setTag(newTagInput.trim(), selectedVersion.id);
+      await api.setTag(newTagInput.trim(), targetId);
+      if (isStale()) return;
       setNewTagInput('');
       setIsAddingTag(false);
       await loadOverview();
-      await selectVersion(selectedVersion.id);
+      if (isStale()) return;
+      await selectVersion(targetId);
     } catch (err: any) {
-      setActionError(`添加标签失败: ${api.extractErrorMessage(err)}`);
+      if (!isStale()) setActionError(`添加标签失败: ${api.extractErrorMessage(err)}`);
+    } finally {
+      if (!isStale()) setIsUpdatingTag(false);
     }
   };
 
   const handleDeleteTag = async (tagName: string) => {
+    if (isUpdatingTag) return;
+    const targetId = selectedVersion.id;
+    const epoch = useWorkspaceStore.getState().sessionEpoch;
+    const isStale = () => {
+      const s = useWorkspaceStore.getState();
+      return s.sessionEpoch !== epoch || s.selectedVersionId !== targetId;
+    };
+
     setActionError(null);
+    setIsUpdatingTag(true);
     try {
       await api.deleteTag(tagName);
+      if (isStale()) return;
       await loadOverview();
-      await selectVersion(selectedVersion.id);
+      if (isStale()) return;
+      await selectVersion(targetId);
     } catch (err: any) {
-      setActionError(`删除标签失败: ${api.extractErrorMessage(err)}`);
+      if (!isStale()) setActionError(`删除标签失败: ${api.extractErrorMessage(err)}`);
+    } finally {
+      if (!isStale()) setIsUpdatingTag(false);
     }
   };
 
   const handleCopyPath = async () => {
     setActionError(null);
-    const wsPath = overview?.workspace_path;
-    const dirName = selectedVersion.meta.name || selectedVersion.id;
-    const fullPath = wsPath ? `${wsPath.replace(/[\\/]+$/, '')}/${dirName}` : dirName;
+    const fullPath = formatVersionPath(
+      overview?.workspace_path,
+      selectedVersion.meta.name,
+      selectedVersion.id
+    );
     try {
-      await navigator.clipboard?.writeText(fullPath);
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('剪贴板不可用');
+      }
+      await navigator.clipboard.writeText(fullPath);
       setCopiedPath(true);
-      setTimeout(() => setCopiedPath(false), 1500);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedPath(false);
+        copyTimerRef.current = null;
+      }, 1500);
     } catch (err: any) {
       setActionError(`复制路径失败: ${err?.message || '剪贴板不可用'}`);
     }
@@ -185,12 +266,15 @@ export const VersionDetailSidebar: React.FC = () => {
             {!isEditingMeta ? (
               <button
                 onClick={() => {
+                  if (selectedVersion.is_locked) return;
                   setNameInput(selectedVersion.meta.name || selectedVersion.id);
                   setTitleInput(selectedVersion.meta.title);
                   setSummaryInput(selectedVersion.meta.summary);
                   setIsEditingMeta(true);
                 }}
-                className="text-[11px] text-emerald-400 hover:text-emerald-300 transition-colors"
+                disabled={selectedVersion.is_locked}
+                title={selectedVersion.is_locked ? '已锁定，请先解锁后再编辑' : '编辑版本元数据'}
+                className="text-[11px] text-emerald-400 hover:text-emerald-300 disabled:text-slate-600 disabled:cursor-not-allowed transition-colors"
               >
                 编辑
               </button>
@@ -207,7 +291,8 @@ export const VersionDetailSidebar: React.FC = () => {
                 </button>
                 <button
                   onClick={handleSaveMeta}
-                  className="flex items-center space-x-1 text-[11px] text-emerald-400 hover:text-emerald-300 font-medium"
+                  disabled={isSavingMeta}
+                  className="flex items-center space-x-1 text-[11px] text-emerald-400 hover:text-emerald-300 disabled:opacity-50 font-medium"
                 >
                   <Save className="w-3 h-3" />
                   <span>保存</span>
@@ -320,7 +405,8 @@ export const VersionDetailSidebar: React.FC = () => {
                 <span>{t}</span>
                 <button
                   onClick={() => handleDeleteTag(t)}
-                  className="ml-1 text-slate-500 hover:text-rose-400"
+                  disabled={isUpdatingTag}
+                  className="ml-1 text-slate-500 hover:text-rose-400 disabled:opacity-40"
                   title="删除标签"
                 >
                   ✕
@@ -345,7 +431,8 @@ export const VersionDetailSidebar: React.FC = () => {
               />
               <button
                 onClick={handleAddTag}
-                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-xs font-medium"
+                disabled={isUpdatingTag}
+                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded text-xs font-medium"
               >
                 确认
               </button>

@@ -4,8 +4,10 @@ import {
   DiffResponse,
   FileNode,
   GlobalConfig,
+  MetricDisplayConfig,
   ReindexResponse,
   TrashItem,
+  UpdateVersionRequest,
   VersionDetail,
   WorkspaceOverview,
 } from '../types';
@@ -21,6 +23,28 @@ export const apiClient = axios.create({
 });
 
 let currentApiToken: string | null = null;
+let previewSessionError: string | null = null;
+const SESSION_TOKEN_KEY = 'cqvcs_api_token';
+
+function safeSessionGet(): string | null {
+  try {
+    return window.sessionStorage?.getItem(SESSION_TOKEN_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function safeSessionSet(tok: string | null): void {
+  try {
+    if (tok) {
+      window.sessionStorage?.setItem(SESSION_TOKEN_KEY, tok);
+    } else {
+      window.sessionStorage?.removeItem(SESSION_TOKEN_KEY);
+    }
+  } catch {
+    // 忽略受限环境下的 sessionStorage 异常
+  }
+}
 
 export function setApiToken(token: string | null): void {
   currentApiToken = token && token.trim() ? token.trim() : null;
@@ -30,22 +54,52 @@ export function getApiToken(): string | null {
   return currentApiToken;
 }
 
-// 启动时探测鉴权 Token：Tauri 桌面端自动从内核内存获取会话随机 Token；浏览器模式支持 URL ?token= 或构建变量
+export function getPreviewSessionError(): string | null {
+  return previewSessionError;
+}
+
+// 启动时探测鉴权 Token 并交换 HttpOnly 只读预览 Cookie（无条件剥离地址栏 ?token=，URL Token 同步写入窗口级 sessionStorage 支持生产桌面端 F5 重载）
 export async function initApiAuth(): Promise<void> {
   if (typeof window === 'undefined') return;
-  if ('__TAURI_INTERNALS__' in window) {
+  previewSessionError = null;
+  const params = new URLSearchParams(window.location.search);
+  const urlToken = params.get('token');
+  // 立即从地址栏剥离 ?token=，避免残留于历史记录与 document.baseURI
+  if (urlToken !== null && window.history?.replaceState) {
+    params.delete('token');
+    const nextSearch = params.toString();
+    const cleaned = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState(null, '', cleaned);
+  }
+  const trimmedUrlToken = urlToken && urlToken.trim() ? urlToken.trim() : null;
+  let token: string | null = trimmedUrlToken || safeSessionGet();
+  if (trimmedUrlToken) {
+    safeSessionSet(trimmedUrlToken);
+  }
+  // 仅在 URL 与 sessionStorage 均无 Token 时才尝试 Tauri IPC（生产桌面端使用同源 External URL，避免触发无谓 ACL 报错）
+  if (!token && '__TAURI_INTERNALS__' in window) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       const cfg = await invoke<{ port: number; token: string }>('get_api_config');
-      setApiToken(cfg.token);
-      return;
+      token = cfg.token;
     } catch (err) {
       console.error('获取 Tauri API Token 失败:', err);
     }
   }
-  const urlToken = new URLSearchParams(window.location.search).get('token');
-  const envToken = (import.meta as any).env?.VITE_API_TOKEN as string | undefined;
-  setApiToken(urlToken || envToken || null);
+  if (!token) {
+    const envToken = (import.meta as any).env?.VITE_API_TOKEN as string | undefined;
+    token = envToken || null;
+  }
+  setApiToken(token);
+  if (currentApiToken) {
+    try {
+      await apiClient.post('/session');
+    } catch (err) {
+      const detail = extractErrorMessage(err);
+      previewSessionError = `预览会话 Cookie 初始化失败（图片与 HTML 产物可能无法显示）: ${detail}`;
+      console.error('初始化会话 Cookie 失败:', err);
+    }
+  }
 }
 
 apiClient.interceptors.request.use((config) => {
@@ -58,7 +112,7 @@ apiClient.interceptors.request.use((config) => {
 
 // 统一提取 API 错误信息
 export function extractErrorMessage(err: any): string {
-  return err.response?.data?.error || err.message || '未知网络或服务器错误';
+  return err?.response?.data?.error || err?.message || '未知网络或服务器错误';
 }
 
 const enc = encodeURIComponent;
@@ -105,11 +159,12 @@ export const deleteBranch = (name: string) => del(`/branches/${enc(name)}`);
 
 export const listVersions = (branch?: string) =>
   get<VersionDetail[]>('/versions', branch ? { branch } : undefined);
+export const getRandomVersionName = async (): Promise<string> =>
+  (await get<{ name: string }>('/versions/random-name')).name;
+
 export const getVersion = (id: string) => get<VersionDetail>(`/versions/${enc(id)}`);
-export const updateVersionMeta = (
-  id: string,
-  payload: { name?: string; title?: string; summary?: string }
-) => patch<VersionDetail>(`/versions/${enc(id)}`, payload);
+export const updateVersionMeta = (id: string, payload: UpdateVersionRequest) =>
+  patch<VersionDetail>(`/versions/${enc(id)}`, payload);
 export const createVersion = (payload: {
   name: string;
   branch: string;
@@ -150,8 +205,7 @@ export const getVersionFileContent = (id: string, path: string) =>
     path,
   });
 export function getRawFileUrl(id: string, path: string): string {
-  const base = `${API_BASE}/versions/${enc(id)}/files/raw?path=${enc(path)}`;
-  return currentApiToken ? `${base}&token=${enc(currentApiToken)}` : base;
+  return `${API_BASE}/versions/${enc(id)}/files/raw?path=${enc(path)}`;
 }
 
 // ---------------- 7. 极简物理锁定资源 ----------------
@@ -172,10 +226,10 @@ export const purgeTrash = () => del('/trash');
 export const getGlobalConfig = () => get<GlobalConfig>('/config');
 export const updateGlobalConfig = (payload: Partial<GlobalConfig>) => put('/config', payload);
 export const getWorkspaceConfig = () =>
-  get<{ workspace_name: string; metric_display?: any }>('/workspace/config');
+  get<{ workspace_name: string; metric_display?: MetricDisplayConfig }>('/workspace/config');
 export const updateWorkspaceConfig = (payload: {
   workspace_name?: string;
-  metric_display?: any;
+  metric_display?: MetricDisplayConfig;
 }) => patch('/workspace/config', payload);
 
 // ---------------- 10. 本地目录浏览 ----------------

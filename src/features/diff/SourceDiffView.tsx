@@ -1,5 +1,5 @@
-import React from 'react';
-import { DiffEditor } from '@monaco-editor/react';
+import React, { useEffect, useRef } from 'react';
+import { DiffEditor, type DiffOnMount } from '@monaco-editor/react';
 
 interface SourceDiffViewProps {
   baseContent: string;
@@ -7,6 +7,57 @@ interface SourceDiffViewProps {
   language: string;
   isBinary?: boolean;
 }
+
+/**
+ * 独立子组件持有 editorRef 与卸载清理：确保 isBinary false -> true 切换时立即执行
+ * setModel(null) -> dispose()，避免 TextModel 泄漏及后续对已销毁实例的误调用
+ */
+const MonacoDiffPanel: React.FC<Omit<SourceDiffViewProps, 'isBinary'>> = ({
+  baseContent,
+  targetContent,
+  language,
+}) => {
+  const editorRef = useRef<Parameters<DiffOnMount>[0] | null>(null);
+
+  useEffect(() => {
+    return () => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      editorRef.current = null;
+      const model = editor.getModel();
+      editor.setModel(null);
+      model?.original?.dispose();
+      model?.modified?.dispose();
+    };
+  }, []);
+
+  return (
+    <div className="flex-1 h-full w-full overflow-hidden bg-[#1e1e1e]">
+      <DiffEditor
+        original={baseContent}
+        modified={targetContent}
+        language={language}
+        theme="vs-dark"
+        keepCurrentOriginalModel
+        keepCurrentModifiedModel
+        onMount={(editor) => {
+          editorRef.current = editor;
+        }}
+        options={{
+          readOnly: true,
+          renderSideBySide: true,
+          minimap: { enabled: true },
+          scrollBeyondLastLine: false,
+          fontSize: 12,
+          fontFamily: "'JetBrains Mono', 'Fira Code', Cascadia Code, monospace",
+          lineNumbers: 'on',
+          automaticLayout: true,
+          originalEditable: false,
+        }}
+      />
+    </div>
+  );
+};
 
 export const SourceDiffView: React.FC<SourceDiffViewProps> = ({
   baseContent,
@@ -28,24 +79,10 @@ export const SourceDiffView: React.FC<SourceDiffViewProps> = ({
   }
 
   return (
-    <div className="flex-1 h-full w-full overflow-hidden bg-[#1e1e1e]">
-      <DiffEditor
-        original={baseContent}
-        modified={targetContent}
-        language={language}
-        theme="vs-dark"
-        options={{
-          readOnly: true,
-          renderSideBySide: true,
-          minimap: { enabled: true },
-          scrollBeyondLastLine: false,
-          fontSize: 12,
-          fontFamily: "'JetBrains Mono', 'Fira Code', Cascadia Code, monospace",
-          lineNumbers: 'on',
-          automaticLayout: true,
-          originalEditable: false,
-        }}
-      />
-    </div>
+    <MonacoDiffPanel
+      baseContent={baseContent}
+      targetContent={targetContent}
+      language={language}
+    />
   );
 };

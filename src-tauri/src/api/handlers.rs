@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Path as AxumPath, Query, Request, State},
+    extract::{Extension, Path as AxumPath, Query, Request, State},
     http::{header, HeaderValue},
     response::{IntoResponse, Response},
     Json,
@@ -25,8 +25,6 @@ use crate::core::workspace::WorkspaceManager;
 use crate::errors::VcsError;
 use crate::models::*;
 
-const MAX_TEXT_CONTENT_SIZE: u64 = 10 * 1024 * 1024; // 10MB 文本读取上限
-
 /// AppState 共享上下文
 pub struct AppState {
     pub ws_mgr: Arc<WorkspaceManager>,
@@ -45,6 +43,24 @@ fn load_active(state: &AppState) -> Result<(PathBuf, WorkspaceIndex), VcsError> 
 
 fn ok_json() -> Result<Json<serde_json::Value>, VcsError> {
     Ok(Json(json!({ "success": true })))
+}
+
+/// 为已通过 Bearer 校验的浏览器端下发只读 HttpOnly 预览 Cookie（仅放行 GET/HEAD /files/raw，与主 Token 隔离）
+pub async fn create_session(
+    Extension(preview_secret): Extension<super::routes::PreviewSecret>,
+) -> Result<Response, VcsError> {
+    let mut res = Json(json!({ "success": true })).into_response();
+    if let Some(secret) = preview_secret.0.as_deref() {
+        let cookie_val = format!(
+            "{}={}; HttpOnly; SameSite=Strict; Path=/api/v1/versions",
+            super::routes::SESSION_COOKIE_NAME,
+            secret
+        );
+        let hdr = HeaderValue::from_str(&cookie_val)
+            .map_err(|e| VcsError::IoError(format!("构建会话 Cookie 失败: {}", e)))?;
+        res.headers_mut().insert(header::SET_COOKIE, hdr);
+    }
+    Ok(res)
 }
 
 // ---------------- 1. 工作区与拓扑资源 ----------------
@@ -184,18 +200,20 @@ pub async fn list_versions(
     Query(query): Query<ListVersionsQuery>,
 ) -> Result<Json<Vec<VersionDetail>>, VcsError> {
     let (ws_path, index) = load_active(&state)?;
+    let branch_filter = query.branch.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
     let mut list = Vec::new();
-    for ver_id in index.versions.keys() {
+    for (ver_id, meta) in &index.versions {
+        // 先按分支过滤，避免对未匹配版本执行冗余 .lock / metrics.yaml 磁盘读取
+        if let Some(br) = branch_filter {
+            if meta.branch != br {
+                continue;
+            }
+        }
         let detail = state
             .ws_mgr
             .index_manager
             .get_version_detail(&ws_path, &index, ver_id)?;
-        if let Some(br) = &query.branch {
-            if detail.meta.branch != *br {
-                continue;
-            }
-        }
         list.push(detail);
     }
 
@@ -204,19 +222,12 @@ pub async fn list_versions(
     Ok(Json(list))
 }
 
-/// 统一在工作区上下文中解析版本引用并校验目录存在
-fn resolve_version_entry(
-    ws_path: &Path,
-    index: &WorkspaceIndex,
-    ref_str: &str,
-) -> Result<(String, PathBuf), VcsError> {
-    let ver_id = IndexManager::resolve_ref(index, ref_str)?;
-    let meta = index
-        .versions
-        .get(&ver_id)
-        .ok_or_else(|| VcsError::VersionNotFound(ver_id.clone()))?;
-    let ver_dir = IndexManager::resolve_version_dir(ws_path, &ver_id, meta)?;
-    Ok((ver_id, ver_dir))
+pub async fn get_random_version_name(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, VcsError> {
+    let (ws_path, index) = load_active(&state)?;
+    let name = file_ops::generate_unique_version_name(&ws_path, &index)?;
+    Ok(Json(json!({ "name": name })))
 }
 
 pub async fn get_version(
@@ -237,12 +248,11 @@ pub async fn update_version_meta(
     AxumPath(id): AxumPath<String>,
     Json(payload): Json<UpdateVersionRequest>,
 ) -> Result<Json<VersionDetail>, VcsError> {
-    let (ws_path, index) = load_active(&state)?;
-    let ver_id = IndexManager::resolve_ref(&index, &id)?;
+    let ws_path = active_ws(&state)?;
     let detail = VersionService::update_version_meta(
         &ws_path,
         &state.ws_mgr.index_manager,
-        &ver_id,
+        &id,
         UpdateVersionArgs {
             name: payload.name,
             title: payload.title,
@@ -298,9 +308,8 @@ pub async fn delete_version(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<serde_json::Value>, VcsError> {
-    let (ws_path, index) = load_active(&state)?;
-    let ver_id = IndexManager::resolve_ref(&index, &id)?;
-    VersionService::delete_version(&ws_path, &state.ws_mgr.index_manager, &ver_id)?;
+    let ws_path = active_ws(&state)?;
+    let ver_id = VersionService::delete_version(&ws_path, &state.ws_mgr.index_manager, &id)?;
     Ok(Json(json!({
         "success": true,
         "deleted_version": ver_id
@@ -311,9 +320,8 @@ pub async fn activate_version(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<serde_json::Value>, VcsError> {
-    let (ws_path, index) = load_active(&state)?;
-    let ver_id = IndexManager::resolve_ref(&index, &id)?;
-    VersionService::activate_version(&ws_path, &state.ws_mgr.index_manager, &ver_id)?;
+    let ws_path = active_ws(&state)?;
+    let ver_id = VersionService::activate_version(&ws_path, &state.ws_mgr.index_manager, &id)?;
     Ok(Json(json!({ "success": true, "version_id": ver_id })))
 }
 
@@ -372,23 +380,13 @@ pub async fn get_diff(
     Query(query): Query<DiffQuery>,
 ) -> Result<Json<DiffResponse>, VcsError> {
     let (ws_path, index) = load_active(&state)?;
-
-    let base_id = IndexManager::resolve_ref(&index, &query.base)?;
-    let target_id = IndexManager::resolve_ref(&index, &query.target)?;
-    let base_meta = index.versions.get(&base_id).unwrap();
-    let target_meta = index.versions.get(&target_id).unwrap();
-
-    let base_dir_name = IndexManager::version_dir_name(&base_id, base_meta);
-    let target_dir_name = IndexManager::version_dir_name(&target_id, target_meta);
-
-    let mut res = DiffEngine::compute_diff(
+    let res = DiffEngine::compute_diff_for_refs(
         &ws_path,
-        base_dir_name,
-        target_dir_name,
+        &index,
+        &query.base,
+        &query.target,
         query.path.as_deref(),
     )?;
-    res.base_version = base_id;
-    res.target_version = target_id;
     Ok(Json(res))
 }
 
@@ -399,34 +397,23 @@ pub async fn get_version_files(
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<VersionFilesResponse>, VcsError> {
     let (ws_path, index) = load_active(&state)?;
-    let (ver_id, version_dir) = resolve_version_entry(&ws_path, &index, &id)?;
+    let (ver_id, version_dir) = IndexManager::resolve_version_entry(&ws_path, &index, &id)?;
 
     if !version_dir.is_dir() {
         return Err(VcsError::VersionNotFound(ver_id));
     }
 
     let ignore_matcher = file_ops::load_vcsignore(&ws_path);
-    let mut files = Vec::new();
+    let collected = file_ops::collect_dir_files(&version_dir, &ignore_matcher, true)?;
+    let files = collected
+        .into_iter()
+        .map(|(path, (full_path, size))| FileNode {
+            path,
+            size,
+            is_binary: DiffEngine::is_binary_file(&full_path),
+        })
+        .collect();
 
-    for item in file_ops::walk_version_entries(&version_dir, &ignore_matcher, true) {
-        let (entry, rel) = item?;
-        if entry.file_type().is_file() {
-            let norm_path = rel.to_string_lossy().replace('\\', "/");
-            let size = entry
-                .metadata()
-                .map_err(|e| VcsError::IoError(e.to_string()))?
-                .len();
-            let is_binary = DiffEngine::is_binary_file(entry.path());
-
-            files.push(FileNode {
-                path: norm_path,
-                size,
-                is_binary,
-            });
-        }
-    }
-
-    files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(Json(VersionFilesResponse { files }))
 }
 
@@ -435,28 +422,38 @@ pub struct FileContentQuery {
     pub path: String,
 }
 
+/// 单点校验并定位可外部读取的版本内文件（复用 file_ops，拦截穿越/内部文件/大小写/symlink 绕过）
+fn resolve_readable_version_file(
+    ws_path: &Path,
+    index: &WorkspaceIndex,
+    version_ref: &str,
+    raw_path: &str,
+) -> Result<(PathBuf, PathBuf), VcsError> {
+    let (_, version_dir) = IndexManager::resolve_version_entry(ws_path, index, version_ref)?;
+    let (clean_rel, target_file) = file_ops::resolve_readable_file(&version_dir, raw_path, true)?;
+    if !target_file.is_file() {
+        return Err(VcsError::FileNotFound(format!("{:?}", target_file)));
+    }
+    Ok((clean_rel, target_file))
+}
+
 pub async fn get_version_file_content(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<String>,
     Query(query): Query<FileContentQuery>,
 ) -> Result<Json<FileContentResponse>, VcsError> {
     let (ws_path, index) = load_active(&state)?;
-    let (_, version_dir) = resolve_version_entry(&ws_path, &index, &id)?;
-    let target_file = file_ops::resolve_safe_child(&version_dir, &query.path)?;
-
-    if !target_file.is_file() {
-        return Err(VcsError::FileNotFound(format!("{:?}", target_file)));
-    }
+    let (clean_rel, target_file) =
+        resolve_readable_version_file(&ws_path, &index, &id, &query.path)?;
 
     let size = fs::metadata(&target_file)?.len();
-    if size > MAX_TEXT_CONTENT_SIZE {
+    if size > file_ops::MAX_TEXT_FILE_SIZE {
         return Err(VcsError::InvalidOperation(format!(
             "文件超出 {}MB 文本读取上限，请使用 Raw 流式端点访问",
-            MAX_TEXT_CONTENT_SIZE / (1024 * 1024)
+            file_ops::MAX_TEXT_FILE_SIZE / (1024 * 1024)
         )));
     }
 
-    let clean_rel = file_ops::sanitize_relative_path(&query.path)?;
     let mime_type = mime_guess::from_path(&target_file)
         .first_or_text_plain()
         .to_string();
@@ -468,7 +465,7 @@ pub async fn get_version_file_content(
     })?;
 
     Ok(Json(FileContentResponse {
-        path: clean_rel.to_string_lossy().replace('\\', "/"),
+        path: file_ops::normalize_path_str(&clean_rel),
         content,
         mime_type,
     }))
@@ -481,12 +478,7 @@ pub async fn stream_version_file_raw(
     req: Request,
 ) -> Result<Response, VcsError> {
     let (ws_path, index) = load_active(&state)?;
-    let (_, version_dir) = resolve_version_entry(&ws_path, &index, &id)?;
-    let target_file = file_ops::resolve_safe_child(&version_dir, &query.path)?;
-
-    if !target_file.is_file() {
-        return Err(VcsError::FileNotFound(format!("{:?}", target_file)));
-    }
+    let (_, target_file) = resolve_readable_version_file(&ws_path, &index, &id, &query.path)?;
 
     let mime_type = mime_guess::from_path(&target_file)
         .first_or_octet_stream()
@@ -499,26 +491,42 @@ pub async fn stream_version_file_raw(
         .map_err(|e| VcsError::IoError(format!("流式读取文件失败: {}", e)))?
         .into_response();
 
+    let is_success = res.status().is_success();
     let headers = res.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_str(&mime_type)
-            .unwrap_or(HeaderValue::from_static("application/octet-stream")),
-    );
+    if is_success {
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_str(&mime_type)
+                .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+        );
+    }
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    // 禁止外链跳转时通过 Referer 泄露 URL 中的 ?token= 参数
     headers.insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
-    // 针对 HTML / SVG 产物强制封锁外连与表单提交，防止沙箱内脚本访问本地未鉴权 API
-    if mime_type.starts_with("text/html") || mime_type.starts_with("image/svg+xml") {
+    // 针对 HTML / XHTML / XML / SVG / *+xml 施加单一严格沙箱 CSP（无 URL Token + HttpOnly Cookie）
+    let mime_base = mime_type
+        .split(';')
+        .next()
+        .unwrap_or(&mime_type)
+        .trim()
+        .to_ascii_lowercase();
+    if mime_base == "text/html"
+        || mime_base == "application/xhtml+xml"
+        || mime_base == "text/xml"
+        || mime_base == "application/xml"
+        || mime_base == "image/svg+xml"
+        || mime_base.ends_with("+xml")
+    {
         headers.insert(
             header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static("connect-src 'none'; form-action 'none'; base-uri 'none'"),
+            HeaderValue::from_static(
+                "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'",
+            ),
         );
     }
 
@@ -532,12 +540,8 @@ pub async fn lock_version_endpoint(
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<serde_json::Value>, VcsError> {
     let ws_path = active_ws(&state)?;
-    let ver_id = state.ws_mgr.index_manager.with_workspace_lock(&ws_path, || {
-        let index = state.ws_mgr.index_manager.read_index(&ws_path)?;
-        let (ver_id, strategy_dir) = resolve_version_entry(&ws_path, &index, &id)?;
-        lock_manager::lock_version(&strategy_dir)?;
-        Ok(ver_id)
-    })?;
+    let ver_id =
+        lock_manager::set_lock_by_ref(&ws_path, &state.ws_mgr.index_manager, &id, true)?;
     Ok(Json(json!({ "success": true, "version_id": ver_id, "is_locked": true })))
 }
 
@@ -546,12 +550,8 @@ pub async fn unlock_version_endpoint(
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<serde_json::Value>, VcsError> {
     let ws_path = active_ws(&state)?;
-    let ver_id = state.ws_mgr.index_manager.with_workspace_lock(&ws_path, || {
-        let index = state.ws_mgr.index_manager.read_index(&ws_path)?;
-        let (ver_id, strategy_dir) = resolve_version_entry(&ws_path, &index, &id)?;
-        lock_manager::unlock_version(&strategy_dir)?;
-        Ok(ver_id)
-    })?;
+    let ver_id =
+        lock_manager::set_lock_by_ref(&ws_path, &state.ws_mgr.index_manager, &id, false)?;
     Ok(Json(json!({ "success": true, "version_id": ver_id, "is_locked": false })))
 }
 
@@ -572,7 +572,10 @@ pub async fn list_trash_endpoint(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<TrashListResponse>, VcsError> {
     let ws_path = active_ws(&state)?;
-    let items = TrashManager::list_trash(&ws_path)?;
+    let items = state
+        .ws_mgr
+        .index_manager
+        .with_workspace_lock(&ws_path, || TrashManager::list_trash(&ws_path))?;
     Ok(Json(TrashListResponse { items }))
 }
 
@@ -589,7 +592,10 @@ pub async fn purge_trash_endpoint(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, VcsError> {
     let ws_path = active_ws(&state)?;
-    TrashManager::purge_trash(&ws_path)?;
+    state
+        .ws_mgr
+        .index_manager
+        .with_workspace_lock(&ws_path, || TrashManager::purge_trash(&ws_path))?;
     ok_json()
 }
 
@@ -606,13 +612,7 @@ pub async fn update_global_config_endpoint(
     State(_state): State<Arc<AppState>>,
     Json(payload): Json<UpdateGlobalConfigRequest>,
 ) -> Result<Json<serde_json::Value>, VcsError> {
-    let mut cfg = WorkspaceManager::load_global_config()?;
-
-    if let Some(port) = payload.server_port {
-        cfg.server_port = port;
-    }
-
-    WorkspaceManager::save_global_config(&cfg)?;
+    WorkspaceManager::update_global_config(payload.server_port)?;
     ok_json()
 }
 
@@ -638,11 +638,21 @@ pub async fn update_workspace_config_endpoint(
 ) -> Result<Json<serde_json::Value>, VcsError> {
     let ws_path = active_ws(&state)?;
 
-    if let Some(md) = &payload.metric_display {
+    let mut normalized_md = payload.metric_display;
+    if let Some(md) = normalized_md.as_mut() {
         let source = md.source_file.trim();
-        if !source.is_empty() {
-            file_ops::sanitize_relative_path(source)?;
+        if source.is_empty() {
+            return Err(VcsError::InvalidOperation(
+                "指标文件路径 (source_file) 不能为空".to_string(),
+            ));
         }
+        let clean_source = file_ops::sanitize_relative_path(source)?;
+        if file_ops::should_skip_internal(&clean_source, true) {
+            return Err(VcsError::InvalidOperation(
+                "指标文件路径 (source_file) 不能指向内部保留文件".to_string(),
+            ));
+        }
+        md.source_file = source.to_string();
     }
 
     if let Some(name) = payload.workspace_name.as_deref() {
@@ -655,7 +665,7 @@ pub async fn update_workspace_config_endpoint(
         if let Some(name) = payload.workspace_name {
             index.workspace_name = name.trim().to_string();
         }
-        if let Some(md) = payload.metric_display {
+        if let Some(md) = normalized_md {
             index.metric_display = Some(md);
         }
         Ok(())

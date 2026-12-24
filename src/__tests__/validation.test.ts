@@ -22,17 +22,4 @@ describe('Version & Model Validation Tests', () => {
       );
     }
   });
-
-  it('should generate valid neutral code pairs with adjective and noun', async () => {
-    const { generateNeutralCode } = await import('../utils/generators');
-    for (let i = 0; i < 50; i++) {
-      const code = generateNeutralCode();
-      expect(code).toMatch(/^[a-z]+_[a-z]+$/);
-      expect(VERSION_NAME_REGEX.test(code)).toBe(true);
-      const parts = code.split('_');
-      expect(parts.length).toBe(2);
-      expect(parts[0].length).toBeGreaterThan(0);
-      expect(parts[1].length).toBeGreaterThan(0);
-    }
-  });
 });

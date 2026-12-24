@@ -8,9 +8,13 @@ export const EmptyState: React.FC = () => {
   const [inputPath, setInputPath] = useState('');
   const [isPickerOpen, setIsPickerOpen] = useState(false);
 
-  const handleOpen = (path: string) => {
+  const handleOpen = async (path: string) => {
     if (path.trim()) {
-      openWorkspace(path.trim());
+      try {
+        await openWorkspace(path.trim());
+      } catch {
+        // 错误已写入 store.error 并由全局提示栏展示
+      }
     }
   };
 

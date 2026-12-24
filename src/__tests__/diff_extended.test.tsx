@@ -20,16 +20,19 @@ describe('Diff Extended Coverage: ImageDiffView & SourceDiffView', () => {
     expect(screen.getByText(/仅支持 PNG、JPG、SVG、WebP 等图片及 HTML 产物/)).toBeInTheDocument();
   });
 
-  it('ImageDiffView renders sandboxed iframes without allow-same-origin for HTML artifacts', () => {
+  it('ImageDiffView renders sandboxed iframes without URL token for HTML artifacts', () => {
     render(<ImageDiffView baseVersion="v1" targetVersion="v2" filePath="out/summary.html" />);
-    const baseFrame = screen.getByTitle('Base HTML Artifact');
-    const targetFrame = screen.getByTitle('Target HTML Artifact');
+    const baseFrame = screen.getByTitle('基准 HTML Artifact');
+    const targetFrame = screen.getByTitle('目标 HTML Artifact');
     expect(baseFrame.tagName).toBe('IFRAME');
     expect(targetFrame.tagName).toBe('IFRAME');
     expect(baseFrame).toHaveAttribute('sandbox', 'allow-scripts');
     expect(targetFrame).toHaveAttribute('sandbox', 'allow-scripts');
-    expect(baseFrame).toHaveAttribute('src', expect.stringContaining('/versions/v1/files/raw?path=out%2Fsummary.html'));
-    expect(targetFrame).toHaveAttribute('src', expect.stringContaining('/versions/v2/files/raw?path=out%2Fsummary.html'));
+    expect(baseFrame).toHaveAttribute('referrerpolicy', 'no-referrer');
+    expect(baseFrame).toHaveAttribute('src', '/api/v1/versions/v1/files/raw?path=out%2Fsummary.html');
+    expect(targetFrame).toHaveAttribute('src', '/api/v1/versions/v2/files/raw?path=out%2Fsummary.html');
+    expect(baseFrame.getAttribute('src')).not.toContain('token=');
+    expect(targetFrame.getAttribute('src')).not.toContain('token=');
   });
 
   it('ImageDiffView shows placeholder instead of 404 iframe when HTML file is added', async () => {
@@ -45,8 +48,8 @@ describe('Diff Extended Coverage: ImageDiffView & SourceDiffView', () => {
     });
     render(<ImageDiffView baseVersion="v1" targetVersion="v2" filePath="out/new.html" />);
     expect(screen.getByText('基准版本无此文件')).toBeInTheDocument();
-    expect(screen.queryByTitle('Base HTML Artifact')).not.toBeInTheDocument();
-    expect(screen.getByTitle('Target HTML Artifact')).toBeInTheDocument();
+    expect(screen.queryByTitle('基准 HTML Artifact')).not.toBeInTheDocument();
+    expect(screen.getByTitle('目标 HTML Artifact')).toBeInTheDocument();
     useWorkspaceStore.setState({ diffData: null });
   });
 

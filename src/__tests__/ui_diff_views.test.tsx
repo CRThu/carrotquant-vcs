@@ -135,4 +135,88 @@ describe('UI: DiffWindow & Views', () => {
     expect(screen.getByText('+5.0000')).toBeInTheDocument();
     expect(screen.getByText('-8.0000')).toBeInTheDocument();
   });
+
+  it('TableDiffView shows explicit parse notice for non-object scalar YAML/text and binary files', () => {
+    const { rerender } = render(
+      <TableDiffView
+        filename="notes.yaml"
+        baseContent="plain text"
+        targetContent="other text"
+      />
+    );
+    expect(screen.getByText(/非 YAML \/ JSON 对象结构/)).toBeInTheDocument();
+
+    rerender(
+      <TableDiffView
+        filename="chart.png"
+        baseContent="[ 二进制文件，暂不支持直接文本比对 ]"
+        targetContent="[ 二进制文件，暂不支持直接文本比对 ]"
+        isBinary
+      />
+    );
+    expect(screen.getByText(/二进制文件不支持参数表格对比/)).toBeInTheDocument();
+  });
+
+  it('TableDiffView handles cyclic YAML objects/arrays safely without crashing and preserves shared anchors', () => {
+    const { rerender } = render(
+      <TableDiffView
+        filename="cyclic.yaml"
+        baseContent={'a: &a\n  b: *a\n'}
+        targetContent={'a: 1\n'}
+      />
+    );
+    expect(screen.getByText(/参数文件包含循环引用或无法展开的结构/)).toBeInTheDocument();
+
+    rerender(
+      <TableDiffView
+        filename="cyclic_arr.yaml"
+        baseContent={'items: &arr\n  - *arr\n'}
+        targetContent={'items: []\n'}
+      />
+    );
+    expect(screen.getByText('items')).toBeInTheDocument();
+    expect(screen.getByText('变更')).toBeInTheDocument();
+
+    // 非循环共享锚点仍应正常展开比对（含数组内复用锚点，不得误判为 [Circular]）
+    rerender(
+      <TableDiffView
+        filename="shared.yaml"
+        baseContent={'base: &d\n  k: 1\nprod: *d\nitems: [*d, *d]\n'}
+        targetContent={'base: &d\n  k: 1\nprod: *d\nitems:\n  - k: 1\n  - k: 1\n'}
+      />
+    );
+    expect(screen.getByText('base.k')).toBeInTheDocument();
+    expect(screen.getByText('prod.k')).toBeInTheDocument();
+    expect(screen.getByText('items')).toBeInTheDocument();
+    expect(screen.queryByText(/Circular/)).not.toBeInTheDocument();
+    expect(screen.queryByText('变更')).not.toBeInTheDocument();
+  });
+
+  it('DiffWindow hides unchanged files by default and toggles them with 显示全部 / 仅看变更', () => {
+    useWorkspaceStore.setState({
+      diffData: {
+        ...mockDiffData,
+        changed_files: [
+          ...mockDiffData.changed_files,
+          {
+            path: 'docs/unchanged.md',
+            status: 'unchanged',
+            is_binary: false,
+            base_size: 40,
+            target_size: 40,
+          },
+        ],
+      },
+    });
+    render(<DiffWindow />);
+    expect(screen.getByText('变更文件 (3)')).toBeInTheDocument();
+    expect(screen.queryByText('docs/unchanged.md')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '显示全部 (+1)' }));
+    expect(screen.getByText('全部文件 (4)')).toBeInTheDocument();
+    expect(screen.getByText('docs/unchanged.md')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '仅看变更' }));
+    expect(screen.queryByText('docs/unchanged.md')).not.toBeInTheDocument();
+  });
 });

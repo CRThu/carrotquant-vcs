@@ -4,7 +4,6 @@ pub mod core;
 pub mod errors;
 pub mod models;
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing::info;
 
@@ -23,15 +22,20 @@ pub fn generate_api_token() -> Result<String, getrandom::Error> {
     Ok(out)
 }
 
-/// 启动 Axum RESTful 后端服务
-pub async fn start_server(
+/// 归一化 API Token（去除首尾空白，空串视为未设置，供 main 与 lib 共享）
+pub fn normalize_token(raw: Option<String>) -> Option<String> {
+    raw.map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
+/// 基于已绑定 TcpListener 启动 Axum RESTful 后端服务（供 GUI 同步探测端口后复用）
+pub async fn serve_with_listener(
     ws_mgr: Arc<WorkspaceManager>,
-    addr: SocketAddr,
+    listener: tokio::net::TcpListener,
     api_token: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let normalized_token = api_token
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty());
+    let local_addr = listener.local_addr()?;
+    let normalized_token = normalize_token(api_token);
 
     let app_state = Arc::new(AppState {
         ws_mgr,
@@ -39,9 +43,8 @@ pub async fn start_server(
     });
     let app = create_router(app_state);
 
-    info!("CarrotQuant VCS REST Server listening on http://{}", addr);
+    info!("CarrotQuant VCS REST Server listening on http://{}", local_addr);
 
-    let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app).await?;
     Ok(())
 }

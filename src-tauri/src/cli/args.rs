@@ -13,9 +13,6 @@ pub struct Cli {
     #[arg(short = 'C', long, global = true, help = "指定策略工作区根目录路径 (默认自动逐级向上追溯)")]
     pub workspace: Option<PathBuf>,
 
-    #[arg(long, global = true, help = "以标准 JSON 格式输出结果")]
-    pub json: bool,
-
     #[command(subcommand)]
     pub command: Option<Commands>,
 }
@@ -27,8 +24,11 @@ pub enum Commands {
         #[arg(short, long, value_name = "IP:PORT", help = "监听地址与端口 (默认 127.0.0.1:<server_port>，如 0.0.0.0:28888)")]
         bind: Option<SocketAddr>,
 
-        #[arg(long, help = "可选 API 鉴权 Token (也可通过 CQVCS_API_TOKEN 环境变量配置)")]
+        #[arg(long, help = "API 鉴权 Token (也可通过 CQVCS_API_TOKEN 环境变量配置；未配置时须显式传 --insecure)")]
         token: Option<String>,
+
+        #[arg(long, help = "显式允许无 Token 启动（仅限可信环境）")]
+        insecure: bool,
     },
 
     /// 初始化新的策略工作区
@@ -49,24 +49,39 @@ pub enum Commands {
         target_version: Option<String>,
     },
 
-    /// 提交并创建新策略版本 (推进分支指针)
+    /// 从父版本原子克隆派生新策略目录并推进分支指针（非快照当前改动；-m/-F 写入索引 summary）
     Commit {
-        #[arg(short = 'm', long, help = "版本提交说明 / 变更信息", required = true)]
-        message: String,
+        #[arg(
+            short = 'm',
+            long,
+            required_unless_present = "message_file",
+            conflicts_with = "message_file",
+            help = "版本提交说明 / 变更信息"
+        )]
+        message: Option<String>,
 
-        #[arg(short = 'n', long, help = "策略物理文件夹名称 (可选，默认自动递增命名)")]
+        #[arg(
+            short = 'F',
+            long,
+            value_name = "PATH",
+            conflicts_with = "message",
+            help = "从文件读取提交说明 (传 '-' 从 stdin 读取)"
+        )]
+        message_file: Option<PathBuf>,
+
+        #[arg(short = 'n', long, help = "策略物理文件夹名称 (可选，默认生成无数字随机英文名)")]
         name: Option<String>,
 
         #[arg(short = 't', long, help = "策略版本标题 (可选)")]
         title: Option<String>,
 
-        #[arg(long, help = "指定父版本引用 (默认从当前活跃版本派生)")]
+        #[arg(long, conflicts_with = "empty", help = "指定父版本引用 (默认从当前活跃版本派生)")]
         from: Option<String>,
 
         #[arg(short = 'b', long, help = "指定提交所属分支 (默认当前活跃分支)")]
         branch: Option<String>,
 
-        #[arg(long, help = "创建空目录版本 (不克隆父版本文件)")]
+        #[arg(long, conflicts_with = "from", help = "创建空目录版本 (不克隆父版本文件)")]
         empty: bool,
 
         #[arg(long, help = "乐观并发校验：要求当前 HEAD 匹配指定引用")]
@@ -84,8 +99,17 @@ pub enum Commands {
         #[arg(short = 't', long, help = "新的版本标题")]
         title: Option<String>,
 
-        #[arg(short = 'm', long, help = "新的变更说明 summary")]
+        #[arg(short = 'm', long, conflicts_with = "message_file", help = "新的变更说明 summary")]
         summary: Option<String>,
+
+        #[arg(
+            short = 'F',
+            long,
+            value_name = "PATH",
+            conflicts_with = "summary",
+            help = "从文件读取变更说明 summary (传 '-' 从 stdin 读取)"
+        )]
+        message_file: Option<PathBuf>,
     },
 
     /// 安全删除版本至回收站 (.trash/) 并自动桥接下游血统
@@ -111,13 +135,28 @@ pub enum Commands {
 
     /// 分支管理 (列出、创建、删除、重命名)
     Branch {
-        #[arg(help = "新分支名称 (省略时列出所有分支)")]
+        #[arg(conflicts_with_all = ["delete", "rename"], help = "新分支名称 (省略时列出所有分支)")]
         name: Option<String>,
 
-        #[arg(short = 'd', long, help = "删除指定分支")]
+        #[arg(
+            value_name = "START_REF",
+            requires = "name",
+            conflicts_with_all = ["delete", "rename"],
+            help = "新分支起点引用 (可选，默认当前活跃版本)"
+        )]
+        start_ref: Option<String>,
+
+        #[arg(short = 'd', long, conflicts_with_all = ["name", "rename"], help = "删除指定分支")]
         delete: Option<String>,
 
-        #[arg(short = 'm', long, num_args = 2, value_names = ["OLD", "NEW"], help = "重命名分支")]
+        #[arg(
+            short = 'm',
+            long,
+            num_args = 2,
+            value_names = ["OLD", "NEW"],
+            conflicts_with_all = ["name", "delete"],
+            help = "重命名分支"
+        )]
         rename: Option<Vec<String>>,
     },
 
@@ -126,10 +165,25 @@ pub enum Commands {
         #[arg(help = "要合并的目标分支或版本引用", required = true)]
         target: String,
 
-        #[arg(short = 'm', long, help = "合并提交说明", required = true)]
-        message: String,
+        #[arg(
+            short = 'm',
+            long,
+            required_unless_present = "message_file",
+            conflicts_with = "message_file",
+            help = "合并提交说明"
+        )]
+        message: Option<String>,
 
-        #[arg(short = 'n', long, help = "合并后新策略物理文件夹名称")]
+        #[arg(
+            short = 'F',
+            long,
+            value_name = "PATH",
+            conflicts_with = "message",
+            help = "从文件读取合并说明 (传 '-' 从 stdin 读取)"
+        )]
+        message_file: Option<PathBuf>,
+
+        #[arg(short = 'n', long, help = "合并后新策略物理文件夹名称 (可选，默认生成无数字随机英文名)")]
         name: Option<String>,
 
         #[arg(long, help = "指定代码底座来源的父版本引用 (默认当前活跃版本)")]
@@ -150,16 +204,16 @@ pub enum Commands {
         #[arg(help = "目标版本引用 (如 v2, production)")]
         target: String,
 
-        #[arg(short = 'p', long, help = "比对指定相对文件路径")]
+        #[arg(short = 'p', long, conflicts_with_all = ["stat", "name_only"], help = "比对指定相对文件路径")]
         path: Option<String>,
 
-        #[arg(long, help = "仅输出文件增删改统计摘要")]
+        #[arg(long, conflicts_with_all = ["path", "name_only"], help = "仅输出文件增删改统计摘要")]
         stat: bool,
 
-        #[arg(long, help = "过滤掉未变化的 (unchanged) 文件")]
-        changed_only: bool,
+        #[arg(short = 'a', long, conflicts_with = "path", help = "同时包含未变化的 (unchanged) 文件")]
+        all: bool,
 
-        #[arg(long, help = "仅输出变动文件路径列表")]
+        #[arg(long, conflicts_with_all = ["path", "stat"], help = "仅输出变动文件路径列表")]
         name_only: bool,
 
         #[arg(short = 'U', long, default_value_t = 3, help = "统一 Diff 上下文行数")]
@@ -170,6 +224,9 @@ pub enum Commands {
     Log {
         #[arg(short = 'n', long, help = "限制输出的最大记录条数")]
         limit: Option<usize>,
+
+        #[arg(short = 'b', long, help = "仅显示指定分支的版本")]
+        branch: Option<String>,
 
         #[arg(long, help = "单行紧凑模式")]
         oneline: bool,
@@ -183,16 +240,16 @@ pub enum Commands {
 
     /// 业务标签管理 (列出、创建、删除)
     Tag {
-        #[arg(help = "标签名称 (省略时列出所有标签)")]
+        #[arg(conflicts_with = "delete", help = "标签名称 (省略时列出所有标签)")]
         name: Option<String>,
 
-        #[arg(value_name = "REF", help = "目标版本引用 (默认为 HEAD)")]
+        #[arg(value_name = "REF", requires = "name", conflicts_with = "delete", help = "目标版本引用 (默认为 HEAD)")]
         target_version: Option<String>,
 
-        #[arg(short = 'd', long, help = "删除指定标签")]
+        #[arg(short = 'd', long, conflicts_with_all = ["name", "target_version", "force"], help = "删除指定标签")]
         delete: Option<String>,
 
-        #[arg(short = 'f', long, help = "强制覆盖已存在的同名标签")]
+        #[arg(short = 'f', long, conflicts_with = "delete", help = "强制覆盖已存在的同名标签")]
         force: bool,
     },
 
@@ -225,5 +282,8 @@ pub enum TrashCommands {
         version_id: String,
     },
     /// 彻底清空回收站
-    Purge,
+    Purge {
+        #[arg(short = 'y', long, help = "确认永久清空回收站")]
+        yes: bool,
+    },
 }

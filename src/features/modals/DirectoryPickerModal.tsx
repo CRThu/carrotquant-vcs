@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Folder,
   FolderOpen,
@@ -12,6 +12,7 @@ import {
 import * as api from '../../api/client';
 import { DirEntryItem } from '../../types';
 import { ModalShell } from './ModalShell';
+import { useEscapeCapture } from '../../hooks/useEscapeCapture';
 
 interface DirectoryPickerModalProps {
   isOpen: boolean;
@@ -34,22 +35,42 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedEntry, setSelectedEntry] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   const loadDirectory = useCallback(async (targetPath?: string) => {
+    const reqSeq = ++requestSeqRef.current;
     setIsLoading(true);
     setError(null);
     setSelectedEntry(null);
     try {
       const data = await api.browseDirectories(targetPath);
+      if (reqSeq !== requestSeqRef.current) return;
       setCurrentPath(data.current_path);
       setParentPath(data.parent_path);
       setDrives(data.drives);
       setEntries(data.entries);
       setManualInput(data.current_path);
     } catch (err: any) {
+      if (reqSeq !== requestSeqRef.current) return;
       setError(api.extractErrorMessage(err) || '无法访问该目录');
+      // 传入无效初始路径时自动回退默认根目录，确保盘符与目录列表仍可用
+      if (targetPath) {
+        try {
+          const fallback = await api.browseDirectories(undefined);
+          if (reqSeq !== requestSeqRef.current) return;
+          setCurrentPath(fallback.current_path);
+          setParentPath(fallback.parent_path);
+          setDrives(fallback.drives);
+          setEntries(fallback.entries);
+          setManualInput(fallback.current_path);
+        } catch {
+          // 保留原始错误信息
+        }
+      }
     } finally {
-      setIsLoading(false);
+      if (reqSeq === requestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -59,10 +80,12 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
     }
   }, [isOpen, initialPath, loadDirectory]);
 
+  useEscapeCapture(isOpen, onClose);
+
   if (!isOpen) return null;
 
   const handleDriveClick = (drive: string) => {
-    loadDirectory(`${drive}\\`);
+    loadDirectory(drive.endsWith('/') ? drive : `${drive}\\`);
   };
 
   const handleGoUp = () => {
@@ -127,7 +150,7 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
             <button
               type="button"
               onClick={handleConfirm}
-              disabled={!currentPath && !selectedEntry}
+              disabled={isLoading || (!currentPath && !selectedEntry)}
               className="px-4 py-1.5 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:hover:bg-emerald-600 rounded-lg shadow-sm transition-colors flex items-center gap-1.5"
             >
               <Check size={14} />
@@ -201,24 +224,30 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
 
           {/* Breadcrumb links */}
           <div className="flex items-center gap-1 text-xs text-slate-400 overflow-x-auto py-0.5 scrollbar-thin">
-            {pathParts.map((part, index) => {
-              const reconstructed = pathParts.slice(0, index + 1).join('/') + (index === 0 && part.endsWith(':') ? '/' : '');
-              const isLast = index === pathParts.length - 1;
-              return (
-                <React.Fragment key={index}>
-                  {index > 0 && <ChevronRight size={12} className="text-slate-600 shrink-0" />}
-                  <button
-                    type="button"
-                    onClick={() => loadDirectory(reconstructed)}
-                    className={`hover:text-emerald-400 transition-colors truncate max-w-[140px] ${
-                      isLast ? 'text-slate-200 font-medium' : 'text-slate-400'
-                    }`}
-                  >
-                    {part}
-                  </button>
-                </React.Fragment>
-              );
-            })}
+            {(() => {
+              const isPosixRoot = normalizedPath.startsWith('/');
+              return pathParts.map((part, index) => {
+                const joined = pathParts.slice(0, index + 1).join('/');
+                const reconstructed = isPosixRoot
+                  ? `/${joined}`
+                  : joined + (index === 0 && part.endsWith(':') ? '/' : '');
+                const isLast = index === pathParts.length - 1;
+                return (
+                  <React.Fragment key={index}>
+                    {index > 0 && <ChevronRight size={12} className="text-slate-600 shrink-0" />}
+                    <button
+                      type="button"
+                      onClick={() => loadDirectory(reconstructed)}
+                      className={`hover:text-emerald-400 transition-colors truncate max-w-[140px] ${
+                        isLast ? 'text-slate-200 font-medium' : 'text-slate-400'
+                      }`}
+                    >
+                      {part}
+                    </button>
+                  </React.Fragment>
+                );
+              });
+            })()}
           </div>
         </div>
 

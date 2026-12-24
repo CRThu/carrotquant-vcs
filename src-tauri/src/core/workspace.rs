@@ -50,7 +50,7 @@ impl WorkspaceManager {
         Ok(config)
     }
 
-    /// 原子保存全局配置（临时文件写入后 rename）
+    /// 原子保存全局配置（复用 file_ops::write_file_atomic，失败清理临时文件）
     pub fn save_global_config(config: &GlobalConfig) -> Result<(), VcsError> {
         let config_path = Self::get_global_config_path();
         let parent = config_path
@@ -59,27 +59,41 @@ impl WorkspaceManager {
         fs::create_dir_all(parent)?;
 
         let yaml_str = serde_yaml::to_string(config)?;
-        let temp_name = format!(
-            ".config.yaml.tmp_{}_{}",
-            std::process::id(),
-            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
-        );
-        let temp_path = parent.join(temp_name);
-        fs::write(&temp_path, yaml_str)?;
-        if let Err(e) = fs::rename(&temp_path, &config_path) {
-            let _ = fs::remove_file(&temp_path);
-            return Err(VcsError::IoError(format!("原子更新全局配置失败: {}", e)));
+        file_ops::write_file_atomic(&config_path, &yaml_str)
+    }
+
+    /// 校验并更新全局配置（业务校验下沉 core）
+    pub fn update_global_config(server_port: Option<u16>) -> Result<(), VcsError> {
+        let mut cfg = Self::load_global_config()?;
+        if let Some(port) = server_port {
+            if port == 0 {
+                return Err(VcsError::InvalidOperation(
+                    "服务端口必须在 1..=65535 之间".to_string(),
+                ));
+            }
+            cfg.server_port = port;
         }
-        Ok(())
+        Self::save_global_config(&cfg)
+    }
+
+    /// 加载全局配置（失败时打印告警并回退默认值，供 main 与 gui 共享）
+    pub fn load_global_config_or_default() -> GlobalConfig {
+        match Self::load_global_config() {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                eprintln!("警告: 读取全局配置失败，回退默认配置: {}", e);
+                GlobalConfig::default()
+            }
+        }
     }
 
     /// 记录最近打开的工作区
     pub fn add_recent_workspace(path_str: &str) -> Result<(), VcsError> {
         let mut config = Self::load_global_config()?;
-        let normalized = path_str.replace('\\', "/");
+        let normalized = file_ops::normalize_path_str(Path::new(path_str));
         config
             .recent_workspaces
-            .retain(|p| p.replace('\\', "/") != normalized);
+            .retain(|p| file_ops::normalize_path_str(Path::new(p)) != normalized);
         config.recent_workspaces.insert(0, normalized);
         if config.recent_workspaces.len() > 10 {
             config.recent_workspaces.truncate(10);
@@ -95,10 +109,10 @@ impl WorkspaceManager {
     ) -> Result<Vec<String>, VcsError> {
         let mut config = Self::load_global_config()?;
         if let Some(target) = path_opt {
-            let normalized_target = target.replace('\\', "/");
+            let normalized_target = file_ops::normalize_path_str(Path::new(target));
             config
                 .recent_workspaces
-                .retain(|p| p.replace('\\', "/") != normalized_target);
+                .retain(|p| file_ops::normalize_path_str(Path::new(p)) != normalized_target);
         } else if clean_invalid {
             config.recent_workspaces.retain(|p| {
                 let path = PathBuf::from(p);
@@ -149,24 +163,62 @@ impl WorkspaceManager {
         Ok(index)
     }
 
-    /// 切换/打开指定物理工作区（不存在 cqvcs.yaml 时初始化）
+    /// 切换/打开指定物理工作区（拒绝空/相对路径；不存在 cqvcs.yaml 时幂等初始化）
     pub fn open_workspace(&self, path: &Path) -> Result<WorkspaceOverview, VcsError> {
-        fs::create_dir_all(path)?;
-
-        let index_file = path.join(INDEX_FILENAME);
-        if !index_file.is_file() {
-            Self::init_workspace_dir(&self.index_manager, path, None)?;
+        let raw_str = path.to_string_lossy();
+        let trimmed = raw_str.trim();
+        let clean_path = Path::new(trimmed);
+        if trimmed.is_empty() || !clean_path.is_absolute() {
+            return Err(VcsError::InvalidOperation(
+                "工作区路径必须为非空绝对路径".to_string(),
+            ));
         }
 
-        let path_buf = path.to_path_buf();
-        let path_str = path_buf.to_string_lossy().replace('\\', "/");
+        fs::create_dir_all(clean_path)?;
+
+        let index_file = clean_path.join(INDEX_FILENAME);
+        if index_file.exists() && !index_file.is_file() {
+            return Err(VcsError::InvalidOperation(format!(
+                "工作区索引路径 {:?} 不是普通文件，无法打开",
+                index_file
+            )));
+        }
+        if !index_file.is_file() {
+            match Self::init_workspace_dir(&self.index_manager, clean_path, None) {
+                Ok(_) | Err(VcsError::AlreadyExists(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+
+        let path_buf = clean_path.to_path_buf();
+        let (index, dag) = self.index_manager.with_workspace_lock(&path_buf, || {
+            let index = self.index_manager.read_index(&path_buf)?;
+            let dag = DagEngine::build_dag_graph(&path_buf, &self.index_manager, &index)?;
+            Ok((index, dag))
+        })?;
+
+        let path_str = file_ops::normalize_path_str(&path_buf);
         let _ = Self::add_recent_workspace(&path_str);
+        let recent_workspaces = match Self::load_global_config() {
+            Ok(cfg) => cfg.recent_workspaces,
+            Err(e) => {
+                tracing::warn!("读取全局配置 recent_workspaces 失败，回退空列表: {}", e);
+                Vec::new()
+            }
+        };
 
         *self
             .current_workspace
             .write()
             .unwrap_or_else(|p| p.into_inner()) = Some(path_buf);
-        self.get_overview()
+
+        Ok(WorkspaceOverview {
+            active: true,
+            workspace_path: Some(path_str),
+            workspace: Some(index),
+            dag: Some(dag),
+            recent_workspaces,
+        })
     }
 
     /// 关闭当前工作区，重置为未激活状态并返回空态概览
@@ -180,7 +232,13 @@ impl WorkspaceManager {
 
     /// 获取当前工作区概览
     pub fn get_overview(&self) -> Result<WorkspaceOverview, VcsError> {
-        let config = Self::load_global_config()?;
+        let recent_workspaces = match Self::load_global_config() {
+            Ok(cfg) => cfg.recent_workspaces,
+            Err(e) => {
+                tracing::warn!("读取全局配置 recent_workspaces 失败，回退空列表: {}", e);
+                Vec::new()
+            }
+        };
         let ws_path = {
             let guard = self
                 .current_workspace
@@ -197,20 +255,23 @@ impl WorkspaceManager {
                     workspace_path: None,
                     workspace: None,
                     dag: None,
-                    recent_workspaces: config.recent_workspaces,
+                    recent_workspaces,
                 });
             }
         };
 
-        let index = self.index_manager.read_index(&ws_path)?;
-        let dag = DagEngine::build_dag_graph(&ws_path, &self.index_manager, &index)?;
+        let (index, dag) = self.index_manager.with_workspace_lock(&ws_path, || {
+            let index = self.index_manager.read_index(&ws_path)?;
+            let dag = DagEngine::build_dag_graph(&ws_path, &self.index_manager, &index)?;
+            Ok((index, dag))
+        })?;
 
         Ok(WorkspaceOverview {
             active: true,
-            workspace_path: Some(ws_path.to_string_lossy().replace('\\', "/")),
+            workspace_path: Some(file_ops::normalize_path_str(&ws_path)),
             workspace: Some(index),
             dag: Some(dag),
-            recent_workspaces: config.recent_workspaces,
+            recent_workspaces,
         })
     }
 
@@ -228,20 +289,51 @@ impl WorkspaceManager {
 
             let ignore_matcher = file_ops::load_vcsignore(ws_path);
 
-            // 1. 遍历工作区根目录，跳过隐藏目录及 .vcsignore 命中项
+            // 预收集已纳管版本的物理目录名，防止已纳管（含已锁定）目录被写入 .vcsignore 后误删
+            let tracked_names: HashSet<String> = index
+                .versions
+                .iter()
+                .map(|(id, meta)| file_ops::normalize_name_key(IndexManager::version_dir_name(id, meta)))
+                .collect();
+
+            // 1. 遍历工作区根目录：严禁跟随 symlink/Junction；跳过隐藏目录；仅对未纳管目录跳过 .vcsignore 命中项
             let mut dir_entries: Vec<(String, std::time::SystemTime)> = Vec::new();
+            let mut unreadable_existing_dirs = std::collections::HashSet::new();
             for entry in fs::read_dir(ws_path)? {
                 let entry = entry?;
-                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                    let dir_name = entry.file_name().to_string_lossy().to_string();
-                    if dir_name.starts_with('.')
-                        || file_ops::is_ignored(&ignore_matcher, Path::new(&dir_name), true)
+                let dir_name = entry.file_name().to_string_lossy().to_string();
+                let dir_key = file_ops::normalize_name_key(&dir_name);
+                let is_real_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                if !is_real_dir {
+                    continue;
+                }
+                let is_link = match file_ops::is_symlink_or_reparse(&entry.path()) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        if tracked_names.contains(&dir_key) {
+                            tracing::warn!(
+                                "reindex 无法读取已纳管目录 '{}' 属性，已跳过裁剪: {}",
+                                dir_name,
+                                e
+                            );
+                            unreadable_existing_dirs.insert(dir_key);
+                        }
+                        continue;
+                    }
+                };
+                if !is_link {
+                    if dir_name.starts_with('.') {
+                        continue;
+                    }
+                    let is_tracked = tracked_names.contains(&dir_key);
+                    if !is_tracked
+                        && file_ops::is_ignored(&ignore_matcher, Path::new(&dir_name), true)
                     {
                         continue;
                     }
 
                     scanned_count += 1;
-                    existing_physical_dirs.insert(dir_name.clone());
+                    existing_physical_dirs.insert(dir_key);
 
                     let mtime = entry
                         .metadata()
@@ -255,21 +347,39 @@ impl WorkspaceManager {
                 time_a.cmp(time_b).then_with(|| name_a.cmp(name_b))
             });
 
-            let mut cursor_head = index.active_version.clone();
+            let mut cursor_head = index
+                .active_version
+                .as_deref()
+                .filter(|v| index.versions.contains_key(*v))
+                .map(str::to_string);
             let mut newly_added_versions = Vec::new();
 
             for (dir_name, mtime) in dir_entries {
-                let matched_ver_id = index.versions.iter().find_map(|(id, meta)| {
-                    if (!meta.name.is_empty() && meta.name == dir_name) || *id == dir_name {
-                        Some(id.clone())
-                    } else {
-                        None
-                    }
-                });
+                let dir_key = file_ops::normalize_name_key(&dir_name);
+                // 优先按 meta.name 匹配（Windows 下忽略大小写）；仅在 meta.name 为空时回退匹配逻辑 ID
+                let matched_ver_id = index
+                    .versions
+                    .iter()
+                    .find_map(|(id, meta)| {
+                        if !meta.name.is_empty() && file_ops::normalize_name_key(&meta.name) == dir_key {
+                            Some(id.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .or_else(|| {
+                        index.versions.iter().find_map(|(id, meta)| {
+                            if meta.name.is_empty() && file_ops::normalize_name_key(id) == dir_key {
+                                Some(id.clone())
+                            } else {
+                                None
+                            }
+                        })
+                    });
 
                 if let Some(vid) = matched_ver_id {
                     if let Some(meta) = index.versions.get_mut(&vid) {
-                        if meta.name.is_empty() {
+                        if meta.name.is_empty() || meta.name != dir_name {
                             meta.name = dir_name.clone();
                             fixed_nodes += 1;
                         }
@@ -278,6 +388,12 @@ impl WorkspaceManager {
                         cursor_head = Some(vid);
                     }
                 } else {
+                    // 校验新目录名合法性，避免纳入非法名称后导致回收站无法还原
+                    if let Err(e) = file_ops::validate_version_name(&dir_name) {
+                        tracing::warn!("reindex 跳过非法目录名 '{}': {}", dir_name, e);
+                        continue;
+                    }
+
                     let next_id = index_manager.allocate_next_version_id(ws_path, &mut index);
                     let new_ver_id = format!("v{}", next_id);
 
@@ -308,17 +424,39 @@ impl WorkspaceManager {
                 }
             }
 
-            // 2. 清洗 cqvcs.yaml 中存在但物理文件夹已被删除的悬空节点
+            // 2. 清洗 cqvcs.yaml 中存在但物理文件夹已被删除的悬空节点（已纳管且读取属性失败的不误删）
             let mut broken_versions = Vec::new();
             for (ver_id, meta) in &index.versions {
                 let physical_name = IndexManager::version_dir_name(ver_id, meta);
-                if !existing_physical_dirs.contains(physical_name) {
+                let key = file_ops::normalize_name_key(physical_name);
+                if !existing_physical_dirs.contains(&key) && !unreadable_existing_dirs.contains(&key)
+                {
                     broken_versions.push(ver_id.clone());
                 }
             }
 
             for dead_ver in &broken_versions {
                 DagEngine::prune_version(&mut index, dead_ver);
+                fixed_nodes += 1;
+            }
+
+            // 2.1 清洗悬空 tags / branches / active_version（指向不存在版本 ID 的残余引用）
+            let tag_before = index.tags.len();
+            index.tags.retain(|_, ver| index.versions.contains_key(ver.as_str()));
+            fixed_nodes += tag_before.saturating_sub(index.tags.len());
+
+            let branch_before = index.branches.len();
+            index
+                .branches
+                .retain(|_, ver| ver.is_empty() || index.versions.contains_key(ver.as_str()));
+            fixed_nodes += branch_before.saturating_sub(index.branches.len());
+
+            if index
+                .active_version
+                .as_deref()
+                .is_some_and(|v| !index.versions.contains_key(v))
+            {
+                index.active_version = None;
                 fixed_nodes += 1;
             }
 

@@ -75,7 +75,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
     expect(screen.getByText('清除全库版本锁定')).toBeInTheDocument();
   });
 
-  it('triggers workspace switch and displays feedback message', async () => {
+  it('triggers workspace switch and updates workspace name', async () => {
     const openWorkspaceSpy = vi.fn().mockResolvedValue({
       workspace: { workspace_name: 'New_CTA_Portfolio' },
     });
@@ -87,7 +87,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
 
     await waitFor(() => {
       expect(openWorkspaceSpy).toHaveBeenCalledWith('D:/Quant_Strategies');
-      expect(screen.getByText(/已切换工作区/)).toBeInTheDocument();
+      expect(screen.getByDisplayValue('New_CTA_Portfolio')).toBeInTheDocument();
     });
   });
 

@@ -14,24 +14,56 @@ export interface DiffRow {
 }
 
 /**
- * 递归扁平化嵌套对象为 dot.separated.key
+ * 递归扁平化嵌套对象为 dot.separated.key（检测循环引用，同时允许共享非循环锚点）
  */
-export function flattenObject(obj: any, prefix = ''): Record<string, any> {
+export function flattenObject(
+  obj: any,
+  prefix = '',
+  seen: WeakSet<object> = new WeakSet()
+): Record<string, any> {
   const result: Record<string, any> = {};
   if (!obj || typeof obj !== 'object') {
     if (prefix) result[prefix] = obj;
     return result;
   }
 
-  for (const [k, v] of Object.entries(obj)) {
-    const keyPath = prefix ? `${prefix}.${k}` : k;
-    if (v && typeof v === 'object' && !Array.isArray(v)) {
-      Object.assign(result, flattenObject(v, keyPath));
-    } else {
-      result[keyPath] = v;
+  if (seen.has(obj)) {
+    throw new Error('检测到循环引用结构');
+  }
+  seen.add(obj);
+  try {
+    for (const [k, v] of Object.entries(obj)) {
+      const keyPath = prefix ? `${prefix}.${k}` : k;
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        Object.assign(result, flattenObject(v, keyPath, seen));
+      } else {
+        result[keyPath] = v;
+      }
     }
+  } finally {
+    seen.delete(obj);
   }
   return result;
+}
+
+/**
+ * 安全序列化（使用祖先栈区分真正环与数组内非循环共享 YAML 锚点）
+ */
+export function safeStringify(value: unknown): string {
+  const ancestors: object[] = [];
+  return JSON.stringify(value, function (_key, val) {
+    if (typeof val !== 'object' || val === null) {
+      return val;
+    }
+    while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) {
+      ancestors.pop();
+    }
+    if (ancestors.includes(val)) {
+      return '[Circular]';
+    }
+    ancestors.push(val);
+    return val;
+  });
 }
 
 /**
@@ -53,7 +85,7 @@ export function computeDiffRows(baseObj: any, targetObj: any): DiffRow[] {
       status = 'added';
     } else if (bVal !== undefined && tVal === undefined) {
       status = 'deleted';
-    } else if (JSON.stringify(bVal) !== JSON.stringify(tVal)) {
+    } else if (safeStringify(bVal) !== safeStringify(tVal)) {
       status = 'modified';
       if (typeof bVal === 'number' && typeof tVal === 'number') {
         const delta = tVal - bVal;

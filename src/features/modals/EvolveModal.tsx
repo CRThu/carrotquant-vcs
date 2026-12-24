@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { X, Plus, GitMerge, AlertCircle, Copy, FilePlus, Check } from 'lucide-react';
+import { X, Plus, GitMerge, AlertCircle, Copy, FilePlus, Check, RefreshCw } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import * as api from '../../api/client';
 import { validateVersionName } from '../../utils/validation';
+import { matchesVersionSearch } from '../../utils/versionUtils';
 import { ModalShell } from './ModalShell';
+import { useEscapeCapture } from '../../hooks/useEscapeCapture';
 
 export const EvolveModal: React.FC = () => {
   const {
@@ -25,32 +27,43 @@ export const EvolveModal: React.FC = () => {
   const [contentMode, setContentMode] = useState<'clone' | 'empty'>('clone');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isRollingName, setIsRollingName] = useState(false);
   const [parentSearch, setParentSearch] = useState('');
+  const nameTouchedRef = React.useRef(false);
+
+  useEscapeCapture(isEvolveModalOpen && isSubmitting, () => {});
 
   const nextId = overview?.workspace?.next_version_id || 1;
   const versionsList = Object.keys(overview?.workspace?.versions || {});
   const activeBranch = overview?.workspace?.active_branch || 'main';
 
-  // 过滤后的版本列表（支持搜索版本ID、分支、标题、描述）
-  const filteredVersions = versionsList.filter((verId) => {
-    if (!parentSearch.trim()) return true;
-    const q = parentSearch.toLowerCase();
-    const meta = overview?.workspace?.versions[verId];
-    return (
-      verId.toLowerCase().includes(q) ||
-      meta?.branch?.toLowerCase().includes(q) ||
-      meta?.title?.toLowerCase().includes(q) ||
-      meta?.summary?.toLowerCase().includes(q)
-    );
-  });
+  // 过滤后的版本列表（复用单点搜索谓词）
+  const filteredVersions = versionsList.filter((verId) =>
+    matchesVersionSearch(verId, overview?.workspace?.versions[verId], parentSearch)
+  );
 
   useEffect(() => {
     if (isEvolveModalOpen) {
+      setIsSubmitting(false);
       setError(null);
       setName('');
+      nameTouchedRef.current = false;
       setTitle('');
       setSummary('');
       setParentSearch('');
+
+      // 异步向后端拉取唯一的零数字随机策略名（用户若已手动输入则不覆盖）
+      let cancelled = false;
+      api
+        .getRandomVersionName?.()
+        ?.then((suggested) => {
+          if (!cancelled && !nameTouchedRef.current && suggested) {
+            setName(suggested);
+          }
+        })
+        .catch(() => {
+          // 留空时后端创建接口仍会自动生成随机唯一名称
+        });
 
       // 默认优先勾选当前选中卡片，其次为当前活动版本
       const initialParent =
@@ -76,6 +89,9 @@ export const EvolveModal: React.FC = () => {
 
       setNewBranchName('');
       setContentMode('clone');
+      return () => {
+        cancelled = true;
+      };
     }
     // 仅在弹窗打开瞬间初始化表单，避免后台 overview 刷新冲掉用户输入
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -113,12 +129,15 @@ export const EvolveModal: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setError(null);
 
-    const nameErr = validateVersionName(name, '策略名称');
-    if (nameErr) {
-      setError(nameErr);
-      return;
+    if (name.trim()) {
+      const nameErr = validateVersionName(name, '策略名称');
+      if (nameErr) {
+        setError(nameErr);
+        return;
+      }
     }
 
     if (!title.trim()) {
@@ -131,6 +150,7 @@ export const EvolveModal: React.FC = () => {
       return;
     }
 
+    const epoch = useWorkspaceStore.getState().sessionEpoch;
     setIsSubmitting(true);
     try {
       let newVer: any;
@@ -145,26 +165,32 @@ export const EvolveModal: React.FC = () => {
           summary: summary.trim(),
         });
       } else {
-        // 初始或单父派生模式
+        // 初始或单父派生模式（单父空目录仍保留父节点血统，避免非空分支回拨 400）
         newVer = await api.createVersion({
           name: name.trim(),
           branch: targetBranch,
-          parent: isRootMode || contentMode === 'empty' ? null : selectedParents[0],
+          parent: isRootMode ? null : selectedParents[0],
           is_empty: isRootMode || contentMode === 'empty',
           title: title.trim(),
           summary: summary.trim(),
         });
       }
 
+      if (epoch !== useWorkspaceStore.getState().sessionEpoch) return;
       setEvolveModalOpen(false);
       await loadOverview();
+      if (epoch !== useWorkspaceStore.getState().sessionEpoch) return;
       if (newVer?.id) {
         await selectVersion(newVer.id);
       }
     } catch (err: any) {
-      setError(api.extractErrorMessage(err));
+      if (epoch === useWorkspaceStore.getState().sessionEpoch) {
+        setError(api.extractErrorMessage(err));
+      }
     } finally {
-      setIsSubmitting(false);
+      if (epoch === useWorkspaceStore.getState().sessionEpoch) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -180,10 +206,32 @@ export const EvolveModal: React.FC = () => {
       }
       maxWidthClass="max-w-lg"
       heightClass="max-h-[90vh]"
-      onClose={() => setEvolveModalOpen(false)}
+      onClose={() => {
+        if (!isSubmitting) setEvolveModalOpen(false);
+      }}
+      footer={
+        <div className="flex items-center justify-end space-x-2 text-xs">
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={() => setEvolveModalOpen(false)}
+            className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-300 rounded font-medium transition-colors"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            form="evolve-version-form"
+            disabled={isSubmitting}
+            className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
+          >
+            {isSubmitting ? '正在创建...' : '创建版本'}
+          </button>
+        </div>
+      }
     >
       {/* 表单内容 */}
-        <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
+        <form id="evolve-version-form" onSubmit={handleSubmit} className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
           {error && (
             <div className="p-3 bg-rose-950/50 border border-rose-800 rounded-lg flex items-center space-x-2 text-rose-300">
               <AlertCircle className="w-4 h-4 flex-shrink-0" />
@@ -218,15 +266,45 @@ export const EvolveModal: React.FC = () => {
 
           {/* 策略名称 */}
           <div className="space-y-1">
-            <label className="text-slate-300 font-medium">策略名称</label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="策略名称"
-              className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-2.5 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
-              autoFocus
-            />
+            <div className="flex items-center justify-between">
+              <label className="text-slate-300 font-medium">策略名称</label>
+              <span className="text-[10px] text-slate-500">留空自动随机</span>
+            </div>
+            <div className="flex items-center space-x-1.5">
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => {
+                  nameTouchedRef.current = true;
+                  setName(e.target.value);
+                }}
+                placeholder="策略名称"
+                className="flex-1 bg-[#0b0f19] border border-slate-700/80 rounded px-2.5 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
+                autoFocus
+              />
+              <button
+                type="button"
+                disabled={isRollingName || isSubmitting}
+                onClick={async () => {
+                  setIsRollingName(true);
+                  try {
+                    const suggested = await api.getRandomVersionName();
+                    if (suggested) {
+                      nameTouchedRef.current = true;
+                      setName(suggested);
+                    }
+                  } catch (err: any) {
+                    setError(`生成随机名称失败: ${api.extractErrorMessage(err)}`);
+                  } finally {
+                    setIsRollingName(false);
+                  }
+                }}
+                title="换一个随机名称"
+                className="px-2 py-1.5 bg-[#0b0f19] border border-slate-700/80 hover:border-emerald-500/70 rounded text-slate-300 hover:text-emerald-300 disabled:opacity-50 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRollingName ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
           </div>
 
           {/* 父版本多选与搜索列表 */}
@@ -468,23 +546,6 @@ export const EvolveModal: React.FC = () => {
             />
           </div>
 
-          {/* 底部按钮 */}
-          <div className="pt-3 border-t border-[#1e293b] flex items-center justify-end space-x-2">
-            <button
-              type="button"
-              onClick={() => setEvolveModalOpen(false)}
-              className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded font-medium transition-colors"
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
-            >
-              {isSubmitting ? '正在创建...' : '创建版本'}
-            </button>
-          </div>
         </form>
     </ModalShell>
   );

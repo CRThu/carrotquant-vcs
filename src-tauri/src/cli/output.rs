@@ -1,33 +1,45 @@
 use serde_json::Value;
+use std::io::IsTerminal;
 use std::path::Path;
 
 use crate::core::file_ops;
 use crate::core::index_manager::IndexManager;
-use crate::errors::VcsError;
 use crate::models::VersionDetail;
 
-/// 规范化绝对路径字符串（移除 Windows \\?\ 前缀，统一斜杠）
+/// 按 no-color.org 规范：仅当 NO_COLOR 存在且非空时禁用 ANSI 着色
+fn no_color_set() -> bool {
+    std::env::var_os("NO_COLOR")
+        .map(|v| !v.is_empty())
+        .unwrap_or(false)
+}
+
+fn paint_if(text: &str, code: &str, is_tty: bool) -> String {
+    if is_tty && !no_color_set() {
+        format!("\x1b[{}m{}\x1b[0m", code, text)
+    } else {
+        text.to_string()
+    }
+}
+
+/// 按 stdout TTY 状态施加 ANSI 颜色
+pub(super) fn paint(text: &str, code: &str) -> String {
+    paint_if(text, code, std::io::stdout().is_terminal())
+}
+
+/// 按 stderr TTY 状态施加 ANSI 颜色
+pub(super) fn paint_err(text: &str, code: &str) -> String {
+    paint_if(text, code, std::io::stderr().is_terminal())
+}
+
+/// 规范化绝对路径字符串（复用 file_ops 单一实现）
 pub(super) fn normalize_abs_path(path: &Path) -> String {
-    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    file_ops::normalize_path_str(&resolved)
+    file_ops::normalize_abs_path(path)
 }
 
 /// 构造版本目录绝对路径
 pub(super) fn version_abs_path(ws_path: &Path, detail: &VersionDetail) -> String {
     let dir_name = IndexManager::version_dir_name(&detail.id, &detail.meta);
     normalize_abs_path(&ws_path.join(dir_name))
-}
-
-/// 将 VersionDetail 转为含 abs_path 的扁平 JSON 对象
-pub(super) fn version_detail_json(ws_path: &Path, detail: &VersionDetail) -> Result<Value, VcsError> {
-    let mut val = serde_json::to_value(detail)?;
-    if let Some(obj) = val.as_object_mut() {
-        obj.insert(
-            "abs_path".to_string(),
-            Value::String(version_abs_path(ws_path, detail)),
-        );
-    }
-    Ok(val)
 }
 
 /// 指标对象扁平化用于对比表列收集
@@ -47,23 +59,4 @@ pub(super) fn flatten_metrics(prefix: &str, val: &Value, out: &mut Vec<(String, 
         Value::String(s) => out.push((prefix.to_string(), s.clone())),
         other => out.push((prefix.to_string(), other.to_string())),
     }
-}
-
-/// 统一 JSON / 人类可读双轨输出（JSON 模式统一紧凑单行，便于管道与 Agent 解析）
-pub(super) fn emit<F: FnOnce()>(json_mode: bool, value: Value, print_text: F) {
-    if json_mode {
-        println!("{}", value);
-    } else {
-        print_text();
-    }
-}
-
-/// 统一输出 `{ "success": true, ... }` 或单行文本消息
-pub(super) fn emit_ok(json_mode: bool, extra: Value, message: &str) {
-    let mut obj = match extra {
-        Value::Object(m) => m,
-        _ => serde_json::Map::new(),
-    };
-    obj.insert("success".to_string(), Value::Bool(true));
-    emit(json_mode, Value::Object(obj), || println!("{}", message));
 }

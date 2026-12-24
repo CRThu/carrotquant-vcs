@@ -115,4 +115,36 @@ describe('UI: Unified Version Creation & Multi-Parent Merge (EvolveModal)', () =
     expect(screen.getByText(/初始版本（不继承前序代码）/)).toBeInTheDocument();
     expect(screen.getByText('初始版本')).toBeInTheDocument();
   });
+
+  it('resets isSubmitting when reopened after sessionEpoch changes mid-submit', async () => {
+    let resolveCreate!: (v: any) => void;
+    (api.createVersion as any).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveCreate = resolve; })
+    );
+
+    render(<EvolveModal />);
+
+    fireEvent.change(screen.getByPlaceholderText('策略名称'), { target: { value: 'epoch_test' } });
+    fireEvent.change(screen.getByPlaceholderText('策略标题'), { target: { value: 'Epoch Test' } });
+    const submitBtn = screen.getByRole('button', { name: '创建版本' });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(submitBtn).toBeDisabled();
+    });
+
+    // 模拟提交过程中切换工作区导致 sessionEpoch 递增，然后关闭并重开弹窗
+    const prevEpoch = useWorkspaceStore.getState().sessionEpoch;
+    useWorkspaceStore.setState({ sessionEpoch: prevEpoch + 1, isEvolveModalOpen: false });
+    resolveCreate({ id: 'v4' });
+
+    await waitFor(() => {
+      expect(useWorkspaceStore.getState().isEvolveModalOpen).toBe(false);
+    });
+
+    useWorkspaceStore.setState({ isEvolveModalOpen: true });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '创建版本' })).not.toBeDisabled();
+    });
+  });
 });

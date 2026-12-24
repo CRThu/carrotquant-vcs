@@ -159,7 +159,9 @@ describe('UI: DagCanvas & Layout Switcher', () => {
     expect(branchFilterBtn).toBeInTheDocument();
 
     fireEvent.click(branchFilterBtn);
-    expect(useWorkspaceStore.getState().searchQuery).toBe('feature/test');
+    // 分支标签改为本地精确 branch 过滤，不再污染全局 searchQuery
+    expect(useWorkspaceStore.getState().searchQuery).toBe('');
+    expect(branchFilterBtn.className).toContain('bg-emerald-500/20');
 
     // Test collapse toggle
     const collapseToggle = screen.getByTitle('折叠分支列表');

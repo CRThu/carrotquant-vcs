@@ -20,7 +20,17 @@ pub async fn browse_directories_endpoint(
 
     let target_path = match query.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(p) => {
-            let pb = PathBuf::from(p);
+            // 将裸 Windows 盘符（如 "D:"）归一化为 "D:\"，避免解析为该盘当前工作目录
+            let normalized = if cfg!(windows)
+                && p.len() == 2
+                && p.as_bytes()[0].is_ascii_alphabetic()
+                && p.as_bytes()[1] == b':'
+            {
+                format!("{}\\", p)
+            } else {
+                p.to_string()
+            };
+            let pb = PathBuf::from(&normalized);
             if !pb.is_dir() {
                 return Err(VcsError::FileNotFound(format!("目录不存在: {}", p)));
             }
@@ -28,17 +38,21 @@ pub async fn browse_directories_endpoint(
         }
         None => {
             if let Some(first_drive) = drives.first() {
-                PathBuf::from(format!("{}\\", first_drive))
+                if first_drive.ends_with('/') {
+                    PathBuf::from(first_drive)
+                } else {
+                    PathBuf::from(format!("{}\\", first_drive))
+                }
             } else {
                 dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
             }
         }
     };
 
+    let current_str = file_ops::normalize_abs_path(&target_path);
     let canonical_current = target_path
         .canonicalize()
         .unwrap_or_else(|_| target_path.clone());
-    let current_str = file_ops::normalize_path_str(&canonical_current);
     let parent_path = canonical_current.parent().map(file_ops::normalize_path_str);
 
     let dir_entries = fs::read_dir(&canonical_current)

@@ -29,8 +29,11 @@ pub struct MetricDisplayConfig {
     pub profiles: Option<IndexMap<String, Vec<MetricFieldConfig>>>,
 }
 
+/// 默认指标展示相对路径（单一事实来源）
+pub const DEFAULT_METRIC_SOURCE: &str = "artifacts/metrics.yaml";
+
 fn default_metric_source() -> String {
-    "artifacts/metrics.yaml".to_string()
+    DEFAULT_METRIC_SOURCE.to_string()
 }
 
 impl Default for MetricDisplayConfig {

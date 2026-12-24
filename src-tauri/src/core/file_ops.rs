@@ -1,10 +1,14 @@
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use tempfile::TempDir;
 use walkdir::{DirEntry, WalkDir};
 
 use crate::errors::VcsError;
+
+/// 文本读取 / Diff 大小上限（10MB，单一事实来源）
+pub const MAX_TEXT_FILE_SIZE: u64 = 10 * 1024 * 1024;
 
 /// 默认写入新建工作区 .vcsignore 的初始模板（运行时严格以 .vcsignore 文件内容为准）
 pub const DEFAULT_VCSIGNORE: &str = r#"# CarrotQuant VCS 忽略规则（支持完整 .gitignore 语法）
@@ -29,27 +33,190 @@ pub fn normalize_path_str(path: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// 规范化绝对路径字符串（canonicalize 失败时回退原路径）
+pub fn normalize_abs_path(path: &Path) -> String {
+    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    normalize_path_str(&resolved)
+}
+
+/// 生成统一时间戳字符串
+pub fn format_now() -> String {
+    chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+/// 判断路径是否为符号链接或 Windows NTFS Reparse Point / Junction（路径不存在返回 Ok(false)）
+pub fn is_symlink_or_reparse(path: &Path) -> Result<bool, VcsError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            #[cfg(windows)]
+            let is_reparse = {
+                use std::os::windows::fs::MetadataExt;
+                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+                meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            };
+            #[cfg(not(windows))]
+            let is_reparse = false;
+            Ok(meta.file_type().is_symlink() || is_reparse)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(VcsError::IoError(e.to_string())),
+    }
+}
+
+/// 若路径为符号链接或 Windows Junction 则显式拒绝，防止越界读写/删除
+pub fn reject_symlink_or_reparse(path: &Path, label: &str) -> Result<(), VcsError> {
+    if is_symlink_or_reparse(path)? {
+        return Err(VcsError::PathTraversal(format!(
+            "拒绝操作符号链接或联接路径 {}",
+            label
+        )));
+    }
+    Ok(())
+}
+
+/// 原子写入文本文件（复用 tempfile::NamedTempFile 于同目录创建并原子 persist，失败自动清理）
+pub fn write_file_atomic(target: &Path, content: &str) -> Result<(), VcsError> {
+    use std::io::Write;
+    let parent = target
+        .parent()
+        .ok_or_else(|| VcsError::IoError(format!("无法定位目标父目录: {:?}", target)))?;
+    let mut temp = tempfile::Builder::new()
+        .prefix(".tmp_")
+        .tempfile_in(parent)
+        .map_err(|e| VcsError::IoError(format!("创建临时文件失败: {}", e)))?;
+    temp.write_all(content.as_bytes())
+        .map_err(|e| VcsError::IoError(format!("写入临时文件失败: {}", e)))?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|e| VcsError::IoError(format!("刷盘临时文件失败: {}", e)))?;
+    temp.persist(target)
+        .map_err(|e| VcsError::IoError(format!("原子更新 {:?} 失败: {}", target, e.error)))?;
+    Ok(())
+}
+
+/// 80 个中立英文形容词（纯小写 ASCII，零数字、零领域偏见；两词组合 6,400 种，三词组合 512,000 种）
+const RANDOM_ADJECTIVES: [&str; 80] = [
+    "amber", "arctic", "azure", "bold", "brass", "bright", "brisk", "calm",
+    "cedar", "clear", "cobalt", "coral", "cosmic", "crisp", "crystal", "cyan",
+    "daring", "dawn", "deep", "dense", "drift", "dusk", "eager", "echo",
+    "emerald", "epic", "even", "faint", "fair", "fast", "fine", "firm",
+    "fleet", "flint", "frost", "gentle", "gilded", "glad", "golden", "grand",
+    "green", "harbor", "hazel", "hollow", "indigo", "iron", "ivory", "jade",
+    "keen", "light", "linden", "lucid", "lunar", "maple", "mellow", "mint",
+    "misty", "moss", "neat", "noble", "north", "ochre", "olive", "opal",
+    "outer", "pale", "pine", "plain", "prime", "pure", "quiet", "rapid",
+    "sage", "sharp", "silent", "silver", "solar", "steady", "swift", "vivid",
+];
+
+/// 80 个中立英文名词（纯小写 ASCII，零数字、零领域偏见）
+const RANDOM_NOUNS: [&str; 80] = [
+    "arch", "atlas", "bay", "beacon", "beam", "birch", "blade", "bloom",
+    "brook", "cairn", "canyon", "cape", "cedar", "cliff", "cloud", "clover",
+    "comet", "coral", "cove", "crag", "crest", "crown", "dawn", "delta",
+    "dune", "falcon", "fern", "fjord", "flame", "flora", "ford", "forge",
+    "frost", "gale", "glade", "glen", "grove", "harbor", "haven", "hawk",
+    "heath", "heron", "hill", "horizon", "island", "isle", "lake", "larch",
+    "lark", "leaf", "ledge", "meadow", "mesa", "mist", "moon", "moss",
+    "nova", "oasis", "orbit", "orchid", "peak", "pebble", "pine", "plain",
+    "plume", "pond", "prism", "quartz", "rain", "reef", "ridge", "river",
+    "rock", "sage", "shore", "spark", "spire", "star", "stone", "stream",
+];
+
+fn random_word<'a>(words: &'a [&'a str]) -> Result<&'a str, VcsError> {
+    let mut buf = [0u8; 4];
+    getrandom::fill(&mut buf)
+        .map_err(|e| VcsError::IoError(format!("OS CSPRNG 生成随机名称失败: {}", e)))?;
+    let idx = (u32::from_le_bytes(buf) as usize) % words.len();
+    Ok(words[idx])
+}
+
+/// 生成工作区内唯一的纯字母随机版本名（adj_noun 6,400 种；连续碰撞自动升为 adj_adj_noun 512,000 种，绝不拼接数字）
+pub fn generate_unique_version_name(
+    ws_path: &Path,
+    index: &crate::models::WorkspaceIndex,
+) -> Result<String, VcsError> {
+    let used: std::collections::HashSet<String> = index
+        .versions
+        .iter()
+        .flat_map(|(id, meta)| {
+            let mut keys = Vec::with_capacity(2);
+            keys.push(normalize_name_key(id));
+            if !meta.name.is_empty() {
+                keys.push(normalize_name_key(&meta.name));
+            }
+            keys
+        })
+        .collect();
+
+    let is_available = |name: &str| -> bool {
+        !used.contains(&normalize_name_key(name)) && !ws_path.join(name).exists()
+    };
+
+    for _ in 0..64 {
+        let candidate = format!(
+            "{}_{}",
+            random_word(&RANDOM_ADJECTIVES)?,
+            random_word(&RANDOM_NOUNS)?
+        );
+        if is_available(&candidate) {
+            return Ok(candidate);
+        }
+    }
+
+    for _ in 0..256 {
+        let a1 = random_word(&RANDOM_ADJECTIVES)?;
+        let a2 = random_word(&RANDOM_ADJECTIVES)?;
+        if a1 == a2 {
+            continue;
+        }
+        let candidate = format!("{}_{}_{}", a1, a2, random_word(&RANDOM_NOUNS)?);
+        if is_available(&candidate) {
+            return Ok(candidate);
+        }
+    }
+
+    Err(VcsError::InvalidOperation(
+        "无法生成不冲突的随机版本名，请显式指定策略名称".to_string(),
+    ))
+}
+
 /// 生成新建工作区的默认 .vcsignore 文件内容
 pub fn render_default_vcsignore() -> String {
     DEFAULT_VCSIGNORE.to_string()
 }
 
-/// 判断是否为 VCS 内部锁文件标记（不可通过 .vcsignore 覆盖）
+/// 判断是否为 VCS 内部锁文件标记（Windows 下忽略 ASCII 大小写，不可通过 .vcsignore 覆盖）
 pub fn is_lock_file_name(name: &str) -> bool {
-    name == ".lock"
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case(".lock")
+    } else {
+        name == ".lock"
+    }
 }
 
-/// 判断是否为 VCS 原子操作产生的内部临时文件或目录
+/// 判断是否为 VCS 原子操作产生的内部临时文件或目录（Windows 下忽略 ASCII 大小写）
 pub fn is_internal_temp_name(name: &str) -> bool {
-    name.starts_with(".tmp_") || name.starts_with(".cqvcs.yaml.tmp_")
+    let key = normalize_name_key(name);
+    key.starts_with(".tmp_") || key.starts_with(".cqvcs.yaml.tmp_")
 }
 
-/// 判断相对路径是否命中 VCS 内核硬排除规则
+/// 规范化版本目录名比较键（Windows 下忽略 ASCII 大小写，供 reindex 与 doctor 共享）
+pub fn normalize_name_key(name: &str) -> String {
+    if cfg!(windows) {
+        name.to_ascii_lowercase()
+    } else {
+        name.to_string()
+    }
+}
+
+/// 判断相对路径是否命中 VCS 内核硬排除规则（逐级检查每段组件，防御 .tmp_*/secret.py 绕过）
 pub fn should_skip_internal(rel_path: &Path, skip_lock: bool) -> bool {
-    let Some(name) = rel_path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
-    is_internal_temp_name(name) || (skip_lock && is_lock_file_name(name))
+    rel_path.components().any(|comp| {
+        let Some(name) = comp.as_os_str().to_str() else {
+            return false;
+        };
+        is_internal_temp_name(name) || (skip_lock && is_lock_file_name(name))
+    })
 }
 
 /// 校验版本目录名或逻辑版本名（仅允许 ASCII 字母、数字、下划线与短横线）
@@ -114,6 +281,14 @@ pub fn check_path_within(root: &Path, candidate: &Path) -> Result<PathBuf, VcsEr
         return Ok(canon_target);
     }
 
+    // 悬空 symlink/Junction 在 exists() 下返回 false，拒绝穿透以避免越界创建目标文件
+    if is_symlink_or_reparse(candidate)? {
+        return Err(VcsError::PathTraversal(format!(
+            "拒绝跟随悬空符号链接或联接路径: {:?}",
+            candidate
+        )));
+    }
+
     let mut ancestor = candidate.parent();
     while let Some(dir) = ancestor {
         if dir.exists() {
@@ -128,6 +303,13 @@ pub fn check_path_within(root: &Path, candidate: &Path) -> Result<PathBuf, VcsEr
             }
             break;
         }
+        // 祖先目录若为悬空 symlink/Junction，同样拒绝穿透
+        if is_symlink_or_reparse(dir)? {
+            return Err(VcsError::PathTraversal(format!(
+                "拒绝跟随悬空符号链接或联接祖先路径: {:?}",
+                dir
+            )));
+        }
         ancestor = dir.parent();
     }
 
@@ -140,6 +322,29 @@ pub fn resolve_safe_child(root: &Path, rel_path: &str) -> Result<PathBuf, VcsErr
     let candidate = root.join(&clean_rel);
     check_path_within(root, &candidate)?;
     Ok(candidate)
+}
+
+/// 单点校验可外部读取的文件路径：拦截路径穿越、词法与真实目标上的 .lock/.tmp_*（含大小写与 symlink 绕过）
+pub fn resolve_readable_file(
+    root: &Path,
+    raw_path: &str,
+    skip_lock: bool,
+) -> Result<(PathBuf, PathBuf), VcsError> {
+    let clean_rel = sanitize_relative_path(raw_path)?;
+    if should_skip_internal(&clean_rel, skip_lock) {
+        return Err(VcsError::FileNotFound(format!("内部文件不可访问: {}", raw_path)));
+    }
+    let candidate = root.join(&clean_rel);
+    let checked = check_path_within(root, &candidate)?;
+    if root.exists() && checked.exists() {
+        let canon_root = root.canonicalize().map_err(|e| VcsError::IoError(e.to_string()))?;
+        if let Ok(canon_rel) = checked.strip_prefix(&canon_root) {
+            if should_skip_internal(canon_rel, skip_lock) {
+                return Err(VcsError::FileNotFound(format!("内部文件不可访问: {}", raw_path)));
+            }
+        }
+    }
+    Ok((clean_rel, checked))
 }
 
 /// 读取工作区根目录的 .vcsignore 并返回解析错误提示（供 doctor 与 load_vcsignore 复用）
@@ -196,6 +401,10 @@ pub fn walk_version_entries<'a>(
             if should_skip_internal(rel, skip_lock) {
                 return false;
             }
+            // Windows NTFS Junction 的 file_type().is_symlink() 为 false，必须显式拦截 reparse point
+            if is_symlink_or_reparse(entry.path()).unwrap_or(true) {
+                return false;
+            }
             !is_ignored(matcher, rel, entry.file_type().is_dir())
         })
         .filter_map(move |res| match res {
@@ -217,6 +426,27 @@ pub fn create_empty_version_dir(version_dir: &Path) -> Result<(), VcsError> {
     Ok(())
 }
 
+/// 扫描版本目录并收集普通文件清单（规范化路径 -> (绝对路径, 字节数)）
+pub fn collect_dir_files(
+    dir: &Path,
+    matcher: &Gitignore,
+    skip_lock: bool,
+) -> Result<BTreeMap<String, (PathBuf, u64)>, VcsError> {
+    let mut files = BTreeMap::new();
+    for item in walk_version_entries(dir, matcher, skip_lock) {
+        let (entry, rel) = item?;
+        if entry.file_type().is_file() {
+            let norm_path = normalize_path_str(&rel);
+            let size = entry
+                .metadata()
+                .map_err(|e| VcsError::IoError(e.to_string()))?
+                .len();
+            files.insert(norm_path, (entry.path().to_path_buf(), size));
+        }
+    }
+    Ok(files)
+}
+
 /// 在指定父目录下创建唯一临时目录（Drop 自动清理残留，前缀命中 .tmp_ 硬排除规则）
 pub fn create_temp_dir_sibling(parent_dir: &Path, label: &str) -> Result<TempDir, VcsError> {
     tempfile::Builder::new()
@@ -225,14 +455,25 @@ pub fn create_temp_dir_sibling(parent_dir: &Path, label: &str) -> Result<TempDir
         .map_err(|e| VcsError::IoError(format!("创建临时目录失败: {}", e)))
 }
 
-/// 原子移动目录：优先 rename，跨卷失败时降级为克隆后删除源目录
-pub fn move_dir_atomic(src_dir: &Path, dst_dir: &Path) -> Result<(), VcsError> {
-    if fs::rename(src_dir, dst_dir).is_ok() {
-        return Ok(());
+/// 将就绪的临时目录原子提交到目标路径，失败时清理临时目录
+fn commit_temp_dir(temp_dir: TempDir, dst_dir: &Path) -> Result<(), VcsError> {
+    // persist_noclobber 不可跨目标覆盖，keep 后执行原子 rename 并在失败时回收
+    let temp_path = temp_dir.keep();
+    if let Err(e) = fs::rename(&temp_path, dst_dir) {
+        let _ = fs::remove_dir_all(&temp_path);
+        return Err(VcsError::IoError(format!("原子重命名目录失败: {}", e)));
     }
-    clone_version_dir(src_dir, dst_dir, &Gitignore::empty())?;
-    fs::remove_dir_all(src_dir)?;
     Ok(())
+}
+
+/// 原子移动目录（工作区与 .trash 同盘，直接原子 rename）
+pub fn move_dir_atomic(src_dir: &Path, dst_dir: &Path) -> Result<(), VcsError> {
+    fs::rename(src_dir, dst_dir).map_err(|e| {
+        VcsError::IoError(format!(
+            "移动目录 {:?} -> {:?} 失败（文件可能正被外部程序占用）: {}",
+            src_dir, dst_dir, e
+        ))
+    })
 }
 
 /// 原子递归克隆策略目录（跳过 .lock、内部临时文件及 .vcsignore 命中项，就绪后原子重命名）
@@ -274,12 +515,5 @@ pub fn clone_version_dir(
         }
     }
 
-    // persist_noclobber 不可跨目标覆盖，keep 后执行原子 rename 并在失败时回收
-    let temp_path = temp_dir.keep();
-    if let Err(e) = fs::rename(&temp_path, dst_dir) {
-        let _ = fs::remove_dir_all(&temp_path);
-        return Err(VcsError::IoError(format!("原子重命名目录失败: {}", e)));
-    }
-
-    Ok(())
+    commit_temp_dir(temp_dir, dst_dir)
 }

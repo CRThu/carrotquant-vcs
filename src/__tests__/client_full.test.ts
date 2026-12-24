@@ -144,7 +144,8 @@ describe('API Client: Full Coverage Test Suite', () => {
 
     client.setApiToken('secret_tok_123');
     expect(client.getApiToken()).toBe('secret_tok_123');
-    expect(client.getRawFileUrl('v1', 'artifacts/curve.png')).toContain('&token=secret_tok_123');
+    // /files/raw 改走 HttpOnly Cookie，URL 严禁拼接 ?token=
+    expect(client.getRawFileUrl('v1', 'artifacts/curve.png')).not.toContain('token=');
     client.setApiToken(null);
 
     // Locks
@@ -177,25 +178,50 @@ describe('API Client: Full Coverage Test Suite', () => {
     expect(getSpy).toHaveBeenCalledWith('/system/browse-dirs', { params: { path: 'C:/Users' } });
   });
 
-  it('covers initApiAuth token discovery (URL query & Tauri invoke fallback) and request interceptor', async () => {
+  it('covers initApiAuth token discovery (URL query stripped + session cookie + Tauri fallback) and request interceptor', async () => {
     const origSearch = window.location.search;
+    const postSpy = vi.spyOn(client.apiClient, 'post').mockResolvedValue({ data: { success: true } });
     window.history.replaceState({}, '', '/?token=url_secret_tok');
     await client.initApiAuth();
     expect(client.getApiToken()).toBe('url_secret_tok');
+    expect(window.location.search).toBe('');
+    expect(postSpy).toHaveBeenCalledWith('/session');
 
     // 验证请求拦截器注入 Authorization Bearer 头
     const handler = (client.apiClient.interceptors.request as any).handlers[0].fulfilled;
     const reqCfg = handler({ headers: {} });
     expect(reqCfg.headers.Authorization).toBe('Bearer url_secret_tok');
 
-    // 验证 Tauri 环境下 invoke 失败时安全降级到 URL token
+    // 验证 URL 已有 Token 时（生产桌面端模式）跳过 Tauri IPC 调用，不产生 ACL 报错
+    window.history.replaceState({}, '', '/?token=url_secret_tok');
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     (window as any).__TAURI_INTERNALS__ = {};
     await client.initApiAuth();
-    expect(consoleSpy).toHaveBeenCalled();
+    expect(consoleSpy).not.toHaveBeenCalled();
     expect(client.getApiToken()).toBe('url_secret_tok');
+    expect(window.location.search).toBe('');
+
+    // 验证无 URL/sessionStorage Token 时（tauri dev 模式）invoke 失败安全降级
+    window.sessionStorage.clear();
+    client.setApiToken(null);
+    await client.initApiAuth();
+    expect(consoleSpy).toHaveBeenCalled();
     delete (window as any).__TAURI_INTERNALS__;
 
+    // 验证 /session 失败时暴露可读错误提示
+    postSpy.mockRejectedValueOnce(new Error('session down'));
+    window.history.replaceState({}, '', '/?token=url_secret_tok');
+    await client.initApiAuth();
+    expect(client.getPreviewSessionError()).toContain('预览会话 Cookie 初始化失败');
+    postSpy.mockResolvedValue({ data: { success: true } });
+
+    // 验证 URL 已剥离后模拟 F5 重载仍可从 sessionStorage 恢复 Token
+    client.setApiToken(null);
+    await client.initApiAuth();
+    expect(client.getApiToken()).toBe('url_secret_tok');
+    expect(client.getPreviewSessionError()).toBeNull();
+
+    window.sessionStorage.clear();
     window.history.replaceState({}, '', origSearch || '/');
     client.setApiToken(null);
   });

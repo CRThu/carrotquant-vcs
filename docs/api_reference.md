@@ -10,11 +10,13 @@
 - **请求/响应格式**：`Content-Type: application/json; charset=utf-8`（流式二进制产物除外）
 - **CORS 与鉴权边界**：
   - CORS 默认完全开放（`CorsLayer::permissive()`），便于任意浏览器页面与未来 `CarrotQuant Studio` 工作台直连；无 `Host` 白名单限制。
-  - 支持可选 `api_token`（通过 `cqvcs server --bind <IP:PORT> --token <TOKEN>` 或环境变量 `CQVCS_API_TOKEN` 开启；`cqvcs-gui` 桌面端启动时固定绑定 `127.0.0.1` 并自动在内存中通过 OS CSPRNG 生成随机 256-bit Token，经 `get_api_config` 命令注入前端）。
-  - 启用 `api_token` 后，除 `OPTIONS` 预检与 `GET /api/v1/health` 外，所有接口校验 Token，同时兼容 `Authorization: Bearer <TOKEN>` 与 URL Query `?token=<TOKEN>`（供原生 `<img>`/`<iframe>` 直接拉取 `/files/raw`）；缺失或错误返回 `401 UNAUTHORIZED`。
-  - 日志层仅记录请求 `method` 与 `path`（不记录 query string）；`/files/raw` 响应附带 `Referrer-Policy: no-referrer`，避免 `?token=` 随外链泄露。
-  - **风险提示**：若在 `cqvcs server` 下**未配置** `api_token`（裸跑模式），服务处于无鉴权状态且允许任意 Origin 跨域访问——请仅在可信本机/内网环境运行；若需暴露至反向代理或共享网络，务必配置强 Token 并启用 HTTPS、禁止代理记录原始 query string。
-- **统一错误响应模型**（HTTP REST；注意与 CLI `--json` 错误字段 `success: false, error, error_code` 区分）：
+  - **强制鉴权开关**：`cqvcs server` 无论是否绑定回环地址，**必须**配置 `--token <TOKEN>` / 环境变量 `CQVCS_API_TOKEN` **或**显式传入 `--insecure`（仅限可信环境），否则以退出码 `2` 拒绝启动；显式传入空白 `--token ""` 同样拒绝启动并退出码 `2`。`cqvcs-gui` 桌面端启动时固定绑定 `127.0.0.1` 并通过 OS CSPRNG 生成随机 256-bit Token（生产构建由内嵌 Axum 同源托管前端，启动 URL 携带 `?token=` 后立即被前端 `history.replaceState` 剥离并存入窗口级 `sessionStorage` 以支持 `F5` 重载；该 Token 在服务端进程生命周期内有效，并非单次消费失效）。
+  - 启用 `api_token` 后，除 `OPTIONS` 预检与 `GET /api/v1/health` 外，所有接口校验 Token：
+    - `Authorization: Bearer <TOKEN>`（CLI/Agent 推荐）：拥有全量接口访问权限；
+    - `POST /api/v1/session`（须携带合法 `Bearer` 调用）：签发 `HttpOnly; SameSite=Strict; Path=/api/v1/versions` 只读预览 Cookie（`cqvcs_session`，值为 `create_router()` 初始化时通过 OS CSPRNG 生成的独立随机预览密钥，与主 `api_token` 物理隔离；本地 HTTP 服务未设 `Secure` 属性），**仅**放行 `GET`/`HEAD /api/v1/versions/{id}/files/raw` 供浏览器原生 `<img>`/`<iframe>` 自动携带，其余路径与写操作一律拒绝并返回 `401 UNAUTHORIZED`（`/files/raw` 预览链接无需也不再携带 URL `?token=`）。
+  - 日志层仅记录请求 `method` 与 `path`；`/files/raw` 响应附带 `Referrer-Policy: no-referrer`。
+  - **风险提示**：若显式传入 `--insecure`（无鉴权模式），服务处于无鉴权状态且允许任意 Origin 跨域访问——请仅在可信本机/内网环境运行；若需暴露至反向代理或共享网络，务必配置强 Token 并启用 HTTPS。
+- **统一错误响应模型**（HTTP REST；CLI 则将 `error: [<CODE>] <描述>` 输出至 stderr）：
   ```json
   {
     "code": "VERSION_LOCKED",
@@ -26,6 +28,7 @@
 
 ## 📑 接口分类索引
 
+0. [健康检查与预览会话 (Health & Session)](#0-健康检查与预览会话-health--session)
 1. [工作区管理 (Workspace)](#1-工作区管理-workspace)
 2. [分支管理 (Branches)](#2-分支管理-branches)
 3. [版本管理 (Versions)](#3-版本管理-versions)
@@ -35,7 +38,20 @@
 7. [物理锁定 (Locks)](#7-物理锁定-locks)
 8. [安全回收站 (Trash)](#8-安全回收站-trash)
 9. [配置与指标展示 (Config)](#9-配置与指标展示-config)
-10. [系统原生交互 (System)](#10-系统原生交互-system)
+10. [系统本地目录浏览 (System)](#10-系统本地目录浏览-system)
+
+---
+
+## 0. 健康检查与预览会话 (Health & Session)
+
+### 0.1 健康检查
+- **方法与路径**：`GET /health`
+- **说明**：免鉴权存活探测接口，返回服务状态与版本号。
+- **响应示例 (200 OK)**：`{ "status": "ok", "version": "1.3.0" }`
+
+### 0.2 签发只读预览会话 Cookie
+- **方法与路径**：`POST /session`
+- **说明**：须携带 `Authorization: Bearer <TOKEN>` 调用；当服务启用 `api_token` 时下发 `Set-Cookie: cqvcs_session=<independent_secret>; HttpOnly; SameSite=Strict; Path=/api/v1/versions`，仅允许 `GET`/`HEAD /api/v1/versions/{id}/files/raw`。未启用 `api_token` 时直接返回 `{ "success": true }`。
 
 ---
 
@@ -77,6 +93,7 @@
 
 ### 1.2 打开物理工作区
 - **方法与路径**：`PUT /workspace`
+- **说明**：`path` 须为非空绝对路径（否则返回 `400 INVALID_OPERATION`）；若目录不存在或缺少 `cqvcs.yaml` 将自动创建并初始化工作区；校验索引与 DAG 成功后再切换活动工作区并写入 `recent_workspaces`。
 - **请求体**：
   ```json
   {
@@ -92,7 +109,7 @@
 
 ### 1.4 物理目录扫描与索引自愈 (Reindex)
 - **方法与路径**：`POST /workspace/reindex`
-- **说明**：遍历物理磁盘文件夹，自动分配自增序号、修复非标命名，并清理无效的悬空引用。
+- **说明**：补录合法未纳管目录、同步已纳管版本的空/大小写差异 `meta.name`、跳过隐藏目录与非法命名目录，清理物理缺失节点及悬空 `tags`/`branches`/`active_version`。
 - **响应示例 (200 OK)**：
   ```json
   {
@@ -120,17 +137,6 @@
   - 若未带任何参数，则清空所有历史工作区列表。
 - **响应示例 (200 OK)**：返回清理后剩余的最近工作区列表。
 
-### 1.7 服务健康检测探针
-- **方法与路径**：`GET /health`
-- **说明**：用于 Vite 前端启动探针、微服务网关存活监测与版本对齐。
-- **响应示例 (200 OK)**：
-  ```json
-  {
-    "status": "ok",
-    "version": "1.3.0"
-  }
-  ```
-
 ---
 
 ## 2. 分支管理 (Branches)
@@ -154,7 +160,7 @@
     "base_version": "v1"
   }
   ```
-- **说明**：`base_version` 传空字符串时默认取当前 `active_version`。
+- **说明**：`base_version` 为必填字符串（缺失会返回 Axum `422` 文本错误）；传空字符串 `""` 时默认取当前 `active_version`。
 
 ### 2.3 重命名分支
 - **方法与路径**：`PATCH /branches/{name}`
@@ -193,7 +199,10 @@
 
 ### 3.2 新建策略版本 (克隆派生 / 创建空目录)
 - **方法与路径**：`POST /versions`
-- **说明**：`name`/`title` 留空时自动生成 `strategy_v{N}` / `未命名版本v{N}`；目标目录重名（含大小写冲突）返回 `409 VERSION_ALREADY_EXISTS`。若目标分支已存在且非空，`parent` 须等于该分支当前 HEAD（否则返回 `400 INVALID_OPERATION`，防止静默回拨分支指针）。
+- **说明**：
+  - 必填 JSON 键：`name`、`branch`（缺失返回 Axum `422`；允许传 `""`，`name` 留空自动生成唯一的纯字母零数字随机名 `adj_noun` / `adj_adj_noun`，`branch` 留空回退 `active_branch`）；`title` 留空自动生成 `未命名版本v{N}`。
+  - 与 CLI `commit` 不同：REST 端 `parent` 省略或传 `""` 时创建根节点 `parents: []`（不自动回退 `active_version`）；`is_empty: true` 且同时传 `parent` 时仍记录父血统，仅建立空目录不克隆文件。
+  - 索引内或磁盘目标目录重名（Windows 下含大小写冲突）返回 `409 VERSION_ALREADY_EXISTS`。若目标分支已存在且非空，该分支当前 HEAD 须为 `parent` 的自身或 DAG 祖先（兼容菱形合并；否则返回 `400 INVALID_OPERATION`）。REST 端不支持 CLI 的 `expect_head`。
 - **请求体**：
   ```json
   {
@@ -209,7 +218,7 @@
 
 ### 3.3 多父分支合并版本声明 (Merge)
 - **方法与路径**：`POST /versions/merge`
-- **说明**：自动去重并解析 `parents` 引用（兼容 `HEAD` / 逻辑 ID / 唯一目录名 / tag / branch）；纯新增派生不触发全库自动备份；目标目录重名返回 `409 VERSION_ALREADY_EXISTS`；目标分支非空时 `parents` 须包含该分支当前 HEAD。
+- **说明**：必填 JSON 键：`name`、`branch`、`parents`（`name`/`branch` 允许 `""`）。自动去重并解析 `parents` 引用（不足 2 个返回 `400 INVALID_OPERATION`）；`seed_parent` 省略/留空默认取去重后 `parents[0]` 且必须属于 `parents` 之一；索引内或目标目录重名返回 `409 VERSION_ALREADY_EXISTS`；目标分支非空时该分支当前 HEAD 须等于 `parents` 中任一节点或为其 DAG 祖先（兼容菱形合并）。响应体为新建版本的 `VersionDetail`。
 - **请求体**：
   ```json
   {
@@ -242,7 +251,12 @@
 
 ### 3.7 激活版本
 - **方法与路径**：`POST /versions/{id}/activate`
-- **说明**：将该版本设为工作区的当前活动版本（Active Version）。
+- **说明**：将该版本设为工作区的当前活动版本（Active Version），返回 `{ "success": true, "version_id": "v1" }`。
+
+### 3.8 获取唯一随机版本名
+- **方法与路径**：`GET /versions/random-name`
+- **说明**：从后端 80×80 中立词表生成当前工作区内不重名（校验索引与磁盘目录）的纯字母随机名（`adj_noun`，连续碰撞升为 `adj_adj_noun`，零数字），供 UI 预填与刷新。
+- **响应示例 (200 OK)**：`{ "name": "swift_beacon" }`
 
 ---
 
@@ -268,7 +282,7 @@
     "force": false
   }
   ```
-- **说明**：若同名标签已指向其他版本，默认返回 `400 INVALID_OPERATION`；须显式传入 `"force": true` 才允许覆盖移动。
+- **说明**：若同名标签已指向其他版本，默认返回 `409 ALREADY_EXISTS`；须显式传入 `"force": true` 才允许覆盖移动。
 
 ### 4.3 移除标签
 - **方法与路径**：`DELETE /tags/{name}`
@@ -280,8 +294,8 @@
 ### 5.1 获取两版本间变动与 Diff 内容
 - **方法与路径**：`GET /diff`
 - **Query 参数**：
-  - `base` (必填，基准版本逻辑 ID，如 `v1`；不存在返回 `404 VERSION_NOT_FOUND`)
-  - `target` (必填，目标版本逻辑 ID，如 `v2`；不存在返回 `404 VERSION_NOT_FOUND`)
+  - `base` (必填，支持 `resolve_ref`：逻辑 ID / `HEAD` / 唯一目录名 / tag / branch；不存在返回 `404 VERSION_NOT_FOUND`)
+  - `target` (必填，同上；不存在返回 `404 VERSION_NOT_FOUND`)
   - `path` (可选，指定具体比对文件相对路径，如 `src/strategy.py`)
 - **响应示例 (200 OK)**：
   ```json
@@ -318,7 +332,7 @@
 
 ## 6. 物理文件与流式产物 (Files)
 
-### 6.1 获取版本文件树
+### 6.1 获取版本文件列表（扁平数组）
 - **方法与路径**：`GET /versions/{id}/files`
 - **响应示例 (200 OK)**：
   ```json
@@ -335,6 +349,7 @@
 
 ### 6.2 读取文本文件内容
 - **方法与路径**：`GET /versions/{id}/files/content?path=run_backtest.py`
+- **说明**：文本读取上限 `10MB`；超限、二进制或非 UTF-8 内容均返回 `400 INVALID_OPERATION`（请改用 `/files/raw` 流式端点）。
 - **响应示例 (200 OK)**：
   ```json
   {
@@ -346,7 +361,7 @@
 
 ### 6.3 静态流式输出二进制图片与产物
 - **方法与路径**：`GET /versions/{id}/files/raw?path=artifacts/equity_curve.png`
-- **说明**：使用 `ServeFile` 分块流式输出（支持 PNG, JPEG, GIF, WebP, BMP, SVG 及 HTML/HTM），默认附带 `X-Content-Type-Options: nosniff`；对 `text/html` 与 `image/svg+xml` 额外下发 `Content-Security-Policy: connect-src 'none'; form-action 'none'; base-uri 'none'`，配合前端 `sandbox="allow-scripts"` iframe 隔离宿主本地 API。
+- **说明**：使用 `ServeFile` 分块流式输出（方法支持 `GET`/`HEAD`；自动拦截 `.lock`、`.tmp_*` 与 `.cqvcs.yaml.tmp_*` 内部文件，含大小写、symlink 与 NTFS Junction 绕过），默认附带 `X-Content-Type-Options: nosniff` 与 `Referrer-Policy: no-referrer`；对 `text/html`、`application/xhtml+xml`、`text/xml`、`application/xml`、`image/svg+xml` 及所有 `*+xml` 额外下发统一严格 `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'`。
 
 ---
 
@@ -354,10 +369,11 @@
 
 ### 7.1 锁定策略版本
 - **方法与路径**：`POST /versions/{id}/lock`
-- **说明**：在版本物理目录下创建 `.lock` 空文件（逻辑软锁），阻止通过 VCS 删除版本、修改元数据及重命名目录（不施加 OS 只读权限）。
+- **说明**：在版本物理目录下创建 `.lock` 空文件（逻辑软锁），阻止通过 VCS 删除版本、修改元数据、重命名目录及重命名所属分支（不施加 OS 只读权限），返回 `{ "success": true, "version_id": "v1", "is_locked": true }`。
 
 ### 7.2 解除策略锁定
 - **方法与路径**：`DELETE /versions/{id}/lock`
+- **说明**：移除 `.lock` 标记文件，返回 `{ "success": true, "version_id": "v1", "is_locked": false }`。
 
 ### 7.3 全局批量清除所有锁定
 - **方法与路径**：`DELETE /locks`
@@ -387,6 +403,7 @@
 
 ### 8.2 还原策略版本
 - **方法与路径**：`POST /trash/{id}/restore`
+- **说明**：校验无环与目录名唯一后还原版本目录，返回 `{ "success": true, "restored_version": "v3", "meta": { ... } }`。
 
 ### 8.3 彻底清空回收站
 - **方法与路径**：`DELETE /trash`
@@ -408,7 +425,7 @@
 
 ### 9.2 更新全局系统配置
 - **方法与路径**：`PUT /config`
-- **请求体 (全量或增量可选)**：
+- **请求体 (可选字段，仅支持 `server_port`，范围 `1..=65535`)**：
   ```json
   {
     "server_port": 29999
@@ -417,7 +434,7 @@
 - **响应示例 (200 OK)**：`{ "success": true }`
 
 ### 9.3 工作区指标展示配置
-- `GET /workspace/config`：读取策略卡片指标字段映射；
+- `GET /workspace/config`：读取 `{ "workspace_name", "metric_display" }`；
 - `PATCH /workspace/config`：更新工作区名称与指标展示配置。`metric_display` 字段结构（`source_file` 仅允许安全相对路径）：
   - `source_file`：版本目录内 JSON/YAML 指标文件相对路径；
   - `fields`：默认字段列表（`{ key, label, format? }`，`key` 支持点分嵌套路径如 `a.b.c`）；
@@ -426,10 +443,10 @@
 
 ---
 
-## 11. 系统本地目录浏览 (System)
+## 10. 系统本地目录浏览 (System)
 
-### 11.1 浏览服务器本地子目录
-- **方法与路径**：`GET /system/browse-dirs?path=<dir_path>`（`path` 可选，省略时返回首个盘符或用户主目录；显式传入不存在路径返回 `404 FILE_NOT_FOUND`）
+### 10.1 浏览服务器本地子目录
+- **方法与路径**：`GET /system/browse-dirs?path=<dir_path>`（`path` 可选，省略时 Windows 返回首个盘符，类 Unix 返回 `/`；显式传入不存在路径返回 `404 FILE_NOT_FOUND`）
 - **响应示例 (200 OK)**：
   ```json
   {

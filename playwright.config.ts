@@ -25,7 +25,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `cargo run --no-default-features --bin cqvcs --manifest-path src-tauri/Cargo.toml -- server --bind 127.0.0.1:${BACKEND_PORT}`,
+      command: `cargo run --no-default-features --bin cqvcs --manifest-path src-tauri/Cargo.toml -- server --bind 127.0.0.1:${BACKEND_PORT} --insecure`,
       url: `http://127.0.0.1:${BACKEND_PORT}/api/v1/health`,
       timeout: 120_000,
       reuseExistingServer: !process.env.CI,

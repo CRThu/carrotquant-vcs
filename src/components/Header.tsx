@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import { DirectoryPickerModal } from '../features/modals/DirectoryPickerModal';
+import { matchesVersionSearch } from '../utils/versionUtils';
 
 export const Header: React.FC = () => {
   const {
@@ -75,27 +76,14 @@ export const Header: React.FC = () => {
 
   const handleCloseWorkspace = async () => {
     setIsDropdownOpen(false);
-    try {
-      await closeWorkspace();
-    } catch (err) {
-      console.error('关闭工作区失败:', err);
-    }
+    await closeWorkspace();
   };
 
-  // 搜索实时匹配列表
+  // 搜索实时匹配列表（与 DAG 画布共享单点谓词）
   const matchingVersions = useMemo(() => {
     if (!searchQuery.trim() || !overview?.workspace?.versions) return [];
-    const q = searchQuery.toLowerCase();
     return Object.entries(overview.workspace.versions)
-      .filter(([id, meta]) => {
-        return (
-          id.toLowerCase().includes(q) ||
-          (meta.name || '').toLowerCase().includes(q) ||
-          meta.branch.toLowerCase().includes(q) ||
-          meta.title.toLowerCase().includes(q) ||
-          meta.summary.toLowerCase().includes(q)
-        );
-      })
+      .filter(([id, meta]) => matchesVersionSearch(id, meta, searchQuery))
       .map(([id, meta]) => ({ id, ...meta }));
   }, [searchQuery, overview]);
 
@@ -221,7 +209,11 @@ export const Header: React.FC = () => {
         isOpen={isPickerOpen}
         initialPath={currentPath || undefined}
         onClose={() => setIsPickerOpen(false)}
-        onSelect={(selected) => openWorkspace(selected)}
+        onSelect={(selected) => {
+          openWorkspace(selected).catch(() => {
+            // 错误已写入 store.error 并由全局提示栏展示
+          });
+        }}
       />
 
       {overview?.active ? (

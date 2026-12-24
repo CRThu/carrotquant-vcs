@@ -60,7 +60,7 @@ describe('Store Full Coverage Test Suite', () => {
       workspace: { branches: { main: 'v1' } },
     });
     const ws = await useWorkspaceStore.getState().openWorkspace('D:/WS');
-    expect(ws.active).toBe(true);
+    expect(ws?.active).toBe(true);
 
     // closeWorkspace
     (api.closeWorkspace as any).mockResolvedValueOnce({ active: false });
@@ -92,8 +92,34 @@ describe('Store Full Coverage Test Suite', () => {
     expect(useWorkspaceStore.getState().selectedVersionId).toBeNull();
 
     (api.getVersion as any).mockRejectedValueOnce(new Error('Fail'));
+    (api.extractErrorMessage as any).mockReturnValueOnce('Fail');
     await useWorkspaceStore.getState().selectVersion('v1');
-    expect(useWorkspaceStore.getState().selectedVersionId).toBe('v1');
+    // 拉取失败须回滚选中态并上报 error，避免“高亮 A、详情显示 B”
+    expect(useWorkspaceStore.getState().selectedVersionId).toBeNull();
+    expect(useWorkspaceStore.getState().selectedVersion).toBeNull();
+    expect(useWorkspaceStore.getState().error).toBe('Fail');
+  });
+
+  it('guards delete modal close while deleting and bumps sessionEpoch on workspace switch', async () => {
+    useWorkspaceStore.setState({
+      isDeleteModalOpen: true,
+      versionToDelete: 'v1',
+      isDeleting: true,
+      isSettingsModalOpen: true,
+      searchQuery: 'stale',
+    });
+    useWorkspaceStore.getState().closeDeleteModal();
+    expect(useWorkspaceStore.getState().isDeleteModalOpen).toBe(true);
+
+    const prevEpoch = useWorkspaceStore.getState().sessionEpoch;
+    (api.openWorkspace as any).mockResolvedValueOnce({ active: true, workspace: null, dag: null });
+    await useWorkspaceStore.getState().openWorkspace('D:/NextWS');
+    const next = useWorkspaceStore.getState();
+    expect(next.sessionEpoch).toBe(prevEpoch + 1);
+    expect(next.isDeleteModalOpen).toBe(false);
+    expect(next.isSettingsModalOpen).toBe(false);
+    expect(next.isDeleting).toBe(false);
+    expect(next.searchQuery).toBe('');
   });
 
   it('handles activateVersion and toggleLock', async () => {
@@ -118,24 +144,53 @@ describe('Store Full Coverage Test Suite', () => {
   });
 
   it('handles diff lifecycle: openDiff, selectDiffFile, setDiffMode, closeDiff', async () => {
-    (api.getDiff as any).mockResolvedValueOnce({
-      base_version: 'v1',
-      target_version: 'v2',
-      changed_files: [{ path: 'src/strategy.py', status: 'modified' }],
-    });
+    (api.getDiff as any)
+      .mockResolvedValueOnce({
+        base_version: 'v1',
+        target_version: 'v2',
+        changed_files: [{ path: 'src/strategy.py', status: 'modified' }],
+      })
+      .mockResolvedValueOnce({
+        base_version: 'v1',
+        target_version: 'v2',
+        changed_files: [{ path: 'src/strategy.py', status: 'modified' }],
+        file_diff: {
+          path: 'src/strategy.py',
+          base_content: 'a',
+          target_content: 'b',
+          language: 'python',
+          is_binary: false,
+        },
+      });
 
     await useWorkspaceStore.getState().openDiff('v1', 'v2');
     expect(useWorkspaceStore.getState().isDiffOpen).toBe(true);
     expect(useWorkspaceStore.getState().selectedDiffFile).toBe('src/strategy.py');
+    expect(useWorkspaceStore.getState().diffData?.file_diff?.path).toBe('src/strategy.py');
 
-    // selectDiffFile
+    // selectDiffFile 成功后更新 file_diff
     (api.getDiff as any).mockResolvedValueOnce({
       base_version: 'v1',
       target_version: 'v2',
       changed_files: [{ path: 'config/config.yaml', status: 'modified' }],
+      file_diff: {
+        path: 'config/config.yaml',
+        base_content: 'x: 1',
+        target_content: 'x: 2',
+        language: 'yaml',
+        is_binary: false,
+      },
     });
     await useWorkspaceStore.getState().selectDiffFile('config/config.yaml');
     expect(useWorkspaceStore.getState().selectedDiffFile).toBe('config/config.yaml');
+    expect(useWorkspaceStore.getState().diffData?.file_diff?.path).toBe('config/config.yaml');
+
+    // selectDiffFile 失败时清空旧 file_diff，避免在新文件名下串显示旧内容
+    (api.getDiff as any).mockRejectedValueOnce(new Error('read failed'));
+    (api.extractErrorMessage as any).mockReturnValueOnce('read failed');
+    await useWorkspaceStore.getState().selectDiffFile('broken.py');
+    expect(useWorkspaceStore.getState().selectedDiffFile).toBe('broken.py');
+    expect(useWorkspaceStore.getState().diffData?.file_diff).toBeUndefined();
 
     useWorkspaceStore.getState().setDiffMode('table');
     expect(useWorkspaceStore.getState().diffMode).toBe('table');

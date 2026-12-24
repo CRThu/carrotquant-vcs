@@ -8,6 +8,7 @@ import { useWorkspaceStore } from '../store/workspaceStore';
 import * as api from '../api/client';
 
 vi.mock('../api/client', () => ({
+  getRandomVersionName: vi.fn().mockResolvedValue('swift_beacon'),
   createVersion: vi.fn().mockResolvedValue({ id: 'v2_new' }),
   mergeVersions: vi.fn().mockResolvedValue({ id: 'v3_merged' }),
   listTrash: vi.fn().mockResolvedValue([

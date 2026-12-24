@@ -24,23 +24,27 @@ export const BRANCH_PALETTE: BranchColorDef[] = [
 // 保证在当前工作区内，每个分支按拓扑/发现时序顺序分配唯一颜色索引，绝无任何硬编码，卡片、顶栏、小地图 100% 同步
 const branchIndexMap = new Map<string, number>();
 
+function ensureBranchIndex(branchName: string): number {
+  if (branchName === 'main' || branchName === 'master') {
+    branchIndexMap.set(branchName, 0);
+    return 0;
+  }
+  const existing = branchIndexMap.get(branchName);
+  if (existing !== undefined) return existing;
+  const activeNonMainCount = Array.from(branchIndexMap.keys()).filter(
+    (k) => k !== 'main' && k !== 'master'
+  ).length;
+  const colorIdx = 1 + (activeNonMainCount % (BRANCH_PALETTE.length - 1));
+  branchIndexMap.set(branchName, colorIdx);
+  return colorIdx;
+}
+
 /**
  * 注册或批量初始化工作区分支列表（按时序/拓扑顺序一个个分配独一无二的颜色）
  */
 export function registerBranches(branches: string[]): void {
   branches.forEach((b) => {
-    if (!b) return;
-    if (b === 'main' || b === 'master') {
-      branchIndexMap.set(b, 0);
-      return;
-    }
-    if (!branchIndexMap.has(b)) {
-      const activeNonMainCount = Array.from(branchIndexMap.keys()).filter(
-        (k) => k !== 'main' && k !== 'master'
-      ).length;
-      const colorIdx = 1 + (activeNonMainCount % (BRANCH_PALETTE.length - 1));
-      branchIndexMap.set(b, colorIdx);
-    }
+    if (b) ensureBranchIndex(b);
   });
 }
 
@@ -60,14 +64,7 @@ export function getBranchColorDef(branchName?: string): BranchColorDef {
   if (!branchName || branchName === 'main' || branchName === 'master') {
     return BRANCH_PALETTE[0];
   }
-  if (!branchIndexMap.has(branchName)) {
-    const activeNonMainCount = Array.from(branchIndexMap.keys()).filter(
-      (k) => k !== 'main' && k !== 'master'
-    ).length;
-    const colorIdx = 1 + (activeNonMainCount % (BRANCH_PALETTE.length - 1));
-    branchIndexMap.set(branchName, colorIdx);
-  }
-  const index = branchIndexMap.get(branchName) ?? 0;
+  const index = ensureBranchIndex(branchName);
   return BRANCH_PALETTE[index % BRANCH_PALETTE.length];
 }
 

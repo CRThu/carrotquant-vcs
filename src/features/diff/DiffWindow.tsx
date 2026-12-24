@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   FileCode,
@@ -27,6 +27,8 @@ export const DiffWindow: React.FC = () => {
     diffData,
     selectedDiffFile,
     isDiffLoading,
+    error,
+    clearError,
     closeDiff,
     setDiffMode,
     selectDiffFile,
@@ -34,9 +36,17 @@ export const DiffWindow: React.FC = () => {
     overview,
   } = useWorkspaceStore();
 
+  const [showAll, setShowAll] = useState(false);
+  useEffect(() => {
+    if (!isDiffOpen) setShowAll(false);
+  }, [isDiffOpen]);
+
   if (!isDiffOpen || !diffBaseId || !diffTargetId) return null;
 
-  const changedFiles = diffData?.changed_files || [];
+  const allFiles = diffData?.changed_files || [];
+  const changedOnlyFiles = allFiles.filter((f) => f.status !== 'unchanged');
+  const unchangedCount = allFiles.length - changedOnlyFiles.length;
+  const visibleFiles = showAll ? allFiles : changedOnlyFiles;
   const fileDiff = diffData?.file_diff;
   const versionsList = Object.keys(overview?.workspace?.versions || {});
 
@@ -179,16 +189,41 @@ export const DiffWindow: React.FC = () => {
           </div>
         </div>
 
+        {/* 内置错误提示条（防止被全屏 z-50 遮罩盖住） */}
+        {error && (
+          <div className="bg-rose-950/90 border-b border-rose-800/80 px-4 py-1.5 flex items-center justify-between text-xs text-rose-200">
+            <span className="truncate">{error}</span>
+            <button
+              onClick={clearError}
+              className="ml-3 text-rose-300 hover:text-white flex-shrink-0"
+              aria-label="关闭错误提示"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* 视窗主体 */}
         <div className="flex-1 flex overflow-hidden">
-          {/* 变更文件列表 */}
+          {/* 变更文件列表（默认仅显示差异文件，与 CLI 语义一致） */}
           <div className="w-72 bg-[#111827] border-r border-[#1e293b] flex flex-col">
-            <div className="px-3.5 py-2.5 bg-[#161f30] border-b border-[#1e293b] flex items-center justify-between text-xs font-semibold text-slate-300">
-              <span>变更文件 ({changedFiles.length})</span>
+            <div className="px-3.5 py-2.5 bg-[#161f30] border-b border-[#1e293b] flex items-center justify-between gap-2 text-xs font-semibold text-slate-300">
+              <span className="truncate">
+                {showAll ? `全部文件 (${allFiles.length})` : `变更文件 (${changedOnlyFiles.length})`}
+              </span>
+              {unchangedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAll((prev) => !prev)}
+                  className="text-[10px] font-medium text-slate-400 hover:text-emerald-300 px-1.5 py-0.5 rounded border border-slate-700/70 hover:border-emerald-700/70 transition-colors shrink-0"
+                >
+                  {showAll ? '仅看变更' : `显示全部 (+${unchangedCount})`}
+                </button>
+              )}
             </div>
 
             <div className="flex-1 overflow-y-auto divide-y divide-slate-800/40 font-mono text-xs">
-              {changedFiles.map((file) => {
+              {visibleFiles.map((file) => {
                 const isSelected = file.path === selectedDiffFile;
                 return (
                   <button
@@ -209,8 +244,19 @@ export const DiffWindow: React.FC = () => {
                 );
               })}
 
-              {changedFiles.length === 0 && (
-                <div className="p-6 text-center text-slate-500 text-xs">两版本文件完全一致</div>
+              {visibleFiles.length === 0 && (
+                <div className="p-6 text-center text-slate-500 text-xs space-y-2">
+                  <div>两版本文件完全一致</div>
+                  {unchangedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAll(true)}
+                      className="text-[11px] text-emerald-400 hover:text-emerald-300 underline underline-offset-2"
+                    >
+                      查看全部 {unchangedCount} 个未变文件
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -237,6 +283,7 @@ export const DiffWindow: React.FC = () => {
                     baseContent={fileDiff.base_content}
                     targetContent={fileDiff.target_content}
                     filename={selectedDiffFile}
+                    isBinary={fileDiff.is_binary}
                   />
                 )}
                 {diffMode === 'image' && (

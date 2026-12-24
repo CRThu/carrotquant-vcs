@@ -250,7 +250,12 @@ async fn test_api_workspace_and_branches_flow() {
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     let fallback_ver: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(fallback_ver["id"], "v5");
-    assert_eq!(fallback_ver["meta"]["name"], "strategy_v5");
+    let fallback_name = fallback_ver["meta"]["name"].as_str().unwrap();
+    assert!(
+        fallback_name.contains('_') && fallback_name.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
+        "expected random lowercase name without digits, got: {}",
+        fallback_name
+    );
     assert_eq!(fallback_ver["meta"]["title"], "未命名版本v5");
 
     // 8. POST /api/v1/versions/merge (合并模式下留空名称与标题自动 Fallback 测试)
@@ -276,7 +281,13 @@ async fn test_api_workspace_and_branches_flow() {
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     let fallback_merge: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(fallback_merge["id"], "v6");
-    assert_eq!(fallback_merge["meta"]["name"], "merge_v6");
+    let merge_name = fallback_merge["meta"]["name"].as_str().unwrap();
+    assert!(
+        merge_name.contains('_') && merge_name.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
+        "expected random lowercase merge name without digits, got: {}",
+        merge_name
+    );
+    assert_ne!(merge_name, fallback_name);
     assert_eq!(fallback_merge["meta"]["title"], "未命名版本v6");
 }
 
@@ -398,7 +409,7 @@ async fn test_api_locks_and_trash_and_tags_lifecycle() {
         .unwrap();
     assert_eq!(
         app.clone().oneshot(req_dup_tag).await.unwrap().status(),
-        StatusCode::BAD_REQUEST
+        StatusCode::CONFLICT
     );
     let req_force_tag = Request::builder()
         .uri("/api/v1/tags")
@@ -954,7 +965,7 @@ async fn test_api_optional_token_auth_bearer_and_query() {
         StatusCode::OK
     );
 
-    // 5. Query ?token= 合法 Token -> 200
+    // 5. POST /api/v1/session 签发独立随机只读预览 Cookie（仅限 GET/HEAD /versions/{id}/files/raw）；Query ?token= 已彻底移除须返回 401
     let req_query = Request::builder()
         .uri(format!("/api/v1/workspace?token={}", token))
         .method("GET")
@@ -962,10 +973,129 @@ async fn test_api_optional_token_auth_bearer_and_query() {
         .unwrap();
     assert_eq!(
         app.clone().oneshot(req_query).await.unwrap().status(),
-        StatusCode::OK
+        StatusCode::UNAUTHORIZED
     );
 
-    // 6. CORS 允许任意 Origin
+    let req_session = Request::builder()
+        .uri("/api/v1/session")
+        .header("Authorization", format!("Bearer {}", token))
+        .method("POST")
+        .body(Body::empty())
+        .unwrap();
+    let res_session = app.clone().oneshot(req_session).await.unwrap();
+    assert_eq!(res_session.status(), StatusCode::OK);
+    let set_cookie = res_session
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    assert!(set_cookie.contains("HttpOnly"), "missing HttpOnly: {}", set_cookie);
+    assert!(set_cookie.contains("SameSite=Strict"), "missing SameSite=Strict: {}", set_cookie);
+    assert!(
+        set_cookie.contains("Path=/api/v1/versions"),
+        "missing narrow Path=/api/v1/versions: {}",
+        set_cookie
+    );
+    let cookie_pair = set_cookie.split(';').next().unwrap();
+    let cookie_secret = cookie_pair.split_once('=').unwrap().1;
+    assert_ne!(cookie_secret, token, "cookie must use independent secret, not raw api_token");
+
+    // Cookie 严禁访问非预览端点与写操作（防御同机跨端口 CSRF）
+    for (method, uri) in [
+        ("GET", "/api/v1/workspace"),
+        ("POST", "/api/v1/workspace/close"),
+        ("POST", "/api/v1/versions/v1/activate"),
+        ("GET", "/api/v1/versions/v1/files"),
+        ("POST", "/api/v1/session"),
+    ] {
+        let req_denied = Request::builder()
+            .uri(uri)
+            .method(method)
+            .header("Cookie", cookie_pair)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(req_denied).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED,
+            "cookie should be rejected for {} {}",
+            method,
+            uri
+        );
+    }
+
+    // 创建版本与测试文件，验证 Cookie 仅放行 GET/HEAD /versions/{id}/files/raw
+    let req_ver = Request::builder()
+        .uri("/api/v1/versions")
+        .method("POST")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({ "name": "auth_raw", "branch": "main", "is_empty": true, "title": "AuthRaw" })
+                .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_ver).await.unwrap().status(), StatusCode::OK);
+    let png_path = tmp.path().join("auth_raw/artifacts/chart.png");
+    std::fs::create_dir_all(png_path.parent().unwrap()).unwrap();
+    std::fs::write(&png_path, b"\x89PNG\r\n\x1a\n").unwrap();
+
+    for method in ["GET", "HEAD"] {
+        let req_cookie_raw = Request::builder()
+            .uri("/api/v1/versions/v1/files/raw?path=artifacts/chart.png")
+            .method(method)
+            .header("Cookie", cookie_pair)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(req_cookie_raw).await.unwrap().status(),
+            StatusCode::OK,
+            "cookie should allow {} /files/raw",
+            method
+        );
+    }
+
+    // 拦截 RFC 6265bis 下 127.0.0.1 跨端口携带 Cookie（Sec-Fetch-Site: same-site 或异端口 Origin）
+    let req_cross_port_sfs = Request::builder()
+        .uri("/api/v1/versions/v1/files/raw?path=artifacts/chart.png")
+        .method("GET")
+        .header("Cookie", cookie_pair)
+        .header("Sec-Fetch-Site", "same-site")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_cross_port_sfs).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    let req_cross_port_origin = Request::builder()
+        .uri("/api/v1/versions/v1/files/raw?path=artifacts/chart.png")
+        .method("GET")
+        .header("Cookie", cookie_pair)
+        .header("Host", "127.0.0.1:28888")
+        .header("Origin", "http://127.0.0.1:9999")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_cross_port_origin).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    // GET /api/v1/versions/random-name 返回纯字母零数字唯一名称
+    let req_rand = Request::builder()
+        .uri("/api/v1/versions/random-name")
+        .method("GET")
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res_rand = app.clone().oneshot(req_rand).await.unwrap();
+    assert_eq!(res_rand.status(), StatusCode::OK);
+    let rand_body = to_bytes(res_rand.into_body(), usize::MAX).await.unwrap();
+    let rand_json: Value = serde_json::from_slice(&rand_body).unwrap();
+    let rand_name = rand_json["name"].as_str().unwrap();
+    assert!(rand_name.contains('_') && rand_name.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+
+    // 6. CORS 允许跨域（安全边界统一由 --token / --insecure 控制）
     let req_cors = Request::builder()
         .uri("/api/v1/health")
         .header("Origin", "https://studio.example.com")
@@ -1223,7 +1353,7 @@ async fn test_api_untested_routes_full_coverage() {
         .header("Content-Type", "application/json")
         .body(Body::from(json!({ "name": "exp/one", "base_version": "v1" }).to_string()))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req_br_dup).await.unwrap().status(), StatusCode::BAD_REQUEST);
+    assert_eq!(app.clone().oneshot(req_br_dup).await.unwrap().status(), StatusCode::CONFLICT);
 
     let req_br_list = Request::builder()
         .uri("/api/v1/branches")
@@ -1351,6 +1481,211 @@ async fn test_api_untested_routes_full_coverage() {
     assert_eq!(res_close.status(), StatusCode::OK);
     let close_val: Value = serde_json::from_slice(&to_bytes(res_close.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_eq!(close_val["active"], false);
+
+    drop(guard);
+}
+
+#[tokio::test]
+async fn test_api_security_and_validation_regressions() {
+    let guard = TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+    let tmp = tempdir().unwrap();
+    let ws_dir = tmp.path().join("sec_ws");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+
+    let cfg_path = tmp.path().join("cfg.yaml");
+    std::env::set_var("CARROTQUANT_VCS_CONFIG_PATH", cfg_path.to_str().unwrap());
+
+    let token = "tok+with/special=chars&end";
+    let ws_mgr = Arc::new(WorkspaceManager::new());
+    let app = create_router(Arc::new(AppState {
+        ws_mgr,
+        api_token: Some(token.to_string()),
+    }));
+
+    // 1. 含特殊字符的 Token 经 Bearer 换取独立随机只读预览 Cookie（无 Cookie 注入风险，且拒绝非 /files/raw 端点）
+    let req_sess = Request::builder()
+        .uri("/api/v1/session")
+        .method("POST")
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res_sess = app.clone().oneshot(req_sess).await.unwrap();
+    assert_eq!(res_sess.status(), StatusCode::OK);
+    let cookie_pair = res_sess
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let req_denied = Request::builder()
+        .uri("/api/v1/workspace")
+        .method("GET")
+        .header("Cookie", &cookie_pair)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_denied).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    // Query ?token= 已彻底废除，即使 URL 编码也返回 401
+    let encoded_tok = "tok%2Bwith%2Fspecial%3Dchars%26end";
+    let req_qtok = Request::builder()
+        .uri(format!("/api/v1/workspace?token={}", encoded_tok))
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_qtok).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    // 2. PUT /workspace 拒绝相对路径；未携带 Token 访问受保护端点返回 401
+    let req_unauth = Request::builder()
+        .uri("/api/v1/workspace")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_unauth).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    // 4. 打开工作区 + 创建版本 + 写入 .lock 与 report.html
+    let auth_header = format!("Bearer {}", token);
+    let req_open_rel = Request::builder()
+        .uri("/api/v1/workspace")
+        .method("PUT")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "path": "relative/path" }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_open_rel).await.unwrap().status(), StatusCode::BAD_REQUEST);
+
+    let req_open = Request::builder()
+        .uri("/api/v1/workspace")
+        .method("PUT")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "path": ws_dir.to_string_lossy() }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_open).await.unwrap().status(), StatusCode::OK);
+
+    let req_ver = Request::builder()
+        .uri("/api/v1/versions")
+        .method("POST")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "name": "v1_sec", "branch": "main", "is_empty": true, "title": "S" }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_ver).await.unwrap().status(), StatusCode::OK);
+
+    std::fs::write(ws_dir.join("v1_sec/.lock"), "").unwrap();
+    std::fs::create_dir_all(ws_dir.join("v1_sec/.tmp_hidden")).unwrap();
+    std::fs::write(ws_dir.join("v1_sec/.tmp_hidden/secret.py"), "secret").unwrap();
+    std::fs::write(ws_dir.join("v1_sec/report.html"), "<html><body>ok</body></html>").unwrap();
+
+    // 5. files/content 与 files/raw 必须拦截 .lock 与嵌套 .tmp_* 内部文件
+    let req_lock_txt = Request::builder()
+        .uri("/api/v1/versions/v1/files/content?path=.lock")
+        .method("GET")
+        .header("Authorization", &auth_header)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_lock_txt).await.unwrap().status(), StatusCode::NOT_FOUND);
+
+    let req_tmp_nested_txt = Request::builder()
+        .uri("/api/v1/versions/v1/files/content?path=.tmp_hidden/secret.py")
+        .method("GET")
+        .header("Authorization", &auth_header)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_tmp_nested_txt).await.unwrap().status(), StatusCode::NOT_FOUND);
+
+    let req_tmp_nested_raw = Request::builder()
+        .uri("/api/v1/versions/v1/files/raw?path=.tmp_hidden/secret.py")
+        .method("GET")
+        .header("Authorization", &auth_header)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_tmp_nested_raw).await.unwrap().status(), StatusCode::NOT_FOUND);
+
+    let req_lock_raw = Request::builder()
+        .uri("/api/v1/versions/v1/files/raw?path=.lock")
+        .method("GET")
+        .header("Authorization", &auth_header)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_lock_raw).await.unwrap().status(), StatusCode::NOT_FOUND);
+
+    // 6. HTML raw 必须下发收紧的 CSP (default-src 'none')，且独立预览 Cookie 可正常读取
+    let req_html = Request::builder()
+        .uri("/api/v1/versions/v1/files/raw?path=report.html")
+        .method("GET")
+        .header("Cookie", &cookie_pair)
+        .body(Body::empty())
+        .unwrap();
+    let res_html = app.clone().oneshot(req_html).await.unwrap();
+    assert_eq!(res_html.status(), StatusCode::OK);
+    let csp = res_html
+        .headers()
+        .get("content-security-policy")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(csp.contains("sandbox allow-scripts"), "unexpected CSP: {}", csp);
+    assert!(csp.contains("default-src 'none'"), "unexpected CSP: {}", csp);
+    assert!(csp.contains("img-src data: blob:"), "unexpected CSP: {}", csp);
+
+    // 6b. GET /api/v1/diff 必须同样拦截 .lock 与嵌套 .tmp_* 内部文件
+    let req_diff_lock = Request::builder()
+        .uri("/api/v1/diff?base=v1&target=v1&path=.lock")
+        .method("GET")
+        .header("Authorization", &auth_header)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_diff_lock).await.unwrap().status(), StatusCode::NOT_FOUND);
+    let req_diff_tmp = Request::builder()
+        .uri("/api/v1/diff?base=v1&target=v1&path=.tmp_hidden/secret.py")
+        .method("GET")
+        .header("Authorization", &auth_header)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_diff_tmp).await.unwrap().status(), StatusCode::NOT_FOUND);
+
+    // 7. PATCH /workspace/config 拒绝空 source_file 且裁剪首尾空白；PUT /config 拒绝端口 0
+    let req_bad_src = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "metric_display": { "source_file": "", "fields": [] } }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_bad_src).await.unwrap().status(), StatusCode::BAD_REQUEST);
+
+    let req_trim_src = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({ "metric_display": { "source_file": "  artifacts/metrics.yaml  ", "fields": [] } })
+                .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_trim_src).await.unwrap().status(), StatusCode::OK);
+    let req_get_cfg = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("GET")
+        .header("Authorization", &auth_header)
+        .body(Body::empty())
+        .unwrap();
+    let cfg_val: Value =
+        serde_json::from_slice(&to_bytes(app.clone().oneshot(req_get_cfg).await.unwrap().into_body(), usize::MAX).await.unwrap())
+            .unwrap();
+    assert_eq!(cfg_val["metric_display"]["source_file"], "artifacts/metrics.yaml");
+
+    let req_bad_port = Request::builder()
+        .uri("/api/v1/config")
+        .method("PUT")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "server_port": 0 }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_bad_port).await.unwrap().status(), StatusCode::BAD_REQUEST);
 
     drop(guard);
 }

@@ -27,6 +27,7 @@ import {
   getMiniMapNodeFill,
   getMiniMapNodeStroke,
 } from '../../utils/branchColors';
+import { matchesVersionSearch } from '../../utils/versionUtils';
 
 const nodeTypes = {
   strategyNode: StrategyNode,
@@ -71,10 +72,10 @@ const FitViewWatcher: React.FC<{
 
   useEffect(() => {
     if (triggerKey && fittedRef.current !== triggerKey && nodes.length > 0) {
-      fittedRef.current = triggerKey;
       const timer = setTimeout(() => {
         const container = document.querySelector('.react-flow');
         if (container) {
+          fittedRef.current = triggerKey;
           const vp = calculateSymmetricalViewport(
             nodes,
             container.clientWidth,
@@ -92,84 +93,138 @@ const FitViewWatcher: React.FC<{
 };
 
 const DagCanvasInner: React.FC = () => {
-  const { overview, searchQuery, setSearchQuery, selectedVersionId, selectVersion } = useWorkspaceStore();
+  const { overview, searchQuery, selectedVersionId, selectVersion } = useWorkspaceStore();
   const { setViewport } = useReactFlow();
 
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('lane');
+  const [selectedBranch, setSelectedBranch] = useState<string | null>(null);
   const [isBranchListOpen, setIsBranchListOpen] = useState<boolean>(true);
   const [showMiniMap, setShowMiniMap] = useState<boolean>(true);
 
   const rawDag = overview?.dag;
 
-  // 构造并计算排版后的节点与贝塞尔连线
+  // 切换工作区时重置分支过滤，避免两个工作区含同名分支时静默沿用旧过滤
+  useEffect(() => {
+    setSelectedBranch(null);
+  }, [overview?.workspace_path]);
+
+  useEffect(() => {
+    if (selectedBranch && !overview?.workspace?.branches?.[selectedBranch]) {
+      setSelectedBranch(null);
+    }
+  }, [overview?.workspace?.branches, selectedBranch]);
+
+  // 1. 纯拓扑与排版计算（仅随 DAG 与布局模式变化，避免点击节点/搜索/过滤分支时覆盖用户拖拽坐标）
   const { layoutedNodes, layoutedEdges, orderedBranches } = useMemo(() => {
     if (!rawDag || !rawDag.nodes || rawDag.nodes.length === 0) {
       return { layoutedNodes: [] as Node<DagNodeData>[], layoutedEdges: [] as Edge[], orderedBranches: [] as string[] };
     }
 
-    // 静态贝塞尔平滑流线（去交流动粒子，采用高质感实线与清晰箭头）
-    const edges: Edge[] = (rawDag.edges || []).map((e) => {
-      const isConnected =
-        Boolean(selectedVersionId) && (e.source === selectedVersionId || e.target === selectedVersionId);
-      return {
-        id: e.id,
-        source: e.source,
-        target: e.target,
-        type: 'bezier',
-        style: {
-          stroke: isConnected ? '#10b981' : '#475569',
-          strokeWidth: isConnected ? 2 : 1.5,
-          transition: 'stroke 0.2s ease, stroke-width 0.2s ease',
-        },
-        markerEnd: {
-          type: MarkerType.ArrowClosed,
-          color: isConnected ? '#10b981' : '#64748b',
-          width: 14,
-          height: 14,
-        },
-      };
-    });
+    const edges: Edge[] = (rawDag.edges || []).map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      type: 'bezier',
+      style: {
+        stroke: '#475569',
+        strokeWidth: 1.5,
+        transition: 'stroke 0.2s ease, stroke-width 0.2s ease',
+      },
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        color: '#64748b',
+        width: 14,
+        height: 14,
+      },
+    }));
 
     const result = computeLayout(layoutMode, rawDag.nodes, edges);
-    registerBranches(result.orderedBranches);
+    return { layoutedNodes: result.nodes, layoutedEdges: result.edges, orderedBranches: result.orderedBranches };
+  }, [rawDag, layoutMode]);
 
-    const q = searchQuery.toLowerCase();
-    // 过滤与高亮（与 Header 搜索口径严格一致）
-    const finalNodes: Node<DagNodeData>[] = result.nodes.map((n) => {
-      const meta = n.data?.version?.meta;
-      const name = meta?.name || '';
-      const title = meta?.title || '';
-      const branch = meta?.branch || '';
-      const summary = meta?.summary || '';
-      const matchQuery =
-        !searchQuery ||
-        n.id.toLowerCase().includes(q) ||
-        name.toLowerCase().includes(q) ||
-        title.toLowerCase().includes(q) ||
-        branch.toLowerCase().includes(q) ||
-        summary.toLowerCase().includes(q);
-
-      return {
-        ...n,
-        selected: n.id === selectedVersionId,
-        style: {
-          opacity: matchQuery ? 1 : 0.2,
-          transition: 'opacity 0.2s ease',
-        },
-      };
-    });
-
-    return { layoutedNodes: finalNodes, layoutedEdges: result.edges, orderedBranches: result.orderedBranches };
-  }, [rawDag, layoutMode, searchQuery, selectedVersionId]);
+  useEffect(() => {
+    if (orderedBranches.length > 0) {
+      registerBranches(orderedBranches);
+    }
+  }, [orderedBranches]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<DagNodeData>>(layoutedNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(layoutedEdges);
 
-  // 同步 layout
+  // 拓扑或布局模式变更时更新节点坐标
   useEffect(() => {
-    setNodes(layoutedNodes);
+    setNodes(
+      layoutedNodes.map((n) => {
+        const meta = n.data?.version?.meta;
+        const isMatch =
+          matchesVersionSearch(n.id, meta, searchQuery) &&
+          (!selectedBranch || (meta?.branch || '') === selectedBranch);
+        return {
+          ...n,
+          selected: n.id === selectedVersionId,
+          style: {
+            opacity: isMatch ? 1 : 0.2,
+            transition: 'opacity 0.2s ease',
+          },
+        };
+      })
+    );
     setEdges(layoutedEdges);
+    // 刻意仅在 layoutedNodes/layoutedEdges 变更时重设坐标，高亮状态由下方 effect 原地更新
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layoutedNodes, layoutedEdges, setNodes, setEdges]);
+
+  // 2. 选中/搜索/分支过滤仅原地更新样式与高亮，保留用户拖拽后的节点坐标
+  useEffect(() => {
+    setNodes((prev) =>
+      prev.map((n) => {
+        const meta = n.data?.version?.meta;
+        const isMatch =
+          matchesVersionSearch(n.id, meta, searchQuery) &&
+          (!selectedBranch || (meta?.branch || '') === selectedBranch);
+        const isSelected = n.id === selectedVersionId;
+        const nextOpacity = isMatch ? 1 : 0.2;
+        if (n.selected === isSelected && n.style?.opacity === nextOpacity) {
+          return n;
+        }
+        return {
+          ...n,
+          selected: isSelected,
+          style: {
+            ...n.style,
+            opacity: nextOpacity,
+            transition: 'opacity 0.2s ease',
+          },
+        };
+      })
+    );
+    setEdges((prev) =>
+      prev.map((e) => {
+        const isConnected =
+          Boolean(selectedVersionId) && (e.source === selectedVersionId || e.target === selectedVersionId);
+        const stroke = isConnected ? '#10b981' : '#475569';
+        const strokeWidth = isConnected ? 2 : 1.5;
+        if (e.style?.stroke === stroke && e.style?.strokeWidth === strokeWidth) {
+          return e;
+        }
+        return {
+          ...e,
+          style: {
+            ...e.style,
+            stroke,
+            strokeWidth,
+            transition: 'stroke 0.2s ease, stroke-width 0.2s ease',
+          },
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            color: isConnected ? '#10b981' : '#64748b',
+            width: 14,
+            height: 14,
+          },
+        };
+      })
+    );
+  }, [searchQuery, selectedBranch, selectedVersionId, setNodes, setEdges]);
 
   const onNodeClick = useCallback(
     (_: React.MouseEvent, node: Node) => {
@@ -285,11 +340,11 @@ const DagCanvasInner: React.FC = () => {
             {isBranchListOpen && (
               <div className="p-1.5 flex flex-col gap-0.5 max-h-40 overflow-y-auto scrollbar-thin">
                 {orderedBranches.map((branch) => {
-                  const isCurrent = searchQuery === branch;
+                  const isCurrent = selectedBranch === branch;
                   return (
                     <button
                       key={branch}
-                      onClick={() => setSearchQuery(isCurrent ? '' : branch)}
+                      onClick={() => setSelectedBranch(isCurrent ? null : branch)}
                       className={`px-2 py-0.5 rounded text-left text-[10px] font-mono transition-colors flex items-center justify-between gap-2 ${
                         isCurrent
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-medium'

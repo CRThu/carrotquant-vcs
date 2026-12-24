@@ -59,7 +59,7 @@ impl BranchService {
 
         index_manager.mutate_index(ws_path, |index| {
             if index.branches.contains_key(&trimmed_name) {
-                return Err(VcsError::InvalidOperation(format!(
+                return Err(VcsError::AlreadyExists(format!(
                     "分支 '{}' 已存在",
                     trimmed_name
                 )));
@@ -110,7 +110,7 @@ impl BranchService {
                 return Err(VcsError::BranchNotFound(trimmed_old.to_string()));
             }
             if index.branches.contains_key(trimmed_new) {
-                return Err(VcsError::InvalidOperation(format!(
+                return Err(VcsError::AlreadyExists(format!(
                     "分支 '{}' 已存在",
                     trimmed_new
                 )));
@@ -181,8 +181,14 @@ impl BranchService {
     ) -> Result<(String, Option<String>), VcsError> {
         let trimmed = target.trim();
         index_manager.mutate_index(ws_path, |index| {
-            // 1. 优先匹配分支名（空指针分支须同步清空 active_version）
+            // 1. 优先匹配分支名（空指针分支同步清空 active_version；拒绝悬空指针防止后续提交崩溃）
             if let Some(target_ver) = index.branches.get(trimmed).cloned() {
+                if !target_ver.is_empty() && !index.versions.contains_key(&target_ver) {
+                    return Err(VcsError::VersionNotFound(format!(
+                        "分支 '{}' 指向的版本 '{}' 不存在",
+                        trimmed, target_ver
+                    )));
+                }
                 index.active_branch = trimmed.to_string();
                 index.active_version = if target_ver.is_empty() {
                     None
@@ -194,9 +200,7 @@ impl BranchService {
 
             // 2. 其次通过单一权威 resolve_ref 匹配版本 ID、目录名或标签
             let ver_id = IndexManager::resolve_ref(index, trimmed)?;
-            let branch = index.versions.get(&ver_id).unwrap().branch.clone();
-            index.active_version = Some(ver_id.clone());
-            index.active_branch = branch.clone();
+            let branch = IndexManager::set_active_version_in_index(index, &ver_id)?;
             Ok((branch, Some(ver_id)))
         })
     }
@@ -233,7 +237,7 @@ impl BranchService {
 
             if let Some(existing) = index.tags.get(&trimmed_tag) {
                 if existing != &resolved_ver && !force {
-                    return Err(VcsError::InvalidOperation(format!(
+                    return Err(VcsError::AlreadyExists(format!(
                         "标签 '{}' 已指向版本 '{}'，如需覆盖至 '{}' 请显式指定 --force (force: true)",
                         trimmed_tag, existing, resolved_ver
                     )));

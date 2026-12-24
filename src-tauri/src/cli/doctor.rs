@@ -24,8 +24,9 @@ pub(super) fn run_doctor(
     let mut registered_dirs: HashSet<String> = HashSet::new();
     for (ver_id, meta) in &index.versions {
         let dir_name = IndexManager::version_dir_name(ver_id, meta).to_string();
-        name_map.entry(dir_name.clone()).or_default().push(ver_id.clone());
-        registered_dirs.insert(dir_name.clone());
+        let dir_key = file_ops::normalize_name_key(&dir_name);
+        name_map.entry(dir_key.clone()).or_default().push(ver_id.clone());
+        registered_dirs.insert(dir_key);
         if !ws_path.join(&dir_name).is_dir() {
             issues.push(json!({
                 "kind": "missing_version_dir",
@@ -90,7 +91,7 @@ pub(super) fn run_doctor(
             continue;
         }
         let dir_name = entry.file_name().to_string_lossy().to_string();
-        if dir_name.starts_with('.') || registered_dirs.contains(&dir_name) {
+        if dir_name.starts_with('.') || registered_dirs.contains(&file_ops::normalize_name_key(&dir_name)) {
             continue;
         }
         if entry.path().join(".lock").is_file() {

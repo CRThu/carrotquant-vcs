@@ -21,6 +21,12 @@ pub enum VcsError {
     #[error("策略版本已存在: {0}")]
     VersionAlreadyExists(String),
 
+    #[error("资源已存在: {0}")]
+    AlreadyExists(String),
+
+    #[error("HEAD 并发冲突: {0}")]
+    HeadConflict(String),
+
     #[error("版本名称不合法（仅允许英文字母、数字、下划线及短横线）: {0}")]
     InvalidVersionName(String),
 
@@ -66,6 +72,8 @@ impl VcsError {
             VcsError::VersionNotFound(_) => "VERSION_NOT_FOUND",
             VcsError::VersionLocked(_) => "VERSION_LOCKED",
             VcsError::VersionAlreadyExists(_) => "VERSION_ALREADY_EXISTS",
+            VcsError::AlreadyExists(_) => "ALREADY_EXISTS",
+            VcsError::HeadConflict(_) => "HEAD_CONFLICT",
             VcsError::InvalidVersionName(_) => "INVALID_VERSION_NAME",
             VcsError::PathTraversal(_) => "PATH_TRAVERSAL_FORBIDDEN",
             VcsError::CycleDetected(_) => "DAG_CYCLE_DETECTED",
@@ -78,6 +86,30 @@ impl VcsError {
             VcsError::JsonError(_) => "JSON_PARSE_ERROR",
             VcsError::InvalidOperation(_) => "INVALID_OPERATION",
             VcsError::Unauthorized(_) => "UNAUTHORIZED",
+        }
+    }
+
+    /// 语义化 CLI 退出码：1 通用 / 2 参数与校验 / 3 未找到 / 4 锁或并发冲突
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            VcsError::InvalidVersionName(_)
+            | VcsError::PathTraversal(_)
+            | VcsError::CycleDetected(_)
+            | VcsError::InvalidOperation(_) => 2,
+            VcsError::WorkspaceNotFound(_)
+            | VcsError::VersionNotFound(_)
+            | VcsError::BranchNotFound(_)
+            | VcsError::TagNotFound(_)
+            | VcsError::FileNotFound(_)
+            | VcsError::TrashItemNotFound(_) => 3,
+            VcsError::VersionLocked(_)
+            | VcsError::VersionAlreadyExists(_)
+            | VcsError::AlreadyExists(_)
+            | VcsError::HeadConflict(_) => 4,
+            VcsError::IoError(_)
+            | VcsError::YamlError(_)
+            | VcsError::JsonError(_)
+            | VcsError::Unauthorized(_) => 1,
         }
     }
 }
@@ -107,6 +139,8 @@ impl IntoResponse for VcsError {
             VcsError::VersionNotFound(_) => StatusCode::NOT_FOUND,
             VcsError::VersionLocked(_) => StatusCode::FORBIDDEN,
             VcsError::VersionAlreadyExists(_) => StatusCode::CONFLICT,
+            VcsError::AlreadyExists(_) => StatusCode::CONFLICT,
+            VcsError::HeadConflict(_) => StatusCode::CONFLICT,
             VcsError::InvalidVersionName(_) => StatusCode::BAD_REQUEST,
             VcsError::PathTraversal(_) => StatusCode::BAD_REQUEST,
             VcsError::CycleDetected(_) => StatusCode::BAD_REQUEST,

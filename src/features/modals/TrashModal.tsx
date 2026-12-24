@@ -1,61 +1,96 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Trash2, RotateCcw, AlertTriangle, Check, RotateCw } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import * as api from '../../api/client';
 import { TrashItem } from '../../types';
 import { ModalShell } from './ModalShell';
+import { useEscapeCapture } from '../../hooks/useEscapeCapture';
 
 export const TrashModal: React.FC = () => {
-  const { isTrashModalOpen, setTrashModalOpen, loadOverview, selectVersion } = useWorkspaceStore();
+  const { isTrashModalOpen, setTrashModalOpen, loadOverview, selectVersion } =
+    useWorkspaceStore();
   const [trashItems, setTrashItems] = useState<TrashItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [confirmPurgeOpen, setConfirmPurgeOpen] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   const fetchTrash = async () => {
+    const reqSeq = ++requestSeqRef.current;
+    const epoch = useWorkspaceStore.getState().sessionEpoch;
     setIsLoading(true);
     try {
       const items = await api.listTrash();
+      if (reqSeq !== requestSeqRef.current || epoch !== useWorkspaceStore.getState().sessionEpoch) return;
       setTrashItems(items);
     } catch (err: any) {
+      if (reqSeq !== requestSeqRef.current || epoch !== useWorkspaceStore.getState().sessionEpoch) return;
       setStatusMsg({ type: 'error', text: `获取回收站列表失败: ${api.extractErrorMessage(err)}` });
     } finally {
-      setIsLoading(false);
+      if (reqSeq === requestSeqRef.current && epoch === useWorkspaceStore.getState().sessionEpoch) {
+        setIsLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     if (isTrashModalOpen) {
+      setTrashItems([]);
       setStatusMsg(null);
       setConfirmPurgeOpen(false);
+      setBusyAction(null);
       fetchTrash();
     }
   }, [isTrashModalOpen]);
 
+  useEscapeCapture(confirmPurgeOpen, () => setConfirmPurgeOpen(false));
+  useEscapeCapture(isTrashModalOpen && busyAction !== null && !confirmPurgeOpen, () => {});
+
   if (!isTrashModalOpen) return null;
 
   const handleRestore = async (id: string) => {
+    if (busyAction) return;
+    const epoch = useWorkspaceStore.getState().sessionEpoch;
+    setBusyAction(`restore:${id}`);
     setStatusMsg(null);
     try {
       await api.restoreTrash(id);
+      if (epoch !== useWorkspaceStore.getState().sessionEpoch) return;
       setStatusMsg({ type: 'success', text: `已还原版本: ${id}` });
       await fetchTrash();
+      if (epoch !== useWorkspaceStore.getState().sessionEpoch) return;
       await loadOverview();
+      if (epoch !== useWorkspaceStore.getState().sessionEpoch) return;
       await selectVersion(id);
     } catch (err: any) {
+      if (epoch !== useWorkspaceStore.getState().sessionEpoch) return;
       setStatusMsg({ type: 'error', text: `还原失败: ${api.extractErrorMessage(err)}` });
+    } finally {
+      if (epoch === useWorkspaceStore.getState().sessionEpoch) {
+        setBusyAction(null);
+      }
     }
   };
 
   const handleConfirmPurge = async () => {
+    if (busyAction) return;
+    const epoch = useWorkspaceStore.getState().sessionEpoch;
+    setBusyAction('purge');
     setConfirmPurgeOpen(false);
     setStatusMsg(null);
     try {
       await api.purgeTrash();
+      if (epoch !== useWorkspaceStore.getState().sessionEpoch) return;
       setStatusMsg({ type: 'success', text: '已彻底清空回收站' });
       await fetchTrash();
     } catch (err: any) {
+      if (epoch !== useWorkspaceStore.getState().sessionEpoch) return;
       setStatusMsg({ type: 'error', text: `清空失败: ${api.extractErrorMessage(err)}` });
+    } finally {
+      if (epoch === useWorkspaceStore.getState().sessionEpoch) {
+        setBusyAction(null);
+      }
     }
   };
 
@@ -64,13 +99,16 @@ export const TrashModal: React.FC = () => {
       title="回收站"
       icon={<Trash2 className="w-4 h-4 text-rose-400" />}
       headerExtra={isLoading && <RotateCw className="w-4 h-4 animate-spin text-emerald-400 mr-2" />}
-      onClose={() => setTrashModalOpen(false)}
+      onClose={() => {
+        if (!busyAction) setTrashModalOpen(false);
+      }}
       footer={
         <div className="flex items-center justify-between text-xs">
           {trashItems.length > 0 ? (
             <button
               onClick={() => setConfirmPurgeOpen(true)}
-              className="flex items-center space-x-1 text-rose-400 hover:text-rose-300 font-medium transition-colors"
+              disabled={busyAction !== null}
+              className="flex items-center space-x-1 text-rose-400 hover:text-rose-300 disabled:opacity-50 font-medium transition-colors"
             >
               <AlertTriangle className="w-3.5 h-3.5" />
               <span>清空回收站</span>
@@ -80,8 +118,11 @@ export const TrashModal: React.FC = () => {
           )}
 
           <button
-            onClick={() => setTrashModalOpen(false)}
-            className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded font-medium transition-colors"
+            onClick={() => {
+              if (!busyAction) setTrashModalOpen(false);
+            }}
+            disabled={busyAction !== null}
+            className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-300 rounded font-medium transition-colors"
           >
             关闭
           </button>
@@ -113,7 +154,8 @@ export const TrashModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleConfirmPurge}
-                  className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded text-xs font-medium transition-colors shadow-sm active:scale-[0.98]"
+                  disabled={busyAction !== null}
+                  className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white rounded text-xs font-medium transition-colors shadow-sm active:scale-[0.98]"
                 >
                   确认清空
                 </button>
@@ -170,10 +212,11 @@ export const TrashModal: React.FC = () => {
 
                 <button
                   onClick={() => handleRestore(item.version_id)}
-                  className="flex items-center space-x-1 px-3 py-1.5 bg-[#182234] hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700/60 rounded-md transition-colors font-sans font-medium text-xs active:scale-[0.98]"
+                  disabled={busyAction !== null}
+                  className="flex items-center space-x-1 px-3 py-1.5 bg-[#182234] hover:bg-slate-700 disabled:opacity-50 text-slate-200 hover:text-white border border-slate-700/60 rounded-md transition-colors font-sans font-medium text-xs active:scale-[0.98]"
                 >
                   <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>还原</span>
+                  <span>{busyAction === `restore:${item.version_id}` ? '还原中...' : '还原'}</span>
                 </button>
               </div>
             ))}

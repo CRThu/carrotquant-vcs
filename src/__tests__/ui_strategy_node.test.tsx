@@ -89,8 +89,8 @@ describe('UI: StrategyNode Card Component', () => {
     expect(screen.getByText('61.5%')).toBeInTheDocument();
   });
 
-  it('triggers version selection on card click', () => {
-    render(
+  it('does not attach redundant root onClick (selection is delegated to DagCanvas onNodeClick)', () => {
+    const { container } = render(
       <ReactFlowProvider>
         <StrategyNode
           id="v1_test_model"
@@ -110,7 +110,8 @@ describe('UI: StrategyNode Card Component', () => {
     );
 
     fireEvent.click(screen.getByText('趋势动量策略'));
-    expect(useWorkspaceStore.getState().selectedVersionId).toBe('v1_test_model');
+    expect(useWorkspaceStore.getState().selectedVersionId).toBeNull();
+    expect(container.firstElementChild).toBeTruthy();
   });
 
   it('triggers action buttons (Copy Path, Evolve, Diff, Lock)', async () => {

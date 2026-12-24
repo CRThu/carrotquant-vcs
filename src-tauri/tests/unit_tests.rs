@@ -1095,3 +1095,373 @@ fn test_dag_prune_root_bridge_and_branch_safety() {
     assert_eq!(index.branches.get("main").map(String::as_str), Some(""));
 }
 
+#[test]
+fn test_p0_p1_audit_regressions() {
+    use carrotquant_vcs_lib::core::branch_service::BranchService;
+    use carrotquant_vcs_lib::core::lock_manager;
+    use carrotquant_vcs_lib::core::trash_manager::TrashManager;
+    use carrotquant_vcs_lib::core::version_service::{CreateVersionArgs, VersionService};
+    use carrotquant_vcs_lib::core::workspace::WorkspaceManager;
+    use carrotquant_vcs_lib::errors::VcsError;
+
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let index_mgr = IndexManager::new();
+
+    // 1. init_index 锁内判重，拒绝覆盖已有 cqvcs.yaml
+    WorkspaceManager::init_workspace_dir(&index_mgr, root, Some("AuditWS")).unwrap();
+    let v1 = VersionService::create_version(
+        root,
+        &index_mgr,
+        CreateVersionArgs {
+            name: "alpha_base".to_string(),
+            title: "Alpha".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "main".to_string(),
+            is_empty: true,
+            expect_head: None,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        index_mgr.init_index(root, "Overwrite"),
+        Err(VcsError::AlreadyExists(_))
+    ));
+    assert_eq!(index_mgr.read_index(root).unwrap().workspace_name, "AuditWS");
+
+    // 2. reindex_dir 保护已纳管且被写入 .vcsignore 的已锁定版本；跳过非法中文目录名；新建 v1 不误删 alpha_base
+    lock_manager::lock_version(&root.join("alpha_base")).unwrap();
+    fs::write(root.join(".vcsignore"), "alpha_base/\n").unwrap();
+    fs::create_dir_all(root.join("非法中文目录")).unwrap();
+    fs::create_dir_all(root.join("v1")).unwrap();
+    let re_res = WorkspaceManager::reindex_dir(&index_mgr, root).unwrap();
+    assert!(re_res.cleaned_broken_references.is_empty(), "tracked locked version must not be pruned");
+    let idx_after = index_mgr.read_index(root).unwrap();
+    assert!(idx_after.versions.contains_key(&v1.id));
+    assert_eq!(idx_after.versions.get(&v1.id).unwrap().name, "alpha_base");
+    assert!(!idx_after.versions.values().any(|m| m.name == "非法中文目录"));
+    lock_manager::unlock_version(&root.join("alpha_base")).unwrap();
+    fs::remove_dir_all(root.join("v1")).unwrap();
+    fs::remove_dir_all(root.join("非法中文目录")).unwrap();
+    fs::write(root.join(".vcsignore"), "").unwrap();
+    WorkspaceManager::reindex_dir(&index_mgr, root).unwrap();
+
+    // 3. prune_version 回拨 active_version 优先使用当前 active_branch 分支头
+    BranchService::checkout_new_branch(root, &index_mgr, "exp", Some("v1")).unwrap();
+    let v2 = VersionService::create_version_from_active(
+        root,
+        &index_mgr,
+        CreateVersionArgs {
+            name: "exp_v2".to_string(),
+            title: "Exp2".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "exp".to_string(),
+            is_empty: false,
+            expect_head: None,
+        },
+    )
+    .unwrap();
+    BranchService::checkout(root, &index_mgr, "main").unwrap();
+    VersionService::create_version_from_active(
+        root,
+        &index_mgr,
+        CreateVersionArgs {
+            name: "main_v3".to_string(),
+            title: "Main3".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "main".to_string(),
+            is_empty: false,
+            expect_head: None,
+        },
+    )
+    .unwrap();
+    BranchService::checkout(root, &index_mgr, "exp").unwrap();
+    let v4 = VersionService::create_version_from_active(
+        root,
+        &index_mgr,
+        CreateVersionArgs {
+            name: "exp_v4".to_string(),
+            title: "Exp4".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "exp".to_string(),
+            is_empty: false,
+            expect_head: None,
+        },
+    )
+    .unwrap();
+    VersionService::delete_version(root, &index_mgr, &v4.id).unwrap();
+    let idx_prune = index_mgr.read_index(root).unwrap();
+    assert_eq!(idx_prune.active_branch, "exp");
+    assert_eq!(idx_prune.active_version.as_deref(), Some(v2.id.as_str()));
+
+    // 4. delete_branch 后 checkout/activate 其历史版本不得复活已删分支
+    BranchService::checkout(root, &index_mgr, "main").unwrap();
+    BranchService::delete_branch(root, &index_mgr, "exp").unwrap();
+    let (br_after_co, _) = BranchService::checkout(root, &index_mgr, &v2.id).unwrap();
+    assert_ne!(br_after_co, "exp");
+    VersionService::activate_version(root, &index_mgr, &v2.id).unwrap();
+    assert_ne!(index_mgr.read_index(root).unwrap().active_branch, "exp");
+
+    // 5. 全库删空后再从回收站还原 main 版本，branches["main"] 须恢复非空指针
+    let all_ids: Vec<String> = index_mgr.read_index(root).unwrap().versions.keys().cloned().collect();
+    for vid in all_ids {
+        VersionService::delete_version(root, &index_mgr, &vid).unwrap();
+    }
+    assert_eq!(index_mgr.read_index(root).unwrap().branches.get("main").map(String::as_str), Some(""));
+    VersionService::restore_version(root, &index_mgr, "v1").unwrap();
+    let idx_restored = index_mgr.read_index(root).unwrap();
+    assert_eq!(idx_restored.branches.get("main").map(String::as_str), Some("v1"));
+    assert_eq!(IndexManager::resolve_ref(&idx_restored, "main").unwrap(), "v1");
+
+    // 6. purge_trash 正常清空（非 symlink）
+    TrashManager::purge_trash(root).unwrap();
+    assert!(TrashManager::list_trash(root).unwrap().is_empty());
+
+    // 7. should_skip_internal 逐级拦截 .tmp_* 子目录绕过
+    assert!(carrotquant_vcs_lib::core::file_ops::should_skip_internal(
+        std::path::Path::new(".tmp_foo/secret.py"),
+        true
+    ));
+    assert!(carrotquant_vcs_lib::core::file_ops::should_skip_internal(
+        std::path::Path::new("nested/.lock"),
+        true
+    ));
+    assert!(!carrotquant_vcs_lib::core::file_ops::should_skip_internal(
+        std::path::Path::new("nested/strategy.py"),
+        true
+    ));
+
+    // 8. restore_from_trash 环路元数据须在移动目录前拒绝且不污染磁盘与索引
+    let cyc_dir = root.join(".trash/v9");
+    fs::create_dir_all(&cyc_dir).unwrap();
+    fs::write(
+        root.join(".trash/v9.meta.json"),
+        serde_json::json!({
+            "version_id": "v9",
+            "deleted_at": "2026-12-24 00:00:00",
+            "original_meta": {
+                "name": "cyc_v9",
+                "parents": ["v9"],
+                "branch": "main",
+                "title": "Cycle",
+                "created_at": "2026-12-24 00:00:00",
+                "summary": ""
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let res_cyc = VersionService::restore_version(root, &index_mgr, "v9");
+    assert!(matches!(res_cyc, Err(VcsError::CycleDetected(_))));
+    assert!(cyc_dir.is_dir(), "trash dir must remain untouched on cycle error");
+    assert!(!root.join("cyc_v9").exists(), "target dir must not be created on cycle error");
+    assert!(!index_mgr.read_index(root).unwrap().versions.contains_key("v9"));
+    TrashManager::purge_trash(root).unwrap();
+}
+
+#[test]
+fn test_root_cause_audit_regressions_v2() {
+    use carrotquant_vcs_lib::core::branch_service::BranchService;
+    use carrotquant_vcs_lib::core::file_ops;
+    use carrotquant_vcs_lib::core::lock_manager;
+    use carrotquant_vcs_lib::core::version_service::{CreateVersionArgs, VersionService};
+    use carrotquant_vcs_lib::errors::VcsError;
+
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let index_mgr = IndexManager::new();
+    WorkspaceManager::init_workspace_dir(&index_mgr, root, Some("rc_v2")).unwrap();
+
+    let v1 = VersionService::create_version(
+        root,
+        &index_mgr,
+        CreateVersionArgs {
+            name: "base_v1".to_string(),
+            title: "Base".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "main".to_string(),
+            is_empty: true,
+            expect_head: None,
+        },
+    )
+    .unwrap();
+    let v1_dir = root.join("base_v1");
+    fs::write(v1_dir.join("strategy.py"), "x = 1\n").unwrap();
+    fs::write(v1_dir.join(".lock"), "").unwrap();
+    fs::create_dir_all(v1_dir.join(".tmp_hidden")).unwrap();
+    fs::write(v1_dir.join(".tmp_hidden/secret.py"), "secret").unwrap();
+
+    // 1. checkout 拒绝悬空分支指针（避免后续 commit panic）
+    let mut idx = index_mgr.read_index(root).unwrap();
+    idx.branches.insert("dangling".to_string(), "v999".to_string());
+    index_mgr.write_index(root, &idx).unwrap();
+    let chk = BranchService::checkout(root, &index_mgr, "dangling");
+    assert!(matches!(chk, Err(VcsError::VersionNotFound(_))));
+
+    // 2. resolve_readable_file 与 DiffEngine 统一拦截 .lock / .tmp_*（Windows 含大小写）
+    assert!(file_ops::resolve_readable_file(&v1_dir, ".lock", true).is_err());
+    assert!(file_ops::resolve_readable_file(&v1_dir, ".tmp_hidden/secret.py", true).is_err());
+    #[cfg(windows)]
+    {
+        assert!(file_ops::resolve_readable_file(&v1_dir, ".LOCK", true).is_err());
+        assert!(file_ops::resolve_readable_file(&v1_dir, ".TMP_hidden/secret.py", true).is_err());
+    }
+    let idx = index_mgr.read_index(root).unwrap();
+    assert!(DiffEngine::compute_diff_for_refs(root, &idx, &v1.id, &v1.id, Some(".lock")).is_err());
+    assert!(
+        DiffEngine::compute_diff_for_refs(root, &idx, &v1.id, &v1.id, Some(".tmp_hidden/secret.py"))
+            .is_err()
+    );
+
+    // 3. write_file_atomic 写入成功且不残留临时文件
+    let target = root.join("atomic_note.txt");
+    file_ops::write_file_atomic(&target, "hello atomic").unwrap();
+    assert_eq!(fs::read_to_string(&target).unwrap(), "hello atomic");
+    let leftovers: Vec<_> = fs::read_dir(root)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".tmp_atomic_note"))
+        .collect();
+    assert!(leftovers.is_empty());
+
+    // 4. set_lock_by_ref 单点事务加解锁
+    assert_eq!(lock_manager::set_lock_by_ref(root, &index_mgr, "HEAD", false).unwrap(), v1.id);
+    assert!(!lock_manager::is_locked(&v1_dir));
+    assert_eq!(lock_manager::set_lock_by_ref(root, &index_mgr, "HEAD", true).unwrap(), v1.id);
+    assert!(lock_manager::is_locked(&v1_dir));
+
+    // 5. open_workspace 在 cqvcs.yaml 为目录时显式报错（不误报 WorkspaceNotFound）
+    let bad_ws = root.join("bad_ws");
+    fs::create_dir_all(bad_ws.join("cqvcs.yaml")).unwrap();
+    let mgr = WorkspaceManager::new();
+    assert!(matches!(mgr.open_workspace(&bad_ws), Err(VcsError::InvalidOperation(_))));
+}
+
+#[test]
+fn test_independent_audit_regressions_v3() {
+    use carrotquant_vcs_lib::core::branch_service::BranchService;
+    use carrotquant_vcs_lib::core::version_service::{CreateVersionArgs, UpdateVersionArgs, VersionService};
+    use carrotquant_vcs_lib::core::workspace::WorkspaceManager;
+    use carrotquant_vcs_lib::errors::VcsError;
+
+    let _lock = TEST_CFG_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+    let tmp = tempdir().unwrap();
+    let cfg_path = tmp.path().join("v3_config.yaml");
+    let _env = ConfigEnvGuard::set(&cfg_path);
+
+    let good_ws = tmp.path().join("good_ws");
+    let bad_ws = tmp.path().join("bad_ws");
+    fs::create_dir_all(&bad_ws).unwrap();
+    fs::write(bad_ws.join("cqvcs.yaml"), "versions: [broken yaml").unwrap();
+
+    let mgr = WorkspaceManager::new();
+    mgr.open_workspace(&good_ws).unwrap();
+
+    // 1. 打开损坏工作区失败时，不得替换当前健康活动工作区或污染 recent_workspaces
+    assert!(mgr.open_workspace(&bad_ws).is_err());
+    assert_eq!(
+        mgr.get_active_workspace_path().unwrap().canonicalize().unwrap(),
+        good_ws.canonicalize().unwrap()
+    );
+    let global_cfg = WorkspaceManager::load_global_config().unwrap();
+    assert!(!global_cfg.recent_workspaces.iter().any(|p| p.contains("bad_ws")));
+
+    // 2. 删除被无自有提交分支指向的版本时，分支应回退至被删节点仍存在的父节点而非静默消失
+    let index_mgr = IndexManager::new();
+    let v1 = VersionService::create_version_from_active(
+        &good_ws,
+        &index_mgr,
+        CreateVersionArgs {
+            name: "alpha".to_string(),
+            title: "Alpha".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "main".to_string(),
+            is_empty: true,
+            expect_head: None,
+        },
+    )
+    .unwrap();
+    let v2 = VersionService::create_version_from_active(
+        &good_ws,
+        &index_mgr,
+        CreateVersionArgs {
+            name: "beta".to_string(),
+            title: "Beta".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "main".to_string(),
+            is_empty: false,
+            expect_head: None,
+        },
+    )
+    .unwrap();
+    BranchService::create_branch(&good_ws, &index_mgr, "exp", Some(&v2.id)).unwrap();
+    VersionService::delete_version(&good_ws, &index_mgr, &v2.id).unwrap();
+    let idx = index_mgr.read_index(&good_ws).unwrap();
+    assert_eq!(idx.branches.get("exp").map(String::as_str), Some(v1.id.as_str()));
+
+    // 3. meta.name == "" 时更新为物理目录名 "v1" 不应误报重名或失败
+    let mut idx_empty = index_mgr.read_index(&good_ws).unwrap();
+    idx_empty.versions.get_mut(&v1.id).unwrap().name = "".to_string();
+    fs::write(good_ws.join("cqvcs.yaml"), serde_yaml::to_string(&idx_empty).unwrap()).unwrap();
+    let updated = VersionService::update_version_meta(
+        &good_ws,
+        &index_mgr,
+        &v1.id,
+        UpdateVersionArgs {
+            name: Some(v1.id.clone()),
+            title: None,
+            summary: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(updated.meta.name, v1.id);
+
+    // 4. 索引内版本目录即使从磁盘消失，也拒绝创建同名版本
+    let v1_dir = good_ws.join(&v1.id);
+    if v1_dir.exists() {
+        fs::remove_dir_all(&v1_dir).unwrap();
+    }
+    let dup = VersionService::create_version_from_active(
+        &good_ws,
+        &index_mgr,
+        CreateVersionArgs {
+            name: v1.id.clone(),
+            title: "Dup".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "fresh".to_string(),
+            is_empty: true,
+            expect_head: None,
+        },
+    );
+    assert!(matches!(dup, Err(VcsError::VersionAlreadyExists(_))));
+
+    // 5. 空白目录名更新在内核层被拒绝（与 CLI update -n "" 一致）
+    assert!(matches!(
+        VersionService::update_version_meta(
+            &good_ws,
+            &index_mgr,
+            &v1.id,
+            UpdateVersionArgs {
+                name: Some("   ".to_string()),
+                title: None,
+                summary: None,
+            },
+        ),
+        Err(VcsError::InvalidOperation(_))
+    ));
+
+    // 6. 随机命名纯小写英文字母 + 下划线（绝不含数字）
+    let idx_rand = index_mgr.read_index(&good_ws).unwrap();
+    let rname = file_ops::generate_unique_version_name(&good_ws, &idx_rand).unwrap();
+    assert!(rname.contains('_') && rname.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+}
+
+

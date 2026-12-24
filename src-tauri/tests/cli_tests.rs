@@ -1,8 +1,8 @@
+use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use tempfile::tempdir;
-use serde_json::Value;
 
 /// 获取编译出的 cqvcs 二进制路径
 fn get_vcs_bin() -> PathBuf {
@@ -37,26 +37,19 @@ fn test_cli_init_and_status() {
     let tmp_path = tmp.path().to_string_lossy().to_string();
 
     // 1. 初始化工作区
-    let (ok, stdout, stderr) = run_vcs(&["init", &tmp_path, "--name", "AlphaRepo", "--json"]);
+    let (ok, stdout, stderr) = run_vcs(&["init", &tmp_path, "--name", "AlphaRepo"]);
     assert!(ok, "cqvcs init failed: {}", stderr);
-    let val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(val["success"], true);
-    assert_eq!(val["workspace_name"], "AlphaRepo");
+    assert!(stdout.contains("AlphaRepo"));
+    assert!(stdout.contains("main"));
     assert!(tmp.path().join("cqvcs.yaml").is_file());
     assert!(tmp.path().join(".vcsignore").is_file());
 
-    // 2. 查看状态 (JSON 模式)
-    let (ok, stdout, stderr) = run_vcs(&["-C", &tmp_path, "status", "--json"]);
-    assert!(ok, "cqvcs status --json failed: {}", stderr);
-    let val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(val["active_branch"], "main");
-    assert_eq!(val["versions_count"], 0);
-
-    // 3. 查看状态 (纯文本工业风模式)
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "status"]);
-    assert!(ok);
+    // 2. 查看状态
+    let (ok, stdout, stderr) = run_vcs(&["-C", &tmp_path, "status"]);
+    assert!(ok, "cqvcs status failed: {}", stderr);
     assert!(stdout.contains("AlphaRepo"));
     assert!(stdout.contains("main"));
+    assert!(stdout.contains("版本总数: 0"));
 }
 
 #[test]
@@ -67,13 +60,11 @@ fn test_cli_commit_and_log() {
 
     // 1. 初始空提交 (v1，仅创建空目录)
     let (ok, stdout, stderr) = run_vcs(&[
-        "-C", &tmp_path, "commit", "-m", "初始基准策略", "--name", "v1_baseline", "--empty", "--json",
+        "-C", &tmp_path, "commit", "-m", "初始基准策略", "--name", "v1_baseline", "--empty",
     ]);
     assert!(ok, "commit v1 failed: {}", stderr);
-    let val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(val["success"], true);
-    assert_eq!(val["version"]["id"], "v1");
-    assert_eq!(val["version"]["meta"]["name"], "v1_baseline");
+    assert!(stdout.contains("v1"));
+    assert!(stdout.contains("v1_baseline"));
     let v1_dir = tmp.path().join("v1_baseline");
     assert!(v1_dir.is_dir());
     assert_eq!(fs::read_dir(&v1_dir).unwrap().count(), 0);
@@ -83,21 +74,20 @@ fn test_cli_commit_and_log() {
 
     // 2. 派生提交 (v2，默认从活跃版本 v1 派生)
     let (ok, stdout, stderr) = run_vcs(&[
-        "-C", &tmp_path, "commit", "-m", "加入 RSI 过滤", "--name", "v2_rsi", "--json",
+        "-C", &tmp_path, "commit", "-m", "加入 RSI 过滤", "--name", "v2_rsi",
     ]);
     assert!(ok, "commit v2 failed: {}", stderr);
-    let val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(val["version"]["id"], "v2");
-    assert_eq!(val["version"]["meta"]["parents"][0], "v1");
+    assert!(stdout.contains("v2"));
+    assert!(stdout.contains("v2_rsi"));
     assert!(tmp.path().join("v2_rsi/run_backtest.py").is_file());
 
-    // 3. 查看历史拓扑 log
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "log", "--json"]);
+    // 3. 查看历史拓扑 log（按 ID 降序且包含路径）
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "log"]);
     assert!(ok);
-    let nodes: Vec<Value> = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(nodes.len(), 2);
-    assert_eq!(nodes[0]["id"], "v2");
-    assert_eq!(nodes[1]["id"], "v1");
+    let pos_v2 = stdout.find("v2").expect("v2 missing in log");
+    let pos_v1 = stdout.find("v1").expect("v1 missing in log");
+    assert!(pos_v2 < pos_v1, "log should sort descending: {}", stdout);
+    assert!(stdout.contains("/v2_rsi"));
 
     // 4. 单行 log
     let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "log", "--oneline"]);
@@ -118,16 +108,14 @@ fn test_cli_branch_and_checkout() {
     assert!(ok, "branch create failed: {}", stderr);
 
     // 2. 切换分支
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "checkout", "feature/momentum", "--json"]);
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "checkout", "feature/momentum"]);
     assert!(ok);
-    let val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(val["branch"], "feature/momentum");
+    assert!(stdout.contains("feature/momentum"));
 
     // 3. 创建并切换新分支
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "checkout", "-b", "dev/exp", "--json"]);
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "checkout", "-b", "dev/exp"]);
     assert!(ok);
-    let val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(val["branch"], "dev/exp");
+    assert!(stdout.contains("dev/exp"));
 
     // 4. 重命名分支
     let (ok, _, _) = run_vcs(&["-C", &tmp_path, "branch", "-m", "feature/momentum", "feature/trend"]);
@@ -163,28 +151,26 @@ fn test_cli_merge_flow() {
 
     // 非法目录名必须在前置校验直接失败
     let (ok_bad_name, _, stderr_bad_name) = run_vcs(&[
-        "-C", &tmp_path, "merge", "branch_a", "-m", "Bad name", "--name", "bad/name", "--json",
+        "-C", &tmp_path, "merge", "branch_a", "-m", "Bad name", "--name", "bad/name",
     ]);
     assert!(!ok_bad_name, "invalid merge name should fail");
-    assert!(stderr_bad_name.contains("INVALID_VERSION_NAME"));
+    assert!(stderr_bad_name.contains("[INVALID_VERSION_NAME]"));
 
-    // 非法 --seed（虽是有效引用 v1，但不在合并 parents [v3, v2] 中）必须显式失败，不能静默建空目录
+    // 非法 --seed（虽是有效引用 v1，但不在合并 parents [v3, v2] 中）必须显式失败
     let (ok_bad, _, stderr_bad) = run_vcs(&[
-        "-C", &tmp_path, "merge", "branch_a", "-m", "Bad seed", "--name", "combo_bad", "--seed", "v1", "--json",
+        "-C", &tmp_path, "merge", "branch_a", "-m", "Bad seed", "--name", "combo_bad", "--seed", "v1",
     ]);
     assert!(!ok_bad, "invalid seed should fail");
-    assert!(stderr_bad.contains("INVALID_OPERATION"));
+    assert!(stderr_bad.contains("[INVALID_OPERATION]"));
     assert!(!tmp.path().join("combo_bad").exists());
 
     // Merge branch_a (v2) into branch_b (v3)，显式指定 --seed v2 继承 branch_a 代码
     let (ok, stdout, stderr) = run_vcs(&[
-        "-C", &tmp_path, "merge", "branch_a", "-m", "Merge branch A into B", "--name", "combo_ab", "--seed", "v2", "--json",
+        "-C", &tmp_path, "merge", "branch_a", "-m", "Merge branch A into B", "--name", "combo_ab", "--seed", "v2",
     ]);
     assert!(ok, "merge failed: {}", stderr);
-    let val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(val["success"], true);
-    assert_eq!(val["version"]["id"], "v4");
-    assert_eq!(val["version"]["meta"]["parents"].as_array().unwrap().len(), 2);
+    assert!(stdout.contains("v4"));
+    assert!(stdout.contains("combo_ab"));
     assert_eq!(
         fs::read_to_string(tmp.path().join("combo_ab/strategy.py")).unwrap(),
         "print('feat_a')\n"
@@ -208,12 +194,11 @@ fn test_cli_lock_and_show() {
     fs::create_dir_all(metrics_path.parent().unwrap()).unwrap();
     fs::write(&metrics_path, "sharpe: 2.15\nmax_drawdown: 0.08\nannual_return: 0.36\n").unwrap();
 
-    // 3. show 自动解析并展示指标
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "show", "v1", "--json"]);
+    // 3. show 自动解析并展示指标与锁定状态
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "show", "v1"]);
     assert!(ok);
-    let val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(val["is_locked"], true);
-    assert_eq!(val["metrics"]["sharpe"], 2.15);
+    assert!(stdout.contains("已物理锁定"));
+    assert!(stdout.contains("sharpe: 2.15"));
 
     // 4. 解锁
     let (ok, _, _) = run_vcs(&["-C", &tmp_path, "unlock", "v1"]);
@@ -231,16 +216,30 @@ fn test_cli_diff_and_stat() {
     let v1_src = tmp.path().join("v1/src");
     fs::create_dir_all(&v1_src).unwrap();
     fs::write(v1_src.join("strategy.py"), "# Baseline strategy\n").unwrap();
+    fs::write(v1_src.join("unchanged.py"), "# Same\n").unwrap();
     run_vcs(&["-C", &tmp_path, "commit", "-m", "v2", "--name", "v2"]);
 
     // 修改 v2 中的 strategy.py
     let strategy_file = tmp.path().join("v2/src/strategy.py");
     fs::write(&strategy_file, "# Modified strategy\nprint('Alpha')\n").unwrap();
 
+    // 默认仅输出变动文件，不含 unchanged.py
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "diff", "v1", "v2"]);
+    assert!(ok);
+    assert!(stdout.contains("strategy.py"));
+    assert!(!stdout.contains("unchanged.py"));
+
+    // --all 包含 unchanged.py
+    let (ok, stdout_all, _) = run_vcs(&["-C", &tmp_path, "diff", "v1", "v2", "--all"]);
+    assert!(ok);
+    assert!(stdout_all.contains("strategy.py"));
+    assert!(stdout_all.contains("unchanged.py"));
+
     // 执行 diff --stat
     let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "diff", "v1", "v2", "--stat"]);
     assert!(ok);
     assert!(stdout.contains("strategy.py"));
+    assert!(!stdout.contains("unchanged.py"));
 }
 
 #[test]
@@ -249,10 +248,10 @@ fn test_cli_error_exit_code() {
     let tmp_path = tmp.path().to_string_lossy().to_string();
     run_vcs(&["init", &tmp_path]);
 
-    // 查看不存在的版本应该返回失败退出码 (非 0)
+    // 查看不存在的版本应该返回失败退出码 (非 0) 且带错误码
     let (ok, _, stderr) = run_vcs(&["-C", &tmp_path, "show", "v999"]);
     assert!(!ok);
-    assert!(stderr.contains("error"));
+    assert!(stderr.contains("[VERSION_NOT_FOUND]"), "unexpected stderr: {}", stderr);
 }
 
 #[test]
@@ -265,6 +264,7 @@ fn test_cli_help_and_all_subcommands() {
     let (ok, stdout, _) = run_vcs(&["--help"]);
     assert!(ok);
     assert!(!stdout.contains("\n  gui"), "cqvcs CLI must not expose gui subcommand");
+    assert!(!stdout.contains("--json"), "cqvcs CLI must not expose --json");
     assert!(stdout.contains("server"));
     assert!(stdout.contains("init"));
     assert!(stdout.contains("status"));
@@ -284,6 +284,18 @@ fn test_cli_help_and_all_subcommands() {
     assert!(stdout.contains("compare"));
     assert!(stdout.contains("doctor"));
     assert!(stdout.contains("reindex"));
+
+    // 验证 commit --help 说明克隆派生语义与无数字随机英文名
+    let (ok, commit_help, _) = run_vcs(&["commit", "--help"]);
+    assert!(ok);
+    assert!(commit_help.contains("克隆"));
+    assert!(commit_help.contains("无数字随机英文名"));
+
+    // 验证 diff --help 暴露 --all 且不再暴露 --changed-only
+    let (ok, diff_help, _) = run_vcs(&["diff", "--help"]);
+    assert!(ok);
+    assert!(diff_help.contains("--all"));
+    assert!(!diff_help.contains("--changed-only"));
 
     // 验证 server --help 使用 --bind 且不再暴露 --port
     let (ok, stdout, _) = run_vcs(&["server", "--help"]);
@@ -329,9 +341,18 @@ async fn test_cli_server_subcommand_startup_and_health_probe() {
     let bin = get_vcs_bin();
     let port = 37788;
     let bind = format!("127.0.0.1:{}", port);
+
+    // 即使绑定回环地址，未传 --token 且未传 --insecure 也必须拒绝启动（退出码 2）
+    let denied = Command::new(&bin)
+        .args(&["server", "--bind", &bind])
+        .output()
+        .expect("Failed to run bare loopback server");
+    assert_eq!(denied.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("--insecure"));
+
     let _child = ChildGuard::new(
         Command::new(&bin)
-            .args(&["server", "--bind", &bind])
+            .args(&["server", "--bind", &bind, "--insecure"])
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -400,16 +421,31 @@ async fn test_cli_server_bind_with_token_auth() {
 }
 
 #[tokio::test]
-async fn test_cli_server_non_loopback_warns_without_token() {
+async fn test_cli_server_non_loopback_requires_token_or_insecure() {
     let bin = get_vcs_bin();
     let bind = "0.0.0.0:37790";
+
+    // 未传 --token 且未传 --insecure 时必须拒绝启动（退出码 2）
+    let denied = Command::new(&bin)
+        .args(&["server", "--bind", bind])
+        .output()
+        .expect("Failed to run server subprocess");
+    assert_eq!(denied.status.code(), Some(2));
+    let denied_err = String::from_utf8_lossy(&denied.stderr);
+    assert!(
+        denied_err.contains("--insecure"),
+        "expected --insecure hint in stderr, got: {}",
+        denied_err
+    );
+
+    // 显式传 --insecure 后允许在非回环地址无 Token 启动并打印警告
     let mut guard = ChildGuard::new(
         Command::new(&bin)
-            .args(&["server", "--bind", bind])
+            .args(&["server", "--bind", bind, "--insecure"])
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
-            .expect("Failed to start 0.0.0.0 server subprocess"),
+            .expect("Failed to start 0.0.0.0 --insecure server subprocess"),
     );
 
     let client = reqwest::Client::new();
@@ -424,13 +460,13 @@ async fn test_cli_server_non_loopback_warns_without_token() {
             }
         }
     }
-    assert!(started, "0.0.0.0 server failed to answer health probe");
+    assert!(started, "0.0.0.0 --insecure server failed to answer health probe");
 
     let output = guard.wait_output();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("非回环地址"),
-        "expected non-loopback warning in stderr, got: {}",
+        stderr.contains("--insecure"),
+        "expected --insecure warning in stderr, got: {}",
         stderr
     );
 }
@@ -443,45 +479,40 @@ fn test_cli_tags_lifecycle() {
     run_vcs(&["-C", &tmp_path, "commit", "-m", "Base", "--name", "base", "--empty"]);
 
     // 1. 打标
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "tag", "prod-v1.0", "v1", "--json"]);
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "tag", "prod-v1.0", "v1"]);
     assert!(ok);
-    let val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(val["tag"], "prod-v1.0");
-    assert_eq!(val["version"], "v1");
+    assert!(stdout.contains("prod-v1.0"));
+    assert!(stdout.contains("v1"));
 
     // 2. 列出标签
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "tag", "--json"]);
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "tag"]);
     assert!(ok);
-    let val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(val["tags"]["prod-v1.0"], "v1");
+    assert!(stdout.contains("prod-v1.0 -> v1"));
 
     // 3. 删除标签
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "tag", "-d", "prod-v1.0", "--json"]);
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "tag", "-d", "prod-v1.0"]);
     assert!(ok);
-    let val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(val["deleted_tag"], "prod-v1.0");
+    assert!(stdout.contains("prod-v1.0"));
 
     // 4. 再次列出，已无此标签
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "tag", "--json"]);
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "tag"]);
     assert!(ok);
-    let val: Value = serde_json::from_str(&stdout).unwrap();
-    assert!(val["tags"].as_object().unwrap().is_empty());
+    assert!(!stdout.contains("prod-v1.0"));
 }
 
 #[test]
 fn test_cli_agent_commands_end_to_end() {
     let tmp = tempdir().unwrap();
     let tmp_path = tmp.path().to_string_lossy().to_string();
-    let (ok, _, stderr) = run_vcs(&["init", &tmp_path, "--name", "AgentWS", "--json"]);
+    let (ok, _, stderr) = run_vcs(&["init", &tmp_path, "--name", "AgentWS"]);
     assert!(ok, "init failed: {}", stderr);
 
-    // 1. commit 返回 abs_path，支持 --expect-head
+    // 1. commit 输出路径，支持 --expect-head
     let (ok, stdout, stderr) = run_vcs(&[
-        "-C", &tmp_path, "commit", "-m", "base", "--name", "alpha", "--empty", "--json",
+        "-C", &tmp_path, "commit", "-m", "base", "--name", "alpha", "--empty",
     ]);
     assert!(ok, "commit v1 failed: {}", stderr);
-    let v1: Value = serde_json::from_str(&stdout).unwrap();
-    assert!(v1["version"]["abs_path"].as_str().unwrap().ends_with("/alpha"));
+    assert!(stdout.contains("/alpha"));
     let v1_dir = tmp.path().join("alpha");
     fs::create_dir_all(v1_dir.join("artifacts")).unwrap();
     fs::write(v1_dir.join("run.py"), "line1\nline2\nline3\nline4\nline5\n").unwrap();
@@ -489,58 +520,53 @@ fn test_cli_agent_commands_end_to_end() {
     fs::write(v1_dir.join("artifacts/metrics.yaml"), "sharpe: 1.5\nmax_dd: 0.12\n").unwrap();
 
     let (ok_bad_head, _, err_head) = run_vcs(&[
-        "-C", &tmp_path, "commit", "-m", "bad", "--expect-head", "v99", "--json",
+        "-C", &tmp_path, "commit", "-m", "bad", "--expect-head", "v99",
     ]);
     assert!(!ok_bad_head);
-    assert!(err_head.contains("VERSION_NOT_FOUND"));
+    assert!(err_head.contains("[VERSION_NOT_FOUND]"));
 
     let (ok, stdout, stderr) = run_vcs(&[
-        "-C", &tmp_path, "commit", "-m", "iter2", "--name", "beta", "--expect-head", "alpha", "--json",
+        "-C", &tmp_path, "commit", "-m", "iter2", "--name", "beta", "--expect-head", "alpha",
     ]);
     assert!(ok, "commit v2 failed: {}", stderr);
-    let v2: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(v2["version"]["id"], "v2");
+    assert!(stdout.contains("v2"));
     fs::write(tmp.path().join("beta/run.py"), "line1\nline2_mod\nline3\nline4\nline5\n").unwrap();
     fs::write(tmp.path().join("beta/artifacts/metrics.yaml"), "sharpe: 2.3\nmax_dd: 0.08\n").unwrap();
 
     // 错误 expect-head 拦截并发踩踏
     let (ok_stale, _, err_stale) = run_vcs(&[
-        "-C", &tmp_path, "commit", "-m", "stale", "--expect-head", "v1", "--json",
+        "-C", &tmp_path, "commit", "-m", "stale", "--expect-head", "v1",
     ]);
     assert!(!ok_stale);
-    assert!(err_stale.contains("INVALID_OPERATION"));
+    assert!(err_stale.contains("[HEAD_CONFLICT]"));
 
-    // 2. log --json 拍平（无 data.version 壳，含 rank 与 abs_path）
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "log", "--json"]);
+    // 2. log 含 abs_path 且降序
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "log"]);
     assert!(ok);
-    let logs: Vec<Value> = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(logs[0]["id"], "v2");
-    assert_eq!(logs[0]["rank"], 1);
-    assert!(logs[0].get("data").is_none());
-    assert!(logs[0]["abs_path"].as_str().unwrap().ends_with("/beta"));
+    assert!(stdout.find("v2").unwrap() < stdout.find("v1").unwrap());
+    assert!(stdout.contains("/beta"));
 
     // 3. tag 防覆盖 + resolve_ref（tag / 目录名 / HEAD）
-    assert!(run_vcs(&["-C", &tmp_path, "tag", "prod", "alpha", "--json"]).0);
-    let (ok_dup_tag, _, err_dup_tag) = run_vcs(&["-C", &tmp_path, "tag", "prod", "HEAD", "--json"]);
+    assert!(run_vcs(&["-C", &tmp_path, "tag", "prod", "alpha"]).0);
+    let (ok_dup_tag, _, err_dup_tag) = run_vcs(&["-C", &tmp_path, "tag", "prod", "HEAD"]);
     assert!(!ok_dup_tag);
-    assert!(err_dup_tag.contains("INVALID_OPERATION"));
-    assert!(run_vcs(&["-C", &tmp_path, "tag", "prod", "beta", "--force", "--json"]).0);
+    assert!(err_dup_tag.contains("[ALREADY_EXISTS]"));
+    assert!(run_vcs(&["-C", &tmp_path, "tag", "prod", "beta", "--force"]).0);
 
-    // 4. diff 增强（--stat --json / --name-only / --changed-only / --unified）
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "diff", "alpha", "prod", "--stat", "--json"]);
+    // 4. diff 默认仅变更、--all 含未变、--stat / --name-only / -p -U
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "diff", "alpha", "prod", "--stat"]);
     assert!(ok);
-    let stat_val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(stat_val["base_version"], "v1");
-    assert_eq!(stat_val["target_version"], "v2");
-    assert_eq!(stat_val["stats"]["modified"], 2);
-    assert_eq!(stat_val["stats"]["unchanged"], 1);
-    assert_eq!(stat_val["changed_files"].as_array().unwrap().len(), 2);
+    assert!(stdout.contains("+0 ~2 -0 (未变 1)"));
+    assert!(!stdout.contains("keep.txt"));
 
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "diff", "v1", "v2", "--name-only", "--json"]);
+    let (ok, stdout_all, _) = run_vcs(&["-C", &tmp_path, "diff", "alpha", "prod", "--all"]);
     assert!(ok);
-    let names_val: Value = serde_json::from_str(&stdout).unwrap();
-    let paths = names_val["paths"].as_array().unwrap();
-    assert!(!paths.iter().any(|p| p.as_str() == Some("keep.txt")));
+    assert!(stdout_all.contains("keep.txt"));
+
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "diff", "v1", "v2", "--name-only"]);
+    assert!(ok);
+    assert!(!stdout.contains("keep.txt"));
+    assert!(stdout.contains("run.py"));
 
     let (ok, stdout, _) = run_vcs(&[
         "-C", &tmp_path, "diff", "v1", "v2", "-p", "run.py", "-U", "1",
@@ -551,52 +577,46 @@ fn test_cli_agent_commands_end_to_end() {
     assert!(stdout.contains("+line2_mod"));
 
     // 5. compare 横向指标对比
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "compare", "alpha", "prod", "--json"]);
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "compare", "alpha", "prod"]);
     assert!(ok);
-    let cmp_val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(cmp_val["versions"].as_array().unwrap().len(), 2);
-    assert_eq!(cmp_val["versions"][1]["metrics"]["sharpe"], 2.3);
+    assert!(stdout.contains("sharpe"));
+    assert!(stdout.contains("2.3"));
 
     // 6. update 重命名与修改标题/摘要
     let (ok, stdout, stderr) = run_vcs(&[
-        "-C", &tmp_path, "update", "beta", "--name", "beta_v2", "-t", "Beta Title", "-m", "Beta Sum", "--json",
+        "-C", &tmp_path, "update", "beta", "--name", "beta_v2", "-t", "Beta Title", "-m", "Beta Sum",
     ]);
     assert!(ok, "update failed: {}", stderr);
-    let upd: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(upd["version"]["meta"]["name"], "beta_v2");
-    assert_eq!(upd["version"]["meta"]["title"], "Beta Title");
-    assert!(upd["version"]["abs_path"].as_str().unwrap().ends_with("/beta_v2"));
+    assert!(stdout.contains("beta_v2"));
+    assert!(stdout.contains("Beta Title"));
+    assert!(stdout.contains("/beta_v2"));
 
     // 7. lock/unlock 支持目录名引用
-    assert!(run_vcs(&["-C", &tmp_path, "lock", "beta_v2", "--json"]).0);
-    let (ok_del_locked, _, err_locked) = run_vcs(&["-C", &tmp_path, "delete", "beta_v2", "--json"]);
+    assert!(run_vcs(&["-C", &tmp_path, "lock", "beta_v2"]).0);
+    let (ok_del_locked, _, err_locked) = run_vcs(&["-C", &tmp_path, "delete", "beta_v2"]);
     assert!(!ok_del_locked);
-    assert!(err_locked.contains("VERSION_LOCKED"));
-    assert!(run_vcs(&["-C", &tmp_path, "unlock", "beta_v2", "--json"]).0);
+    assert!(err_locked.contains("[VERSION_LOCKED]"));
+    assert!(run_vcs(&["-C", &tmp_path, "unlock", "beta_v2"]).0);
 
     // 8. delete + trash list / restore / purge
-    assert!(run_vcs(&["-C", &tmp_path, "delete", "beta_v2", "--json"]).0);
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "trash", "list", "--json"]);
+    assert!(run_vcs(&["-C", &tmp_path, "delete", "beta_v2"]).0);
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "trash", "list"]);
     assert!(ok);
-    let trash_val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(trash_val["items"].as_array().unwrap().len(), 1);
-    assert!(run_vcs(&["-C", &tmp_path, "trash", "restore", "v2", "--json"]).0);
+    assert!(stdout.contains("v2 (beta_v2)"));
+    assert!(run_vcs(&["-C", &tmp_path, "trash", "restore", "v2"]).0);
     assert!(tmp.path().join("beta_v2").is_dir());
 
-    // 9. doctor：健康时返回 0；出现未纳管目录或孤儿锁时返回 1
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "doctor", "--json"]);
+    // 9. doctor：健康时返回 0；出现未纳管目录或孤儿锁时返回 1 且写 stderr
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "doctor"]);
     assert!(ok);
-    let doc_ok: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(doc_ok["healthy"], true);
+    assert!(stdout.contains("体检通过"));
 
     fs::create_dir_all(tmp.path().join("stray_folder")).unwrap();
     fs::write(tmp.path().join("stray_folder/.lock"), "").unwrap();
-    let (ok_bad, stdout_bad, stderr_bad) = run_vcs(&["-C", &tmp_path, "doctor", "--json"]);
+    let (ok_bad, stdout_bad, stderr_bad) = run_vcs(&["-C", &tmp_path, "doctor"]);
     assert!(!ok_bad);
-    assert!(stderr_bad.is_empty(), "doctor --json should emit single JSON on stdout");
-    let doc_bad: Value = serde_json::from_str(&stdout_bad).unwrap();
-    assert_eq!(doc_bad["healthy"], false);
-    assert!(doc_bad["issues"].as_array().unwrap().len() >= 2);
+    assert!(stdout_bad.is_empty(), "doctor unhealthy should write stderr, got stdout: {}", stdout_bad);
+    assert!(stderr_bad.contains("stray_folder"));
 }
 
 #[test]
@@ -609,24 +629,28 @@ fn test_cli_checkout_refs_commit_from_trash_purge_and_doctor_faults() {
     assert!(run_vcs(&["-C", &tmp_path, "commit", "-m", "v2", "--name", "beta"]).0);
 
     // 1. checkout 支持版本 ID 与 tag；commit --from 支持从指定引用派生
-    assert!(run_vcs(&["-C", &tmp_path, "checkout", "stable", "--json"]).0);
-    let (ok_st, st_out, _) = run_vcs(&["-C", &tmp_path, "status", "--json"]);
+    assert!(run_vcs(&["-C", &tmp_path, "checkout", "stable"]).0);
+    let (ok_st, st_out, _) = run_vcs(&["-C", &tmp_path, "status"]);
     assert!(ok_st);
-    assert_eq!(serde_json::from_str::<Value>(&st_out).unwrap()["active_version"], "v1");
+    assert!(st_out.contains("当前版本: v1"));
 
-    assert!(run_vcs(&["-C", &tmp_path, "checkout", "v2", "--json"]).0);
-    let (ok_from, from_out, from_err) = run_vcs(&[
-        "-C", &tmp_path, "commit", "-m", "from-v1", "--name", "gamma", "--from", "stable", "-b", "exp/from", "--json",
+    assert!(run_vcs(&["-C", &tmp_path, "checkout", "v2"]).0);
+    let (ok_from, _, from_err) = run_vcs(&[
+        "-C", &tmp_path, "commit", "-m", "from-v1", "--name", "gamma", "--from", "stable", "-b", "exp/from",
     ]);
     assert!(ok_from, "commit --from failed: {}", from_err);
-    assert_eq!(serde_json::from_str::<Value>(&from_out).unwrap()["version"]["meta"]["parents"][0], "v1");
+    let (ok_show, show_out, _) = run_vcs(&["-C", &tmp_path, "show", "gamma"]);
+    assert!(ok_show);
+    assert!(show_out.contains("[\"v1\"]"));
 
-    // 2. trash purge 物理清空回收站
-    assert!(run_vcs(&["-C", &tmp_path, "delete", "gamma", "--json"]).0);
+    // 2. trash purge 未传 --yes 必须拒绝；显式 --yes 后物理清空回收站
+    assert!(run_vcs(&["-C", &tmp_path, "delete", "gamma"]).0);
     assert!(tmp.path().join(".trash/v3").is_dir());
-    let (ok_purge, purge_out, _) = run_vcs(&["-C", &tmp_path, "trash", "purge", "--json"]);
+    let (ok_purge_no_yes, _, _) = run_vcs(&["-C", &tmp_path, "trash", "purge"]);
+    assert!(!ok_purge_no_yes, "trash purge without --yes must fail");
+    assert!(tmp.path().join(".trash/v3").is_dir());
+    let (ok_purge, _, _) = run_vcs(&["-C", &tmp_path, "trash", "purge", "--yes"]);
     assert!(ok_purge);
-    assert_eq!(serde_json::from_str::<Value>(&purge_out).unwrap()["success"], true);
     assert!(!tmp.path().join(".trash/v3").exists());
 
     // 3. doctor 检测非法 .vcsignore、悬空分支/标签、重复目录名与 DAG 环
@@ -640,20 +664,13 @@ fn test_cli_checkout_refs_commit_from_trash_purge_and_doctor_faults() {
     doc["versions"]["v1"]["parents"] = serde_yaml::Value::Sequence(vec![serde_yaml::Value::String("v2".to_string())]);
     fs::write(&idx_path, serde_yaml::to_string(&doc).unwrap()).unwrap();
 
-    let (ok_doc, doc_out, _) = run_vcs(&["-C", &tmp_path, "doctor", "--json"]);
+    let (ok_doc, _, doc_err) = run_vcs(&["-C", &tmp_path, "doctor"]);
     assert!(!ok_doc);
-    let doc_json: Value = serde_json::from_str(&doc_out).unwrap();
-    let kinds: Vec<&str> = doc_json["issues"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|i| i["kind"].as_str())
-        .collect();
-    assert!(kinds.iter().any(|k| k.contains("ignore")), "missing ignore issue in {:?}", kinds);
-    assert!(kinds.iter().any(|k| k.contains("branch")), "missing branch issue in {:?}", kinds);
-    assert!(kinds.iter().any(|k| k.contains("tag")), "missing tag issue in {:?}", kinds);
-    assert!(kinds.iter().any(|k| k.contains("duplicate")), "missing duplicate issue in {:?}", kinds);
-    assert!(kinds.iter().any(|k| k.contains("cycle")), "missing cycle issue in {:?}", kinds);
+    assert!(doc_err.contains("ignore"), "missing ignore issue in: {}", doc_err);
+    assert!(doc_err.contains("branch"), "missing branch issue in: {}", doc_err);
+    assert!(doc_err.contains("tag"), "missing tag issue in: {}", doc_err);
+    assert!(doc_err.contains("duplicate"), "missing duplicate issue in: {}", doc_err);
+    assert!(doc_err.contains("cycle"), "missing cycle issue in: {}", doc_err);
 }
 
 #[test]
@@ -673,33 +690,30 @@ fn test_cli_reindex_unindexed_raw_project() {
     assert!(!tmp.path().join("cqvcs.yaml").exists());
 
     // 未初始化的工作区执行 reindex 必须显式报错，严禁静默建库
-    let (ok_raw, _, stderr_raw) = run_vcs(&["-C", &tmp_path, "reindex", "--json"]);
+    let (ok_raw, _, stderr_raw) = run_vcs(&["-C", &tmp_path, "reindex"]);
     assert!(!ok_raw, "reindex on unindexed dir should fail");
-    assert!(stderr_raw.contains("WORKSPACE_NOT_FOUND"));
+    assert!(stderr_raw.contains("[WORKSPACE_NOT_FOUND]"));
     assert!(!tmp.path().join("cqvcs.yaml").exists());
 
     // 先显式 init 再执行 reindex 纳入原始目录
     let (ok_init, _, stderr_init) = run_vcs(&["init", &tmp_path]);
     assert!(ok_init, "init failed: {}", stderr_init);
-    let (ok, stdout, stderr) = run_vcs(&["-C", &tmp_path, "reindex", "--json"]);
+    let (ok, stdout, stderr) = run_vcs(&["-C", &tmp_path, "reindex"]);
     assert!(ok, "reindex failed: {}", stderr);
-    let val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(val["scanned_count"], 2);
-    assert_eq!(val["fixed_nodes"], 2);
+    assert!(stdout.contains("扫描 2 个磁盘目录"));
+    assert!(stdout.contains("修复/纳入 2 个节点"));
 
     // 验证通过 status 可以直接识别该工作区并激活最新版本
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "status", "--json"]);
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "status"]);
     assert!(ok);
-    let status_val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(status_val["versions_count"], 2);
-    assert_eq!(status_val["active_branch"], "main");
-    assert_eq!(status_val["active_version"], "v2");
+    assert!(stdout.contains("版本总数: 2"));
+    assert!(stdout.contains("当前分支: main"));
+    assert!(stdout.contains("当前版本: v2"));
 
     // 验证按修改时间自动串联成主干分支链：v2 的父版本自动指向 v1
-    let (ok, show_stdout, _) = run_vcs(&["-C", &tmp_path, "show", "v2", "--json"]);
+    let (ok, show_stdout, _) = run_vcs(&["-C", &tmp_path, "show", "v2"]);
     assert!(ok);
-    let v2_val: Value = serde_json::from_str(&show_stdout).unwrap();
-    assert_eq!(v2_val["meta"]["parents"][0], "v1");
+    assert!(show_stdout.contains("[\"v1\"]"));
 }
 
 #[test]
@@ -720,11 +734,10 @@ fn test_cli_reindex_mode_b_preserves_multibranch_topology() {
     run_vcs(&["-C", &tmp_path, "commit", "-m", "v3 main", "--name", "v3_main"]);
 
     // 验证此时分支与 HEAD：v1 分叉出 v2 (dev) 与 v3 (main)，当前 HEAD 是 v3
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "status", "--json"]);
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "status"]);
     assert!(ok);
-    let status_val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(status_val["active_branch"], "main");
-    assert_eq!(status_val["active_version"], "v3");
+    assert!(stdout.contains("当前分支: main"));
+    assert!(stdout.contains("当前版本: v3"));
 
     // 4. 模拟模式 B 场景：
     //    a) 用户手动从外部拷入一个新目录 manual_v4
@@ -739,31 +752,127 @@ fn test_cli_reindex_mode_b_preserves_multibranch_topology() {
     }
 
     // 5. 执行 reindex（此时 cqvcs.yaml 存在且非空，严格进入模式 B：增量守护自愈）
-    let (ok, stdout, stderr) = run_vcs(&["-C", &tmp_path, "reindex", "--json"]);
+    let (ok, stdout, stderr) = run_vcs(&["-C", &tmp_path, "reindex"]);
     assert!(ok, "reindex mode B failed: {}", stderr);
-    let val: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(val["scanned_count"], 3); // v1_base, v3_main, manual_v4
-    assert_eq!(val["cleaned_broken_references"].as_array().unwrap().len(), 1); // v2 被清理
+    assert!(stdout.contains("扫描 3 个磁盘目录"));
+    assert!(stdout.contains("清理 1 条悬空引用"));
 
     // 6. 核心断言：
-    // - manual_v4 登记为 v4，其父节点必须是当前检出的 HEAD（v3），而不是按时间乱串
-    let (ok, show_v4, _) = run_vcs(&["-C", &tmp_path, "show", "v4", "--json"]);
+    let (ok, show_v4, _) = run_vcs(&["-C", &tmp_path, "show", "v4"]);
     assert!(ok);
-    let v4_val: Value = serde_json::from_str(&show_v4).unwrap();
-    assert_eq!(v4_val["meta"]["parents"][0], "v3");
-    assert_eq!(v4_val["meta"]["branch"], "main");
+    assert!(show_v4.contains("[\"v3\"]"));
+    assert!(show_v4.contains("所属分支: main"));
 
-    // - v3 的父节点仍然是 ["v1"]，原有历史拓扑坚决守恒、毫无篡改
-    let (ok, show_v3, _) = run_vcs(&["-C", &tmp_path, "show", "v3", "--json"]);
+    let (ok, show_v3, _) = run_vcs(&["-C", &tmp_path, "show", "v3"]);
     assert!(ok);
-    let v3_val: Value = serde_json::from_str(&show_v3).unwrap();
-    assert_eq!(v3_val["meta"]["parents"][0], "v1");
+    assert!(show_v3.contains("[\"v1\"]"));
 
-    // - 状态机 HEAD 推进至新版本 v4，当前分支保持 main
-    let (ok, stdout_after, _) = run_vcs(&["-C", &tmp_path, "status", "--json"]);
+    let (ok, stdout_after, _) = run_vcs(&["-C", &tmp_path, "status"]);
     assert!(ok);
-    let status_after: Value = serde_json::from_str(&stdout_after).unwrap();
-    assert_eq!(status_after["active_version"], "v4");
-    assert_eq!(status_after["active_branch"], "main");
+    assert!(stdout_after.contains("当前版本: v4"));
+    assert!(stdout_after.contains("当前分支: main"));
 }
 
+#[test]
+fn test_cli_ergonomics_conflicts_exit_codes_and_no_ansi() {
+    let tmp = tempdir().unwrap();
+    let tmp_path = tmp.path().to_string_lossy().to_string();
+    let bin = get_vcs_bin();
+    assert!(run_vcs(&["init", &tmp_path]).0);
+
+    // 1. -F 从文件读取提交说明
+    let msg_file = tmp.path().join("msg.txt");
+    fs::write(&msg_file, "多行提交说明\n第二行\n").unwrap();
+    let msg_file_str = msg_file.to_string_lossy().to_string();
+    let (ok, out, err) = run_vcs(&[
+        "-C", &tmp_path, "commit", "-F", &msg_file_str, "--name", "base", "--empty",
+    ]);
+    assert!(ok, "commit -F failed: {}", err);
+    assert!(out.contains("多行提交说明"));
+    let (ok, show_v1, _) = run_vcs(&["-C", &tmp_path, "show", "v1"]);
+    assert!(ok);
+    assert!(show_v1.contains("多行提交说明\n第二行"));
+
+    // 2. -F - 从 stdin 读取说明
+    let mut child = Command::new(&bin)
+        .args(&["-C", &tmp_path, "commit", "-F", "-", "--name", "iter2"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write;
+        child.stdin.as_mut().unwrap().write_all("来自stdin说明\n".as_bytes()).unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "commit -F - failed: {}", String::from_utf8_lossy(&output.stderr));
+    let (ok, show_v2, _) = run_vcs(&["-C", &tmp_path, "show", "v2"]);
+    assert!(ok);
+    assert!(show_v2.contains("来自stdin说明"));
+
+    // 3. branch <name> <start_ref> 支持指定起点且不切换活跃分支
+    let (ok, _, err) = run_vcs(&["-C", &tmp_path, "branch", "exp/from-v1", "v1"]);
+    assert!(ok, "branch with start_ref failed: {}", err);
+    let (ok, st_out, _) = run_vcs(&["-C", &tmp_path, "status"]);
+    assert!(ok);
+    assert!(st_out.contains("当前分支: main"));
+    assert!(st_out.contains("exp/from-v1->v1"));
+
+    // 4. log --branch 过滤
+    assert!(run_vcs(&["-C", &tmp_path, "checkout", "exp/from-v1"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "commit", "-m", "exp commit", "--name", "exp_v3"]).0);
+    let (ok, log_out, _) = run_vcs(&["-C", &tmp_path, "log", "--branch", "exp/from-v1"]);
+    assert!(ok);
+    assert!(log_out.contains("v3"));
+    assert!(!log_out.contains("v2"));
+
+    // 5. 参数互斥防呆 (conflicts_with) 与空白 -m 拦截
+    assert!(!run_vcs(&["-C", &tmp_path, "commit", "-m", "   ", "--empty"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "commit", "-m", "x", "--empty", "--from", "v1"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "branch", "foo", "-d", "main"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "tag", "foo", "v1", "-d", "foo"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "diff", "v1", "v2", "-p", "a.py", "--stat"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "diff", "v1", "v2", "--stat", "--name-only"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "diff", "v1", "v2", "-p", "a.py", "--all"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "status", "--json"]).0);
+
+    // 6. 语义化退出码验证（未找到 -> 3；锁冲突 -> 4；非法操作 -> 2）
+    let not_found = Command::new(&bin)
+        .args(&["-C", &tmp_path, "show", "v999"])
+        .output()
+        .unwrap();
+    assert_eq!(not_found.status.code(), Some(3));
+
+    assert!(run_vcs(&["-C", &tmp_path, "lock", "v3"]).0);
+    let locked = Command::new(&bin)
+        .args(&["-C", &tmp_path, "delete", "v3"])
+        .output()
+        .unwrap();
+    assert_eq!(locked.status.code(), Some(4));
+
+    let invalid = Command::new(&bin)
+        .args(&["-C", &tmp_path, "trash", "purge"])
+        .output()
+        .unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
+
+    // 7. 非 TTY 输出不含 ANSI 转义序列
+    let (_, plain_out, _) = run_vcs(&["-C", &tmp_path, "status"]);
+    assert!(!plain_out.contains("\x1b["), "non-TTY status should not emit ANSI: {:?}", plain_out);
+
+    // 8. 根因审计回归：update -n ""、diff -p .lock、server --token ""
+    let upd_empty = Command::new(&bin)
+        .args(&["-C", &tmp_path, "update", "v1", "-n", ""])
+        .output()
+        .unwrap();
+    assert_eq!(upd_empty.status.code(), Some(2));
+
+    assert!(!run_vcs(&["-C", &tmp_path, "diff", "v1", "v2", "-p", ".lock"]).0);
+
+    let srv_blank_token = Command::new(&bin)
+        .args(&["server", "--token", "   "])
+        .output()
+        .unwrap();
+    assert_eq!(srv_blank_token.status.code(), Some(2));
+}

@@ -61,11 +61,11 @@ impl DagEngine {
     /// 统一删除与祖父节点桥接继承 (Parent Adoption & Lineage Bridging)
     /// 从 index 中剥离目标节点，下游子版本自动继承被删除节点的 parents，保持演进血统不中断
     pub fn prune_version(index: &mut WorkspaceIndex, deleted_version: &str) {
-        // 1. 获取被删除节点的父节点列表（祖父节点）
-        let grandparent_parents = index
+        // 1. 获取被删除节点的父节点列表（祖父节点）与所属分支
+        let (grandparent_parents, deleted_branch) = index
             .versions
             .get(deleted_version)
-            .map(|m| m.parents.clone())
+            .map(|m| (m.parents.clone(), m.branch.clone()))
             .unwrap_or_default();
 
         // 2. 移除被删除节点本身
@@ -73,7 +73,7 @@ impl DagEngine {
 
         // 3. 遍历其余所有版本，若其 parent 包含 deleted_version，则剔除并继承其祖父节点（去重且避免自引用）
         for (ver_id, meta) in index.versions.iter_mut() {
-            if meta.parents.contains(&deleted_version.to_string()) {
+            if meta.parents.iter().any(|p| p == deleted_version) {
                 // 移除被删除的节点
                 meta.parents.retain(|p| p != deleted_version);
 
@@ -86,7 +86,10 @@ impl DagEngine {
             }
         }
 
-        // 4. 检查分支指针，若某分支正指向被删除节点，寻找属于该分支的最新剩余版本回拨，否则移除分支
+        // 4. 检查分支指针，若某分支正指向被删除节点：
+        //    - 优先回拨至属于该分支的最新剩余版本；
+        //    - 若该分支只是借用其他分支版本作为起点（无自有提交），则回退至被删节点仍存在的父节点，避免静默删分支；
+        //    - 若为被删节点自有分支且已无任何剩余版本，则安全移除分支。
         let mut branches_to_update = Vec::new();
         for (branch_name, target_ver) in &index.branches {
             if target_ver == deleted_version {
@@ -99,7 +102,17 @@ impl DagEngine {
                 .iter()
                 .filter(|(_, meta)| meta.branch == branch_name)
                 .max_by_key(|(id, _)| IndexManager::extract_version_number(id).unwrap_or(0))
-                .map(|(id, _)| id.clone());
+                .map(|(id, _)| id.clone())
+                .or_else(|| {
+                    if branch_name != deleted_branch {
+                        grandparent_parents
+                            .iter()
+                            .find(|gp| index.versions.contains_key(gp.as_str()))
+                            .cloned()
+                    } else {
+                        None
+                    }
+                });
 
             if let Some(fallback_ver) = latest_for_branch {
                 index.branches.insert(branch_name, fallback_ver);
@@ -111,13 +124,22 @@ impl DagEngine {
         // 5. 清洗标签
         index.tags.retain(|_, ver| ver != deleted_version);
 
-        // 6. 若当前激活版本被删除，平滑回拨至全库最大版本或置空
+        // 6. 若当前激活版本被删除，优先回拨至当前 active_branch 分支头，避免跨分支失配卡死提交
         if index.active_version.as_deref() == Some(deleted_version) {
-            index.active_version = index
-                .versions
-                .keys()
-                .max_by_key(|id| IndexManager::extract_version_number(id).unwrap_or(0))
+            let branch_head = index
+                .branches
+                .get(&index.active_branch)
+                .filter(|v| !v.is_empty() && index.versions.contains_key(v.as_str()))
                 .cloned();
+            index.active_version = branch_head.or_else(|| {
+                index
+                    .versions
+                    .keys()
+                    .max_by_key(|id| IndexManager::extract_version_number(id).unwrap_or(0))
+                    .cloned()
+            });
+            // 若回落到其他分支版本，同步对齐 active_branch
+            Self::align_active_branch(index);
         }
 
         // 7. 保证分支状态机自洽：全库清空时重置为 main -> ""，避免悬空 active_branch
@@ -125,16 +147,21 @@ impl DagEngine {
             index.branches.insert("main".to_string(), String::new());
             index.active_branch = "main".to_string();
         } else if !index.branches.contains_key(&index.active_branch) {
-            if let Some(act_ver) = &index.active_version {
-                if let Some(meta) = index.versions.get(act_ver) {
-                    if index.branches.contains_key(&meta.branch) {
-                        index.active_branch = meta.branch.clone();
-                    }
-                }
-            }
+            Self::align_active_branch(index);
             if !index.branches.contains_key(&index.active_branch) {
                 if let Some((first_branch, _)) = index.branches.first() {
                     index.active_branch = first_branch.clone();
+                }
+            }
+        }
+    }
+
+    /// 按当前 active_version 所属分支对齐 active_branch（仅当目标分支仍存在时切换）
+    fn align_active_branch(index: &mut WorkspaceIndex) {
+        if let Some(act_ver) = &index.active_version {
+            if let Some(meta) = index.versions.get(act_ver) {
+                if index.branches.contains_key(&meta.branch) {
+                    index.active_branch = meta.branch.clone();
                 }
             }
         }

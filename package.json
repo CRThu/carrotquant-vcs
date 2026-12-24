@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite --open",
     "dev:desktop": "tauri dev",
-    "dev:server": "cargo run --no-default-features --bin cqvcs --manifest-path src-tauri/Cargo.toml -- server",
+    "dev:server": "cargo run --no-default-features --bin cqvcs --manifest-path src-tauri/Cargo.toml -- server --insecure",
     "build": "tsc && vite build",
     "build:bin": "cmd /c build.bat",
     "build:desktop": "tauri build --no-bundle",
@@ -48,7 +48,6 @@
     "tailwindcss": "^3.4.19",
     "typescript": "^5.9.3",
     "vite": "^6.4.6",
-    "vite-plugin-monaco-editor": "^1.1.0",
     "vitest": "^3.2.7"
   }
 }

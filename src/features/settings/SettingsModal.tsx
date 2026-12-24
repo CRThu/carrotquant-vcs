@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Settings,
   FolderOpen,
@@ -11,6 +11,7 @@ import { useWorkspaceStore } from '../../store/workspaceStore';
 import * as api from '../../api/client';
 import { GlobalConfig, MetricDisplayConfig } from '../../types';
 import { ModalShell } from '../modals/ModalShell';
+import { useEscapeCapture } from '../../hooks/useEscapeCapture';
 import { WorkspaceTab } from './WorkspaceTab';
 import { MetricsTab } from './MetricsTab';
 import { DangerTab } from './DangerTab';
@@ -65,6 +66,7 @@ export const SettingsModal: React.FC = () => {
     server_port: 28888,
   });
   const [globalConfigLoaded, setGlobalConfigLoaded] = useState(false);
+  const globalConfigSeqRef = useRef(0);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [busyKey, setBusyKey] = useState<'save' | 'switch' | 'reindex' | null>(null);
   const [isPickerOpen, setIsPickerOpen] = useState(false);
@@ -77,6 +79,7 @@ export const SettingsModal: React.FC = () => {
 
   useEffect(() => {
     if (!isSettingsModalOpen) return;
+    setBusyKey(null);
     setStatusMsg(null);
     setConfirmDialog(null);
     setWorkspacePathInput(overview?.workspace_path || '');
@@ -100,13 +103,16 @@ export const SettingsModal: React.FC = () => {
     setNewProfileKey('');
 
     setGlobalConfigLoaded(false);
+    const reqSeq = ++globalConfigSeqRef.current;
     api
       .getGlobalConfig()
       .then((cfg) => {
+        if (reqSeq !== globalConfigSeqRef.current) return;
         setGlobalConfig(cfg);
         setGlobalConfigLoaded(true);
       })
       .catch((err: any) => {
+        if (reqSeq !== globalConfigSeqRef.current) return;
         setStatusMsg({
           type: 'error',
           text: `加载全局配置失败: ${api.extractErrorMessage(err)}`,
@@ -116,51 +122,61 @@ export const SettingsModal: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSettingsModalOpen, overview?.workspace_path]);
 
+  useEscapeCapture(confirmDialog !== null, () => setConfirmDialog(null));
+
   if (!isSettingsModalOpen) return null;
 
-  // 统一收口异步操作的状态提示、错误处理与 loading 状态
+  // 统一收口异步操作的状态提示、错误处理与 loading 状态（附带 sessionEpoch 守卫）
   const runAction = async (
     errPrefix: string,
-    fn: () => Promise<string | void>,
+    fn: (isStale: () => boolean) => Promise<string | void>,
     loadingKey?: 'save' | 'switch' | 'reindex'
   ) => {
+    const epoch = useWorkspaceStore.getState().sessionEpoch;
+    const isStale = () => useWorkspaceStore.getState().sessionEpoch !== epoch;
     if (loadingKey) setBusyKey(loadingKey);
     setStatusMsg(null);
     try {
-      const msg = await fn();
-      if (msg) setStatusMsg({ type: 'success', text: msg });
+      const msg = await fn(isStale);
+      if (msg && !isStale()) setStatusMsg({ type: 'success', text: msg });
     } catch (err: any) {
-      setStatusMsg({ type: 'error', text: `${errPrefix}: ${api.extractErrorMessage(err)}` });
+      if (!isStale()) {
+        setStatusMsg({ type: 'error', text: `${errPrefix}: ${api.extractErrorMessage(err)}` });
+      }
     } finally {
-      if (loadingKey) setBusyKey(null);
+      if (loadingKey && !isStale()) setBusyKey(null);
     }
   };
 
-  const handleSwitchWorkspace = () => {
+  const handleSwitchWorkspace = async () => {
     const targetPath = workspacePathInput.trim();
     if (!targetPath) return;
-    return runAction(
-      '切换工作区失败',
-      async () => {
-        const newOverview = await openWorkspace(targetPath);
-        setWorkspaceName(newOverview?.workspace?.workspace_name || '');
-        return `已切换工作区: ${targetPath}`;
-      },
-      'switch'
-    );
+    setBusyKey('switch');
+    setStatusMsg(null);
+    try {
+      // openWorkspace 自身会递增 sessionEpoch 并关闭弹窗，不走 runAction 的 stale 跳过以免卡死 busyKey
+      const newOverview = await openWorkspace(targetPath);
+      if (newOverview) {
+        setWorkspaceName(newOverview.workspace?.workspace_name || '');
+      }
+    } catch (err: any) {
+      setStatusMsg({ type: 'error', text: `切换工作区失败: ${api.extractErrorMessage(err)}` });
+    } finally {
+      setBusyKey(null);
+    }
   };
 
   const handleCloseActiveWorkspace = () =>
     runAction('关闭工作区失败', async () => {
       await closeWorkspace();
-      setSettingsModalOpen(false);
     });
 
   const handleReindexWorkspace = () =>
     runAction(
       '自愈失败',
-      async () => {
+      async (isStale) => {
         const res = await api.reindexWorkspace();
+        if (isStale()) return;
         await loadOverview();
         return `自愈扫描完成: 扫描 ${res.scanned_count} 个版本，自愈修复 ${res.fixed_nodes} 项`;
       },
@@ -168,29 +184,34 @@ export const SettingsModal: React.FC = () => {
     );
 
   const handleRemoveRecent = (path: string) =>
-    runAction('移除失败', async () => {
+    runAction('移除失败', async (isStale) => {
       const updated = await api.removeRecentWorkspace(path);
+      if (isStale()) return;
       setGlobalConfig((prev) => ({ ...prev, recent_workspaces: updated }));
       await loadOverview();
       return `已从历史记录移除: ${path}`;
     });
 
   const handleCleanInvalidRecent = () =>
-    runAction('清理失败', async () => {
+    runAction('清理失败', async (isStale) => {
       const updated = await api.removeRecentWorkspace(undefined, true);
+      if (isStale()) return;
       setGlobalConfig((prev) => ({ ...prev, recent_workspaces: updated }));
       await loadOverview();
       return '已清理所有物理失效路径';
     });
 
-  const handleSaveWorkspace = (label: string, includeNameFallback = false) =>
+  const handleSaveWorkspace = (scope: 'workspace' | 'metrics', label: string) =>
     runAction(
       '保存失败',
-      async () => {
-        await api.updateWorkspaceConfig({
-          workspace_name: includeNameFallback ? workspaceName || undefined : workspaceName,
-          metric_display: normalizeMetricConfig(metricConfig),
-        });
+      async (isStale) => {
+        // 仅提交当前 Tab 负责的配置块，避免静默写入未配置的默认 metric_display 或未保存的 workspaceName
+        await api.updateWorkspaceConfig(
+          scope === 'workspace'
+            ? { workspace_name: workspaceName }
+            : { metric_display: normalizeMetricConfig(metricConfig) }
+        );
+        if (isStale()) return;
         await loadOverview();
         return label;
       },
@@ -205,10 +226,18 @@ export const SettingsModal: React.FC = () => {
       });
       return;
     }
+    const port = Number(globalConfig.server_port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      setStatusMsg({
+        type: 'error',
+        text: '服务端口必须为 1 到 65535 之间的整数',
+      });
+      return;
+    }
     return runAction(
       '保存失败',
       async () => {
-        await api.updateGlobalConfig(globalConfig);
+        await api.updateGlobalConfig({ ...globalConfig, server_port: port });
         return '全局偏好设置已保存';
       },
       'save'
@@ -221,21 +250,38 @@ export const SettingsModal: React.FC = () => {
       description: '确定批量清除工作区内所有版本的 .lock 物理锁定文件吗？清除后所有版本将恢复可写与可派生状态。',
       confirmText: '确认清除全部锁定',
       onConfirm: () =>
-        runAction('清除失败', async () => {
-          const count = await api.clearAllLocks();
-          await loadOverview();
-          return `已清除全库 ${count} 个版本的锁定文件`;
-        }),
+        runAction(
+          '清除失败',
+          async (isStale) => {
+            const count = await api.clearAllLocks();
+            if (isStale()) return;
+            await loadOverview();
+            return `已清除全库 ${count} 个版本的锁定文件`;
+          },
+          'reindex'
+        ),
     });
   };
 
   const footerAction =
     activeTab === 'workspace'
-      ? { label: '保存工作区设置', onClick: () => handleSaveWorkspace('工作区设置已保存') }
+      ? {
+          label: '保存工作区设置',
+          disabled: !overview?.active,
+          onClick: () => handleSaveWorkspace('workspace', '工作区设置已保存'),
+        }
       : activeTab === 'metrics'
-        ? { label: '保存指标设置', onClick: () => handleSaveWorkspace('展示指标配置已保存', true) }
+        ? {
+            label: '保存指标设置',
+            disabled: !overview?.active,
+            onClick: () => handleSaveWorkspace('metrics', '展示指标配置已保存'),
+          }
         : activeTab === 'global'
-          ? { label: '保存偏好设置', onClick: handleSaveGlobalConfig }
+          ? {
+              label: '保存偏好设置',
+              disabled: false,
+              onClick: handleSaveGlobalConfig,
+            }
           : null;
 
   return (
@@ -256,8 +302,8 @@ export const SettingsModal: React.FC = () => {
           {footerAction && (
             <button
               onClick={footerAction.onClick}
-              disabled={busyKey === 'save'}
-              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
+              disabled={busyKey === 'save' || footerAction.disabled}
+              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:hover:bg-emerald-600 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
             >
               {busyKey === 'save' ? '正在保存...' : footerAction.label}
             </button>
@@ -266,7 +312,7 @@ export const SettingsModal: React.FC = () => {
       }
       overlay={
         confirmDialog && (
-          <div className="absolute inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 z-50 animate-in fade-in duration-150">
+          <div className="absolute inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 z-50">
             <div className="w-full max-w-md bg-[#161f30] border border-rose-900/80 rounded-xl shadow-2xl p-5 space-y-4">
               <div className="flex items-start space-x-3">
                 <div className="p-2 bg-rose-950/80 border border-rose-800/80 rounded-lg text-rose-400 flex-shrink-0">
@@ -359,10 +405,17 @@ export const SettingsModal: React.FC = () => {
             isPickerOpen={isPickerOpen}
             setIsPickerOpen={setIsPickerOpen}
             onSwitchWorkspace={handleSwitchWorkspace}
-            onOpenRecent={(p) => {
-              setWorkspacePathInput(p);
-              openWorkspace(p);
-            }}
+            onOpenRecent={(p) =>
+              runAction(
+                '切换工作区失败',
+                async () => {
+                  await openWorkspace(p);
+                  setWorkspacePathInput(p);
+                  return '已切换工作区';
+                },
+                'switch'
+              )
+            }
             onRemoveRecent={handleRemoveRecent}
             onCleanInvalidRecent={handleCleanInvalidRecent}
             onReindex={handleReindexWorkspace}
@@ -385,11 +438,13 @@ export const SettingsModal: React.FC = () => {
               <label className="text-slate-300 font-semibold">服务端口</label>
               <input
                 type="number"
+                min={1}
+                max={65535}
                 value={globalConfig.server_port}
                 onChange={(e) =>
                   setGlobalConfig({
                     ...globalConfig,
-                    server_port: parseInt(e.target.value, 10) || 28888,
+                    server_port: e.target.value === '' ? 0 : parseInt(e.target.value, 10) || 0,
                   })
                 }
                 className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"

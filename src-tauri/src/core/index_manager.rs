@@ -83,25 +83,9 @@ impl IndexManager {
         index: &WorkspaceIndex,
     ) -> Result<(), VcsError> {
         let index_path = workspace_root.join(INDEX_FILENAME);
-        let temp_name = format!(
-            ".{}.tmp_{}_{}",
-            INDEX_FILENAME,
-            std::process::id(),
-            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
-        );
-        let temp_path = workspace_root.join(temp_name);
-
         let yaml_str = serde_yaml::to_string(index)
             .map_err(|e| VcsError::YamlError(format!("序列化 {} 失败: {}", INDEX_FILENAME, e)))?;
-
-        fs::write(&temp_path, yaml_str)?;
-
-        if let Err(e) = fs::rename(&temp_path, &index_path) {
-            let _ = fs::remove_file(&temp_path);
-            return Err(VcsError::IoError(format!("原子更新 {} 失败: {}", INDEX_FILENAME, e)));
-        }
-
-        Ok(())
+        file_ops::write_file_atomic(&index_path, &yaml_str)
     }
 
     /// 原子写入 cqvcs.yaml（自动获取进程内与跨进程锁）
@@ -128,27 +112,37 @@ impl IndexManager {
         })
     }
 
-    /// 初始化一个全新的 cqvcs.yaml
+    /// 初始化一个全新的 cqvcs.yaml（锁内判重，严禁覆写既有索引）
     pub fn init_index(
         &self,
         workspace_root: &Path,
         workspace_name: &str,
     ) -> Result<WorkspaceIndex, VcsError> {
-        let mut branches = indexmap::IndexMap::new();
-        branches.insert("main".to_string(), "".to_string());
+        self.with_workspace_lock(workspace_root, || {
+            let index_path = workspace_root.join(INDEX_FILENAME);
+            if index_path.exists() {
+                return Err(VcsError::AlreadyExists(format!(
+                    "工作区索引 {:?} 已存在，拒绝覆盖初始化",
+                    index_path
+                )));
+            }
 
-        let index = WorkspaceIndex {
-            workspace_name: workspace_name.to_string(),
-            active_version: None,
-            active_branch: "main".to_string(),
-            next_version_id: 1,
-            metric_display: Some(MetricDisplayConfig::default()),
-            branches,
-            tags: indexmap::IndexMap::new(),
-            versions: HashMap::new(),
-        };
-        self.write_index(workspace_root, &index)?;
-        Ok(index)
+            let mut branches = indexmap::IndexMap::new();
+            branches.insert("main".to_string(), "".to_string());
+
+            let index = WorkspaceIndex {
+                workspace_name: workspace_name.to_string(),
+                active_version: None,
+                active_branch: "main".to_string(),
+                next_version_id: 1,
+                metric_display: Some(MetricDisplayConfig::default()),
+                branches,
+                tags: indexmap::IndexMap::new(),
+                versions: HashMap::new(),
+            };
+            self.write_index_atomic(workspace_root, &index)?;
+            Ok(index)
+        })
     }
 
     /// 单点权威引用解析：依次支持 HEAD、逻辑 ID (v{N})、唯一物理目录名、tag、非空 branch
@@ -170,11 +164,12 @@ impl IndexManager {
             return Ok(trimmed.to_string());
         }
 
-        // 3. 匹配物理目录名（若存在重复目录名则显式报错拒绝歧义）
+        // 3. 匹配物理目录名（Windows 下忽略 ASCII 大小写，与 reindex/doctor 保持一致；重名显式报错）
+        let trimmed_key = file_ops::normalize_name_key(trimmed);
         let matched_by_name: Vec<&String> = index
             .versions
             .iter()
-            .filter(|(_, meta)| meta.name == trimmed)
+            .filter(|(_, meta)| file_ops::normalize_name_key(&meta.name) == trimmed_key)
             .map(|(vid, _)| vid)
             .collect();
         if matched_by_name.len() == 1 {
@@ -230,6 +225,66 @@ impl IndexManager {
         }
     }
 
+    /// 单点权威切换活跃版本（禁止将 active_branch 设为已删除的孤儿分支）
+    pub fn set_active_version_in_index(
+        index: &mut WorkspaceIndex,
+        version_id: &str,
+    ) -> Result<String, VcsError> {
+        let branch = index
+            .versions
+            .get(version_id)
+            .ok_or_else(|| VcsError::VersionNotFound(version_id.to_string()))?
+            .branch
+            .clone();
+
+        index.active_version = Some(version_id.to_string());
+        if index.branches.contains_key(&branch) {
+            index.active_branch = branch;
+        } else if !index.branches.contains_key(&index.active_branch) {
+            if let Some((first_branch, _)) = index.branches.first() {
+                index.active_branch = first_branch.clone();
+            }
+        }
+        Ok(index.active_branch.clone())
+    }
+
+    /// 校验逻辑版本目录名在索引内唯一（Windows 下忽略 ASCII 大小写），防止磁盘目录缺失时产生重名脏索引
+    pub fn ensure_version_name_unique(
+        index: &WorkspaceIndex,
+        name: &str,
+        exclude_id: Option<&str>,
+    ) -> Result<(), VcsError> {
+        let key = file_ops::normalize_name_key(name);
+        if key.is_empty() {
+            return Ok(());
+        }
+        if let Some((conflict_id, _)) = index.versions.iter().find(|(vid, meta)| {
+            exclude_id != Some(vid.as_str())
+                && file_ops::normalize_name_key(Self::version_dir_name(vid, meta)) == key
+        }) {
+            return Err(VcsError::VersionAlreadyExists(format!(
+                "索引中已存在同名版本 '{}' ({})",
+                name, conflict_id
+            )));
+        }
+        Ok(())
+    }
+
+    /// 单点权威解析版本引用并返回 (逻辑 ID, 校验后的物理目录路径)
+    pub fn resolve_version_entry(
+        workspace_root: &Path,
+        index: &WorkspaceIndex,
+        ref_str: &str,
+    ) -> Result<(String, PathBuf), VcsError> {
+        let ver_id = Self::resolve_ref(index, ref_str)?;
+        let meta = index
+            .versions
+            .get(&ver_id)
+            .ok_or_else(|| VcsError::VersionNotFound(ver_id.clone()))?;
+        let dir = Self::resolve_version_dir(workspace_root, &ver_id, meta)?;
+        Ok((ver_id, dir))
+    }
+
     /// 单点权威解析版本物理路径（含路径穿越与越界校验）
     pub fn resolve_version_dir(
         workspace_root: &Path,
@@ -264,27 +319,49 @@ impl IndexManager {
             }
         }
 
-        // 解析指标产物（强制校验 source_file 位于版本目录内，防路径穿越）
+        // 解析指标产物（强制校验 source_file 位于版本目录内；单个版本损坏仅告警不拖垮整库查询）
         let mut metrics = None;
         let metric_source = index
             .metric_display
             .as_ref()
             .map(|m| m.source_file.as_str())
-            .unwrap_or("artifacts/metrics.yaml");
+            .unwrap_or(crate::models::DEFAULT_METRIC_SOURCE);
 
-        let metric_path = file_ops::resolve_safe_child(&strategy_dir, metric_source)?;
-        if metric_path.is_file() {
-            match fs::read_to_string(&metric_path) {
-                Ok(content) => {
-                    // YAML 1.2 超集兼容 JSON，统一走 serde_yaml 解析
-                    match serde_yaml::from_str::<serde_json::Value>(&content) {
-                        Ok(val) => metrics = Some(val),
-                        Err(_) => tracing::warn!("指标文件解析失败: {:?}", metric_path),
+        match file_ops::resolve_safe_child(&strategy_dir, metric_source) {
+            Ok(metric_path) if metric_path.is_file() => {
+                let too_large = fs::metadata(&metric_path)
+                    .map(|m| m.len() > file_ops::MAX_TEXT_FILE_SIZE)
+                    .unwrap_or(false);
+                if too_large {
+                    tracing::warn!(
+                        "版本 {} 的指标文件 {:?} 超过 {} 字节上限，已跳过",
+                        version_id,
+                        metric_path,
+                        file_ops::MAX_TEXT_FILE_SIZE
+                    );
+                } else {
+                    match fs::read_to_string(&metric_path) {
+                        Ok(content) => {
+                            // YAML 1.2 超集兼容 JSON，统一走 serde_yaml 解析
+                            match serde_yaml::from_str::<serde_json::Value>(&content) {
+                                Ok(val) => metrics = Some(val),
+                                Err(_) => tracing::warn!("指标文件解析失败: {:?}", metric_path),
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!("读取指标文件失败 {:?}: {}", metric_path, e);
+                        }
                     }
                 }
-                Err(e) => {
-                    tracing::warn!("读取指标文件失败 {:?}: {}", metric_path, e);
-                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(
+                    "版本 {} 的指标路径 {:?} 非法或越界，已跳过: {}",
+                    version_id,
+                    metric_source,
+                    e
+                );
             }
         }
 
