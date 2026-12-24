@@ -85,7 +85,7 @@ test.describe('CarrotQuant VCS E2E smoke flow', () => {
     await page.getByRole('button', { name: '展示指标' }).click();
     await expect(page.getByText('指标文件路径')).toBeVisible();
     await page.getByRole('button', { name: '偏好设置' }).click();
-    await expect(page.getByText('服务端口')).toBeVisible();
+    await expect(page.getByText('界面主题')).toBeVisible();
     await page.getByRole('button', { name: '危险区' }).click();
     await expect(page.getByText('危险操作区 (Danger Zone)')).toBeVisible();
     await page.getByRole('button', { name: '关闭', exact: true }).click();

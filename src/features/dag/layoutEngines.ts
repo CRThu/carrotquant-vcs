@@ -10,21 +10,21 @@ export interface LayoutResult {
 }
 
 export const LANE_CONFIG = {
-  laneHeight: 215,
-  colWidth: 360,
-  nodeWidth: 240,
-  nodeHeight: 140,
+  laneHeight: 178,
+  colWidth: 292,
+  nodeWidth: 228,
+  nodeHeight: 132,
   startX: 0,
   startY: 0,
 };
 
 export const COMPACT_CONFIG = {
-  baseHeight: 135,
-  tagExtraHeight: 25,
-  gapY: 35,
-  colWidth: 350,
-  nodeWidth: 240,
-  nodeHeight: 140,
+  baseHeight: 132,
+  tagExtraHeight: 26,
+  gapY: 22,
+  colWidth: 288,
+  nodeWidth: 228,
+  nodeHeight: 132,
   startX: 0,
   startY: 0,
 };

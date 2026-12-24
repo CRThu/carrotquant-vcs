@@ -136,11 +136,11 @@ describe('UI: DagCanvas & Layout Switcher', () => {
 
     const compactBtn = screen.getByLabelText('紧凑拓扑视图');
     fireEvent.click(compactBtn);
-    expect(compactBtn).toHaveClass('text-emerald-300');
+    expect(compactBtn).toHaveClass('text-accent');
 
     const laneBtn = screen.getByLabelText('分支泳道视图');
     fireEvent.click(laneBtn);
-    expect(laneBtn).toHaveClass('text-emerald-300');
+    expect(laneBtn).toHaveClass('text-accent');
   });
 
   it('triggers reset layout button without throwing', () => {
@@ -155,13 +155,17 @@ describe('UI: DagCanvas & Layout Switcher', () => {
   it('allows filtering by clicking branch pills and toggling collapse', () => {
     render(<DagCanvas />);
 
+    // 默认折叠避免小视口遮挡节点
+    expect(screen.queryByTitle('点击过滤 feature/test')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('展开分支列表'));
+
     const branchFilterBtn = screen.getByTitle('点击过滤 feature/test');
     expect(branchFilterBtn).toBeInTheDocument();
 
     fireEvent.click(branchFilterBtn);
     // 分支标签改为本地精确 branch 过滤，不再污染全局 searchQuery
     expect(useWorkspaceStore.getState().searchQuery).toBe('');
-    expect(branchFilterBtn.className).toContain('bg-emerald-500/20');
+    expect(branchFilterBtn.className).toContain('bg-accent-soft');
 
     // Test collapse toggle
     const collapseToggle = screen.getByTitle('折叠分支列表');
@@ -169,11 +173,6 @@ describe('UI: DagCanvas & Layout Switcher', () => {
 
     // After collapse, branch button is hidden
     expect(screen.queryByTitle('点击过滤 feature/test')).not.toBeInTheDocument();
-
-    // Expand again
-    const expandToggle = screen.getByTitle('展开分支列表');
-    fireEvent.click(expandToggle);
-    expect(screen.getByTitle('点击过滤 feature/test')).toBeInTheDocument();
   });
 
   it('supports collapsing and expanding the minimap with [-] and [+] controls', () => {

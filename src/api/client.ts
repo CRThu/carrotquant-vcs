@@ -3,7 +3,6 @@ import {
   BrowseDirsResponse,
   DiffResponse,
   FileNode,
-  GlobalConfig,
   MetricDisplayConfig,
   ReindexResponse,
   TrashItem,
@@ -223,8 +222,6 @@ export const purgeTrash = () => del('/trash');
 
 // ---------------- 9. 设置与配置资源 ----------------
 
-export const getGlobalConfig = () => get<GlobalConfig>('/config');
-export const updateGlobalConfig = (payload: Partial<GlobalConfig>) => put('/config', payload);
 export const getWorkspaceConfig = () =>
   get<{ workspace_name: string; metric_display?: MetricDisplayConfig }>('/workspace/config');
 export const updateWorkspaceConfig = (payload: {

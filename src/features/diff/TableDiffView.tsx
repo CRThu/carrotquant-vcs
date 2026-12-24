@@ -34,11 +34,10 @@ export const TableDiffView: React.FC<TableDiffViewProps> = ({
         baseObj = baseContent.trim() ? yaml.parse(baseContent) : {};
         targetObj = targetContent.trim() ? yaml.parse(targetContent) : {};
       } else {
-        // 尝试 YAML 容错解析
         baseObj = yaml.parse(baseContent) || {};
         targetObj = yaml.parse(targetContent) || {};
       }
-    } catch (e: any) {
+    } catch {
       return {
         rows: [] as DiffRow[],
         parseError: '非 YAML / JSON 结构化数据，请切换至「代码对比」。',
@@ -66,9 +65,9 @@ export const TableDiffView: React.FC<TableDiffViewProps> = ({
 
   if (parseError) {
     return (
-      <div className="flex-1 h-full flex flex-col items-center justify-center p-8 text-center text-slate-400 select-none">
-        <div className="bg-[#111827] border border-[#1e293b] rounded-xl p-8 max-w-md space-y-2">
-          <p className="font-semibold text-slate-200">非结构化文件</p>
+      <div className="flex-1 h-full flex flex-col items-center justify-center p-8 text-center text-ink-muted select-none">
+        <div className="bg-surface border border-line rounded-xl p-8 max-w-md space-y-2">
+          <p className="font-semibold text-ink">非结构化文件</p>
           <p className="text-xs">{parseError}</p>
         </div>
       </div>
@@ -76,18 +75,18 @@ export const TableDiffView: React.FC<TableDiffViewProps> = ({
   }
 
   return (
-    <div className="flex-1 h-full w-full overflow-y-auto bg-[#0b0f19] p-4 select-none font-mono text-xs">
-      <div className="border border-[#1e293b] rounded-lg overflow-hidden bg-[#111827]">
+    <div className="flex-1 h-full w-full overflow-y-auto bg-canvas p-3 select-none font-mono text-xs tabular-nums">
+      <div className="border border-line rounded-lg overflow-hidden bg-surface">
         <table className="w-full table-fixed text-left border-collapse">
           <thead>
-            <tr className="bg-[#182234] border-b border-[#1e293b] text-slate-400 font-semibold text-[11px]">
-              <th className="py-2.5 px-4 w-1/3">参数项 (Key)</th>
-              <th className="py-2.5 px-4 w-1/4">基准值 (Base)</th>
-              <th className="py-2.5 px-4 w-1/4">目标值 (Target)</th>
-              <th className="py-2.5 px-4 text-center">状态 / 差值</th>
+            <tr className="bg-subtle border-b border-line text-ink-muted font-semibold text-[11px]">
+              <th className="py-2 px-3 w-1/3">参数项 (Key)</th>
+              <th className="py-2 px-3 w-1/4">基准值 (Base)</th>
+              <th className="py-2 px-3 w-1/4">目标值 (Target)</th>
+              <th className="py-2 px-3 text-center">状态 / 差值</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#1e293b]/70">
+          <tbody className="divide-y divide-line-muted">
             {rows.map((row) => {
               const isModified = row.status === 'modified';
               const isAdded = row.status === 'added';
@@ -96,51 +95,51 @@ export const TableDiffView: React.FC<TableDiffViewProps> = ({
               return (
                 <tr
                   key={row.key}
-                  className={`hover:bg-slate-800/50 transition-colors ${
+                  className={`hover:bg-hover transition-colors ${
                     isModified
-                      ? 'bg-amber-950/20'
+                      ? 'bg-warn-soft/50'
                       : isAdded
-                      ? 'bg-emerald-950/20'
+                      ? 'bg-good-soft/50'
                       : isDeleted
-                      ? 'bg-rose-950/20'
+                      ? 'bg-danger-soft/50'
                       : ''
                   }`}
                 >
-                  <td className="py-2.5 px-4 font-semibold text-slate-200 truncate">{row.key}</td>
+                  <td className="py-1.5 px-3 font-semibold text-ink truncate">{row.key}</td>
                   <td
-                    className={`py-2.5 px-4 truncate ${
-                      isDeleted || isModified ? 'text-rose-400 line-through' : 'text-slate-400'
+                    className={`py-1.5 px-3 truncate ${
+                      isDeleted || isModified ? 'text-danger-fg line-through' : 'text-ink-muted'
                     }`}
                   >
                     {row.baseVal === undefined ? '-' : safeStringify(row.baseVal)}
                   </td>
                   <td
-                    className={`py-2.5 px-4 truncate font-medium ${
-                      isAdded || isModified ? 'text-emerald-400' : 'text-slate-300'
+                    className={`py-1.5 px-3 truncate font-medium ${
+                      isAdded || isModified ? 'text-good-fg' : 'text-ink-secondary'
                     }`}
                   >
                     {row.targetVal === undefined ? '-' : safeStringify(row.targetVal)}
                   </td>
-                  <td className="py-2.5 px-4 text-center">
+                  <td className="py-1.5 px-3 text-center">
                     {isAdded && (
-                      <span className="px-2 py-0.5 bg-emerald-950 text-emerald-400 border border-emerald-800 rounded text-[10px]">
+                      <span className="px-2 py-0.5 bg-good-soft text-good-fg border border-good-border rounded text-[10px]">
                         新增
                       </span>
                     )}
                     {isDeleted && (
-                      <span className="px-2 py-0.5 bg-rose-950 text-rose-400 border border-rose-800 rounded text-[10px]">
+                      <span className="px-2 py-0.5 bg-danger-soft text-danger-fg border border-danger-border rounded text-[10px]">
                         删除
                       </span>
                     )}
                     {isModified && (
                       <div className="flex items-center justify-center space-x-1.5">
-                        <span className="px-1.5 py-0.5 bg-amber-950 text-amber-400 border border-amber-800 rounded text-[10px]">
+                        <span className="px-1.5 py-0.5 bg-warn-soft text-warn-fg border border-warn-border rounded text-[10px]">
                           变更
                         </span>
                         {row.diffText && (
                           <span
                             className={`text-[10px] font-bold ${
-                              row.diffText.startsWith('+') ? 'text-emerald-400' : 'text-rose-400'
+                              row.diffText.startsWith('+') ? 'text-good-fg' : 'text-danger-fg'
                             }`}
                           >
                             {row.diffText}
@@ -149,7 +148,7 @@ export const TableDiffView: React.FC<TableDiffViewProps> = ({
                       </div>
                     )}
                     {row.status === 'unchanged' && (
-                      <span className="text-[10px] text-slate-600">一致</span>
+                      <span className="text-[10px] text-ink-muted">一致</span>
                     )}
                   </td>
                 </tr>

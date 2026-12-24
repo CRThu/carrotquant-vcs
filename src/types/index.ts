@@ -113,11 +113,6 @@ export interface TrashItem {
   original_meta?: VersionMeta;
 }
 
-export interface GlobalConfig {
-  recent_workspaces: string[];
-  server_port: number;
-}
-
 export interface ReindexResponse {
   scanned_count: number;
   fixed_nodes: number;

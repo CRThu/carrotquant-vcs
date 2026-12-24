@@ -5,7 +5,9 @@ use std::sync::Arc;
 use clap::{CommandFactory, Parser};
 
 use carrotquant_vcs_lib::cli::{execute_cli_subcommand, Cli, Commands};
-use carrotquant_vcs_lib::{normalize_token, serve_with_listener, WorkspaceManager};
+use carrotquant_vcs_lib::{
+    normalize_token, serve_with_listener, WorkspaceManager, DEFAULT_SERVER_PORT,
+};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -21,9 +23,8 @@ async fn main() -> ExitCode {
             let _ = tracing_subscriber::fmt::try_init();
 
             let ws_mgr = Arc::new(WorkspaceManager::new());
-            let global_cfg = WorkspaceManager::load_global_config_or_default();
             let listen_addr =
-                bind.unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], global_cfg.server_port)));
+                bind.unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], DEFAULT_SERVER_PORT)));
 
             // 显式传入空白 --token "" 时拒绝静默覆盖环境变量或关闭鉴权
             let effective_token = if let Some(raw_token) = token {
@@ -56,10 +57,11 @@ async fn main() -> ExitCode {
             };
             let actual_addr = listener.local_addr().unwrap_or(listen_addr);
 
-            println!("CarrotQuant VCS REST Server listening on http://{}", actual_addr);
+            println!("CarrotQuant VCS Server listening on http://{}", actual_addr);
             if effective_token.is_some() {
-                println!("API Token auth: enabled (Bearer / read-only preview Cookie)");
+                println!("Web UI & API Token auth: enabled (browser: http://{}/?token=<TOKEN>)", actual_addr);
             } else {
+                println!("Web UI: http://{}/", actual_addr);
                 eprintln!(
                     "警告: 已通过 --insecure 启用无鉴权模式 ({})，请仅限可信环境使用！",
                     actual_addr

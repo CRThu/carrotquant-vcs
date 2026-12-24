@@ -62,31 +62,6 @@ impl WorkspaceManager {
         file_ops::write_file_atomic(&config_path, &yaml_str)
     }
 
-    /// 校验并更新全局配置（业务校验下沉 core）
-    pub fn update_global_config(server_port: Option<u16>) -> Result<(), VcsError> {
-        let mut cfg = Self::load_global_config()?;
-        if let Some(port) = server_port {
-            if port == 0 {
-                return Err(VcsError::InvalidOperation(
-                    "服务端口必须在 1..=65535 之间".to_string(),
-                ));
-            }
-            cfg.server_port = port;
-        }
-        Self::save_global_config(&cfg)
-    }
-
-    /// 加载全局配置（失败时打印告警并回退默认值，供 main 与 gui 共享）
-    pub fn load_global_config_or_default() -> GlobalConfig {
-        match Self::load_global_config() {
-            Ok(cfg) => cfg,
-            Err(e) => {
-                eprintln!("警告: 读取全局配置失败，回退默认配置: {}", e);
-                GlobalConfig::default()
-            }
-        }
-    }
-
     /// 记录最近打开的工作区
     pub fn add_recent_workspace(path_str: &str) -> Result<(), VcsError> {
         let mut config = Self::load_global_config()?;

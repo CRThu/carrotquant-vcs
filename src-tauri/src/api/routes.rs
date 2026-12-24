@@ -3,7 +3,7 @@ use axum::{
     http::{header, Method},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{delete, get, patch, post, put},
+    routing::{delete, get, patch, post},
     Router,
 };
 use std::sync::Arc;
@@ -196,8 +196,6 @@ pub fn create_router(app_state: Arc<AppState>) -> Router {
         .route("/api/v1/trash/{id}/restore", post(restore_trash_endpoint))
         .route("/api/v1/trash", delete(purge_trash_endpoint))
         // 9. 设置与配置资源
-        .route("/api/v1/config", get(get_global_config_endpoint))
-        .route("/api/v1/config", put(update_global_config_endpoint))
         .route("/api/v1/workspace/config", get(get_workspace_config_endpoint))
         .route("/api/v1/workspace/config", patch(update_workspace_config_endpoint))
         // 10. 本地目录浏览（仅用于打开工作区选择器）

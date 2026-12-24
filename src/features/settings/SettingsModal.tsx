@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Settings,
   FolderOpen,
@@ -6,15 +6,19 @@ import {
   Check,
   AlertTriangle,
   SlidersHorizontal,
+  Monitor,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import * as api from '../../api/client';
-import { GlobalConfig, MetricDisplayConfig } from '../../types';
+import { MetricDisplayConfig } from '../../types';
 import { ModalShell } from '../modals/ModalShell';
 import { useEscapeCapture } from '../../hooks/useEscapeCapture';
 import { WorkspaceTab } from './WorkspaceTab';
 import { MetricsTab } from './MetricsTab';
 import { DangerTab } from './DangerTab';
+import { useTheme, ThemePreference } from '../../utils/theme';
 
 type SettingsTabId = 'workspace' | 'metrics' | 'global' | 'danger';
 
@@ -43,6 +47,12 @@ const TABS: { id: SettingsTabId; label: string; Icon: React.FC<{ className?: str
   { id: 'danger', label: '危险区', Icon: AlertTriangle, danger: true },
 ];
 
+const THEME_OPTIONS: { id: ThemePreference; label: string; Icon: React.FC<{ className?: string }> }[] = [
+  { id: 'system', label: '跟随系统', Icon: Monitor },
+  { id: 'light', label: '浅色', Icon: Sun },
+  { id: 'dark', label: '深色', Icon: Moon },
+];
+
 export const SettingsModal: React.FC = () => {
   const {
     isSettingsModalOpen,
@@ -52,6 +62,7 @@ export const SettingsModal: React.FC = () => {
     closeWorkspace,
     loadOverview,
   } = useWorkspaceStore();
+  const { preference, setTheme } = useTheme();
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>('workspace');
   const [workspacePathInput, setWorkspacePathInput] = useState('');
@@ -61,12 +72,6 @@ export const SettingsModal: React.FC = () => {
     fields: [],
   });
   const [newProfileKey, setNewProfileKey] = useState('');
-  const [globalConfig, setGlobalConfig] = useState<GlobalConfig>({
-    recent_workspaces: [],
-    server_port: 28888,
-  });
-  const [globalConfigLoaded, setGlobalConfigLoaded] = useState(false);
-  const globalConfigSeqRef = useRef(0);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [busyKey, setBusyKey] = useState<'save' | 'switch' | 'reindex' | null>(null);
   const [isPickerOpen, setIsPickerOpen] = useState(false);
@@ -101,23 +106,6 @@ export const SettingsModal: React.FC = () => {
         : { source_file: 'artifacts/metrics.yaml', fields: [] }
     );
     setNewProfileKey('');
-
-    setGlobalConfigLoaded(false);
-    const reqSeq = ++globalConfigSeqRef.current;
-    api
-      .getGlobalConfig()
-      .then((cfg) => {
-        if (reqSeq !== globalConfigSeqRef.current) return;
-        setGlobalConfig(cfg);
-        setGlobalConfigLoaded(true);
-      })
-      .catch((err: any) => {
-        if (reqSeq !== globalConfigSeqRef.current) return;
-        setStatusMsg({
-          type: 'error',
-          text: `加载全局配置失败: ${api.extractErrorMessage(err)}`,
-        });
-      });
     // 仅在弹窗打开或工作区切换时重置表单，避免后台刷新覆盖未保存编辑
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSettingsModalOpen, overview?.workspace_path]);
@@ -126,7 +114,6 @@ export const SettingsModal: React.FC = () => {
 
   if (!isSettingsModalOpen) return null;
 
-  // 统一收口异步操作的状态提示、错误处理与 loading 状态（附带 sessionEpoch 守卫）
   const runAction = async (
     errPrefix: string,
     fn: (isStale: () => boolean) => Promise<string | void>,
@@ -154,7 +141,6 @@ export const SettingsModal: React.FC = () => {
     setBusyKey('switch');
     setStatusMsg(null);
     try {
-      // openWorkspace 自身会递增 sessionEpoch 并关闭弹窗，不走 runAction 的 stale 跳过以免卡死 busyKey
       const newOverview = await openWorkspace(targetPath);
       if (newOverview) {
         setWorkspaceName(newOverview.workspace?.workspace_name || '');
@@ -185,18 +171,16 @@ export const SettingsModal: React.FC = () => {
 
   const handleRemoveRecent = (path: string) =>
     runAction('移除失败', async (isStale) => {
-      const updated = await api.removeRecentWorkspace(path);
+      await api.removeRecentWorkspace(path);
       if (isStale()) return;
-      setGlobalConfig((prev) => ({ ...prev, recent_workspaces: updated }));
       await loadOverview();
       return `已从历史记录移除: ${path}`;
     });
 
   const handleCleanInvalidRecent = () =>
     runAction('清理失败', async (isStale) => {
-      const updated = await api.removeRecentWorkspace(undefined, true);
+      await api.removeRecentWorkspace(undefined, true);
       if (isStale()) return;
-      setGlobalConfig((prev) => ({ ...prev, recent_workspaces: updated }));
       await loadOverview();
       return '已清理所有物理失效路径';
     });
@@ -205,7 +189,6 @@ export const SettingsModal: React.FC = () => {
     runAction(
       '保存失败',
       async (isStale) => {
-        // 仅提交当前 Tab 负责的配置块，避免静默写入未配置的默认 metric_display 或未保存的 workspaceName
         await api.updateWorkspaceConfig(
           scope === 'workspace'
             ? { workspace_name: workspaceName }
@@ -217,32 +200,6 @@ export const SettingsModal: React.FC = () => {
       },
       'save'
     );
-
-  const handleSaveGlobalConfig = () => {
-    if (!globalConfigLoaded) {
-      setStatusMsg({
-        type: 'error',
-        text: '全局配置尚未成功加载，已阻止保存以避免覆盖现有配置',
-      });
-      return;
-    }
-    const port = Number(globalConfig.server_port);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      setStatusMsg({
-        type: 'error',
-        text: '服务端口必须为 1 到 65535 之间的整数',
-      });
-      return;
-    }
-    return runAction(
-      '保存失败',
-      async () => {
-        await api.updateGlobalConfig({ ...globalConfig, server_port: port });
-        return '全局偏好设置已保存';
-      },
-      'save'
-    );
-  };
 
   const triggerClearAllLocks = () => {
     setConfirmDialog({
@@ -276,26 +233,20 @@ export const SettingsModal: React.FC = () => {
             disabled: !overview?.active,
             onClick: () => handleSaveWorkspace('metrics', '展示指标配置已保存'),
           }
-        : activeTab === 'global'
-          ? {
-              label: '保存偏好设置',
-              disabled: false,
-              onClick: handleSaveGlobalConfig,
-            }
-          : null;
+        : null;
 
   return (
     <ModalShell
       title="设置中心"
-      icon={<Settings className="w-4 h-4 text-emerald-400" />}
+      icon={<Settings className="w-4 h-4 text-ink-muted" />}
       maxWidthClass="max-w-2xl"
-      heightClass="h-[80vh]"
+      heightClass="max-h-[82vh]"
       onClose={() => setSettingsModalOpen(false)}
       footer={
         <div className="flex items-center justify-end space-x-2 text-xs">
           <button
             onClick={() => setSettingsModalOpen(false)}
-            className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded font-medium transition-colors"
+            className="px-4 py-1.5 bg-surface hover:bg-hover text-ink-secondary border border-line rounded font-medium transition-colors"
           >
             关闭
           </button>
@@ -303,7 +254,7 @@ export const SettingsModal: React.FC = () => {
             <button
               onClick={footerAction.onClick}
               disabled={busyKey === 'save' || footerAction.disabled}
-              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:hover:bg-emerald-600 text-white rounded font-medium transition-colors shadow-sm active:scale-[0.98]"
+              className="px-4 py-1.5 bg-accent hover:bg-accent-hover disabled:opacity-40 text-white rounded font-medium transition-colors"
             >
               {busyKey === 'save' ? '正在保存...' : footerAction.label}
             </button>
@@ -312,22 +263,22 @@ export const SettingsModal: React.FC = () => {
       }
       overlay={
         confirmDialog && (
-          <div className="absolute inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 z-50">
-            <div className="w-full max-w-md bg-[#161f30] border border-rose-900/80 rounded-xl shadow-2xl p-5 space-y-4">
+          <div className="absolute inset-0 bg-black/55 flex items-center justify-center p-6 z-50">
+            <div className="w-full max-w-md bg-surface border border-danger-border rounded-xl shadow-xl p-5 space-y-4">
               <div className="flex items-start space-x-3">
-                <div className="p-2 bg-rose-950/80 border border-rose-800/80 rounded-lg text-rose-400 flex-shrink-0">
+                <div className="p-2 bg-danger-soft border border-danger-border rounded-lg text-danger-fg flex-shrink-0">
                   <AlertTriangle className="w-5 h-5" />
                 </div>
                 <div className="space-y-1">
-                  <h4 className="font-semibold text-slate-100 text-sm">{confirmDialog.title}</h4>
-                  <p className="text-slate-400 text-xs leading-relaxed">{confirmDialog.description}</p>
+                  <h4 className="font-semibold text-ink text-sm">{confirmDialog.title}</h4>
+                  <p className="text-ink-muted text-xs leading-relaxed">{confirmDialog.description}</p>
                 </div>
               </div>
-              <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-800">
+              <div className="flex items-center justify-end space-x-2 pt-2 border-t border-line">
                 <button
                   type="button"
                   onClick={() => setConfirmDialog(null)}
-                  className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-xs font-medium transition-colors"
+                  className="px-3.5 py-1.5 bg-surface hover:bg-hover text-ink-secondary border border-line rounded text-xs font-medium transition-colors"
                 >
                   取消
                 </button>
@@ -338,7 +289,7 @@ export const SettingsModal: React.FC = () => {
                     setConfirmDialog(null);
                     await action();
                   }}
-                  className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded text-xs font-medium transition-colors shadow-sm active:scale-[0.98]"
+                  className="px-3.5 py-1.5 bg-danger-fg hover:opacity-90 text-white rounded text-xs font-medium transition-opacity"
                 >
                   {confirmDialog.confirmText}
                 </button>
@@ -348,16 +299,16 @@ export const SettingsModal: React.FC = () => {
         )
       }
     >
-      <div className="bg-[#0b0f19] border-b border-[#1e293b] px-4 flex space-x-6 text-xs flex-shrink-0">
+      <div className="bg-canvas border-b border-line px-4 flex space-x-6 text-xs flex-shrink-0">
         {TABS.map(({ id, label, Icon, danger }) => {
           const active = activeTab === id;
           const cls = danger
             ? active
-              ? 'border-rose-500 text-rose-400 font-semibold'
-              : 'border-transparent text-slate-400 hover:text-rose-400/80'
+              ? 'border-danger-fg text-danger-fg font-semibold'
+              : 'border-transparent text-ink-muted hover:text-danger-fg'
             : active
-              ? 'border-emerald-400 text-emerald-300'
-              : 'border-transparent text-slate-400 hover:text-slate-200';
+              ? 'border-accent text-accent font-semibold'
+              : 'border-transparent text-ink-muted hover:text-ink';
           return (
             <button
               key={id}
@@ -365,22 +316,22 @@ export const SettingsModal: React.FC = () => {
                 setActiveTab(id);
                 setStatusMsg(null);
               }}
-              className={`py-3 font-medium border-b-2 transition-all flex items-center space-x-1.5 ${cls}`}
+              className={`py-2.5 font-medium border-b-2 transition-colors flex items-center space-x-1.5 ${cls}`}
             >
-              <Icon className={`w-3.5 h-3.5 ${danger ? 'text-rose-400' : ''}`} />
+              <Icon className="w-3.5 h-3.5" />
               <span>{label}</span>
             </button>
           );
         })}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-6 space-y-4 text-xs text-slate-300">
+      <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs text-ink-secondary">
         {statusMsg && (
           <div
             className={`p-3 rounded-lg flex items-center space-x-2 font-medium border ${
               statusMsg.type === 'error'
-                ? 'bg-rose-950/60 border-rose-800/80 text-rose-300'
-                : 'bg-emerald-950/60 border-emerald-800/80 text-emerald-300'
+                ? 'bg-danger-soft border-danger-border text-danger-fg'
+                : 'bg-good-soft border-good-border text-good-fg'
             }`}
           >
             {statusMsg.type === 'error' ? (
@@ -399,7 +350,7 @@ export const SettingsModal: React.FC = () => {
             setWorkspacePathInput={setWorkspacePathInput}
             workspaceName={workspaceName}
             setWorkspaceName={setWorkspaceName}
-            recentWorkspaces={globalConfig.recent_workspaces}
+            recentWorkspaces={overview?.recent_workspaces || []}
             isSwitching={busyKey === 'switch'}
             isReindexing={busyKey === 'reindex'}
             isPickerOpen={isPickerOpen}
@@ -433,22 +384,29 @@ export const SettingsModal: React.FC = () => {
         )}
 
         {activeTab === 'global' && (
-          <div className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-slate-300 font-semibold">服务端口</label>
-              <input
-                type="number"
-                min={1}
-                max={65535}
-                value={globalConfig.server_port}
-                onChange={(e) =>
-                  setGlobalConfig({
-                    ...globalConfig,
-                    server_port: e.target.value === '' ? 0 : parseInt(e.target.value, 10) || 0,
-                  })
-                }
-                className="w-full bg-[#0b0f19] border border-slate-700/80 rounded px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
-              />
+          <div className="space-y-5">
+            <div className="space-y-2">
+              <label className="text-ink font-semibold block">界面主题</label>
+              <div className="grid grid-cols-3 gap-1.5 bg-canvas p-1 rounded-lg border border-line">
+                {THEME_OPTIONS.map(({ id, label, Icon }) => {
+                  const active = preference === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setTheme(id)}
+                      className={`flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                        active
+                          ? 'bg-surface text-accent border border-line shadow-sm'
+                          : 'text-ink-muted hover:text-ink border border-transparent'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         )}

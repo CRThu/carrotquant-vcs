@@ -15,7 +15,7 @@ interface ModalShellProps {
   children: React.ReactNode;
 }
 
-/** 通用暗黑工业风模态框外壳（统一遮罩、标题栏、关闭按钮与常驻底部栏） */
+/** 通用模态框外壳（统一遮罩、标题栏、关闭按钮与常驻底部栏，自适应浅/深主题） */
 export const ModalShell: React.FC<ModalShellProps> = ({
   title,
   icon,
@@ -30,20 +30,20 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   children,
 }) => {
   const isDanger = variant === 'danger';
-  const panelBorder = isDanger ? 'border-rose-900/60' : 'border-slate-800';
+  const panelBorder = isDanger ? 'border-danger-border' : 'border-line';
   const headerCls = isDanger
-    ? 'bg-rose-950/40 border-rose-900/60 text-rose-300'
-    : 'bg-[#161f30] border-[#1e293b] text-slate-100';
+    ? 'bg-danger-soft border-danger-border text-danger-fg'
+    : 'bg-subtle border-line text-ink';
   const closeCls = isDanger
-    ? 'text-rose-400 hover:text-rose-200 hover:bg-rose-900/40'
-    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800';
+    ? 'text-danger-fg hover:bg-black/10 dark:hover:bg-white/10'
+    : 'text-ink-muted hover:text-ink hover:bg-hover';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 select-none">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 select-none">
       <div
-        className={`w-full ${maxWidthClass} ${heightClass} bg-[#111827] border ${panelBorder} rounded-xl shadow-2xl overflow-hidden flex flex-col relative`}
+        className={`w-full ${maxWidthClass} ${heightClass} bg-surface border ${panelBorder} rounded-xl shadow-xl overflow-hidden flex flex-col relative`}
       >
-        <div className={`h-13 px-4 border-b flex items-center justify-between flex-shrink-0 ${headerCls}`}>
+        <div className={`h-11 px-3 border-b flex items-center justify-between flex-shrink-0 ${headerCls}`}>
           <div className="flex items-center space-x-2 font-semibold text-sm">
             {icon}
             <span>{title}</span>
@@ -64,7 +64,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
         {children}
 
         {footer && (
-          <div className="p-3 bg-[#161f30] border-t border-[#1e293b] flex-shrink-0">
+          <div className="p-3 bg-subtle border-t border-line flex-shrink-0">
             {footer}
           </div>
         )}

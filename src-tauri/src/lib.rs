@@ -7,8 +7,18 @@ pub mod models;
 use std::sync::Arc;
 use tracing::info;
 
-pub use api::{create_router, AppState};
+pub use api::{create_router, serve_embedded_webui, AppState};
 pub use core::workspace::WorkspaceManager;
+
+/// 默认服务监听端口（Server 与桌面端共用单一事实来源）
+pub const DEFAULT_SERVER_PORT: u16 = 28888;
+
+/// 构建完整同源服务路由（`/api/v1/*` 鉴权受控 + 其余路径回退内嵌 Web UI，供 Server 与 GUI 复用）
+pub fn create_app_router(app_state: Arc<AppState>) -> axum::Router {
+    axum::Router::new()
+        .fallback(serve_embedded_webui)
+        .merge(create_router(app_state))
+}
 
 /// 使用操作系统 CSPRNG 生成 256-bit 随机 API Token（64 位小写十六进制）
 pub fn generate_api_token() -> Result<String, getrandom::Error> {
@@ -41,7 +51,7 @@ pub async fn serve_with_listener(
         ws_mgr,
         api_token: normalized_token,
     });
-    let app = create_router(app_state);
+    let app = create_app_router(app_state);
 
     info!("CarrotQuant VCS REST Server listening on http://{}", local_addr);
 

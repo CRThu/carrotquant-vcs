@@ -15,17 +15,17 @@ describe('Branch Colors Utility Suite (Dynamic SSOT Registry)', () => {
     resetBranchColorRegistry();
   });
 
-  it('returns canonical emerald for main and master branches', () => {
+  it('returns canonical green dot for main and master branches', () => {
     const mainDef = getBranchColorDef('main');
     const masterDef = getBranchColorDef('master');
     const undefinedDef = getBranchColorDef(undefined);
 
-    expect(mainDef.hex).toBe('#10b981');
-    expect(masterDef.hex).toBe('#10b981');
-    expect(undefinedDef.hex).toBe('#10b981');
+    expect(mainDef.hex).toBe(BRANCH_PALETTE[0].hex);
+    expect(masterDef.hex).toBe(BRANCH_PALETTE[0].hex);
+    expect(undefinedDef.hex).toBe(BRANCH_PALETTE[0].hex);
 
-    expect(getBranchBadgeClass('main')).toContain('text-emerald-300');
-    expect(getBranchHexColor('main')).toBe('#10b981');
+    expect(getBranchBadgeClass('main')).toContain('border-line');
+    expect(getBranchHexColor('main')).toBe(BRANCH_PALETTE[0].hex);
   });
 
   it('sequentially allocates distinct palette colors across registered branches without collision', () => {
@@ -44,27 +44,22 @@ describe('Branch Colors Utility Suite (Dynamic SSOT Registry)', () => {
     expect(deltaDef.hex).toBe(BRANCH_PALETTE[4].hex);
     expect(prodDef.hex).toBe(BRANCH_PALETTE[5].hex);
 
-    // Each branch has a distinct color
-    const hexes = [alphaDef.hex, betaDef.hex, gammaDef.hex, deltaDef.hex, prodDef.hex];
-    const uniqueHexes = new Set(hexes);
+    const uniqueHexes = new Set([alphaDef.hex, betaDef.hex, gammaDef.hex, deltaDef.hex, prodDef.hex]);
     expect(uniqueHexes.size).toBe(5);
   });
 
-  it('provides modern translucent pure-color fills and crisp strokes for minimap nodes', () => {
+  it('provides semantic fills and strokes for minimap nodes', () => {
     registerBranches(['main', 'feature/alpha']);
 
-    // Normal node
     const fill = getMiniMapNodeFill('feature/alpha', false, false);
     const stroke = getMiniMapNodeStroke('feature/alpha', false, false);
     expect(fill).toContain('rgba(');
     expect(stroke).toMatch(/^#[0-9a-fA-F]{6}$/);
 
-    // Selected node
-    expect(getMiniMapNodeFill('main', true, false)).toBe('#38bdf8');
-    expect(getMiniMapNodeStroke('main', true, false)).toBe('#ffffff');
+    expect(getMiniMapNodeFill('main', true, false)).toBe('var(--accent)');
+    expect(getMiniMapNodeStroke('main', true, false)).toBe('var(--text-primary)');
 
-    // Active node
-    expect(getMiniMapNodeFill('main', false, true)).toContain('rgba(16, 185, 129');
-    expect(getMiniMapNodeStroke('main', false, true)).toBe('#34d399');
+    expect(getMiniMapNodeFill('main', false, true)).toBe('var(--good-fg)');
+    expect(getMiniMapNodeStroke('main', false, true)).toBe('var(--good-fg)');
   });
 });

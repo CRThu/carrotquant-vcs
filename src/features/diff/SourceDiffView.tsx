@@ -1,10 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 import { DiffEditor, type DiffOnMount } from '@monaco-editor/react';
+import { useTheme } from '../../utils/theme';
+import { resolveMonacoLanguage } from '../../utils/monacoSetup';
 
 interface SourceDiffViewProps {
   baseContent: string;
   targetContent: string;
   language: string;
+  filename?: string;
   isBinary?: boolean;
 }
 
@@ -17,6 +20,7 @@ const MonacoDiffPanel: React.FC<Omit<SourceDiffViewProps, 'isBinary'>> = ({
   targetContent,
   language,
 }) => {
+  const { resolvedTheme } = useTheme();
   const editorRef = useRef<Parameters<DiffOnMount>[0] | null>(null);
 
   useEffect(() => {
@@ -32,12 +36,12 @@ const MonacoDiffPanel: React.FC<Omit<SourceDiffViewProps, 'isBinary'>> = ({
   }, []);
 
   return (
-    <div className="flex-1 h-full w-full overflow-hidden bg-[#1e1e1e]">
+    <div className="flex-1 h-full w-full overflow-hidden bg-surface">
       <DiffEditor
         original={baseContent}
         modified={targetContent}
         language={language}
-        theme="vs-dark"
+        theme={resolvedTheme === 'dark' ? 'vs-dark' : 'vs'}
         keepCurrentOriginalModel
         keepCurrentModifiedModel
         onMount={(editor) => {
@@ -63,13 +67,14 @@ export const SourceDiffView: React.FC<SourceDiffViewProps> = ({
   baseContent,
   targetContent,
   language,
+  filename,
   isBinary,
 }) => {
   if (isBinary) {
     return (
-      <div className="flex-1 h-full flex flex-col items-center justify-center p-8 text-center text-slate-400 select-none">
-        <div className="bg-[#111827] border border-[#1e293b] rounded-xl p-8 max-w-md space-y-2">
-          <p className="font-semibold text-slate-200">二进制文件</p>
+      <div className="flex-1 h-full flex flex-col items-center justify-center p-8 text-center text-ink-muted select-none">
+        <div className="bg-surface border border-line rounded-xl p-8 max-w-md space-y-2">
+          <p className="font-semibold text-ink">二进制文件</p>
           <p className="text-xs">
             不支持文本源码比对，请切换至「产物图表对比」。
           </p>
@@ -78,11 +83,13 @@ export const SourceDiffView: React.FC<SourceDiffViewProps> = ({
     );
   }
 
+  const effectiveLanguage = resolveMonacoLanguage(filename, language);
+
   return (
     <MonacoDiffPanel
       baseContent={baseContent}
       targetContent={targetContent}
-      language={language}
+      language={effectiveLanguage}
     />
   );
 };

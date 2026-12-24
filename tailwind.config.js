@@ -5,22 +5,39 @@ export default {
   theme: {
     extend: {
       colors: {
-        background: '#0b0f19',
-        surface: {
-          DEFAULT: '#111827',
-          hover: '#1f2937',
-          active: '#374151',
+        canvas: 'var(--bg-canvas)',
+        surface: 'var(--bg-surface)',
+        subtle: 'var(--bg-subtle)',
+        hover: 'var(--bg-hover)',
+        line: {
+          DEFAULT: 'var(--border-default)',
+          muted: 'var(--border-muted)',
         },
-        border: {
-          DEFAULT: '#1e293b',
-          muted: '#182234',
+        ink: {
+          DEFAULT: 'var(--text-primary)',
+          secondary: 'var(--text-secondary)',
+          muted: 'var(--text-muted)',
         },
-        branch: {
-          main: '#10b981',
-          amber: '#f59e0b',
-          blue: '#3b82f6',
-          purple: '#8b5cf6',
-          rose: '#f43f5e',
+        accent: {
+          DEFAULT: 'var(--accent)',
+          hover: 'var(--accent-hover)',
+          soft: 'var(--accent-soft)',
+          border: 'var(--accent-border)',
+        },
+        good: {
+          fg: 'var(--good-fg)',
+          soft: 'var(--good-soft)',
+          border: 'var(--good-border)',
+        },
+        warn: {
+          fg: 'var(--warn-fg)',
+          soft: 'var(--warn-soft)',
+          border: 'var(--warn-border)',
+        },
+        danger: {
+          fg: 'var(--danger-fg)',
+          soft: 'var(--danger-soft)',
+          border: 'var(--danger-border)',
         },
       },
       fontFamily: {

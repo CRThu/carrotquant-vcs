@@ -32,19 +32,19 @@ export class ErrorBoundary extends React.Component<
     }
 
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-[#0b0f19] text-slate-200 p-6 font-sans">
-        <div className="max-w-md w-full bg-[#111827] border border-[#1e293b] rounded-xl p-6 space-y-4 shadow-2xl">
-          <div className="flex items-center gap-2.5 text-rose-400">
+      <div className="h-screen w-screen flex items-center justify-center bg-canvas text-ink p-6 font-sans">
+        <div className="max-w-md w-full bg-surface border border-line rounded-xl p-6 space-y-4 shadow-sm">
+          <div className="flex items-center gap-2.5 text-danger-fg">
             <AlertCircle className="w-5 h-5 shrink-0" />
             <h1 className="text-sm font-semibold">界面发生未预期错误</h1>
           </div>
-          <p className="text-xs text-slate-400 break-words font-mono bg-[#0b0f19] border border-[#1e293b] rounded p-3">
+          <p className="text-xs text-ink-muted break-words font-mono bg-canvas border border-line rounded p-3">
             {this.state.message}
           </p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-accent hover:bg-accent-hover text-white text-xs font-medium transition-colors"
           >
             <RotateCw className="w-3.5 h-3.5" />
             重新加载

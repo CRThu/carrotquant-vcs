@@ -601,21 +601,6 @@ pub async fn purge_trash_endpoint(
 
 // ---------------- 9. 设置与配置资源 ----------------
 
-pub async fn get_global_config_endpoint(
-    State(_state): State<Arc<AppState>>,
-) -> Result<Json<GlobalConfig>, VcsError> {
-    let cfg = WorkspaceManager::load_global_config()?;
-    Ok(Json(cfg))
-}
-
-pub async fn update_global_config_endpoint(
-    State(_state): State<Arc<AppState>>,
-    Json(payload): Json<UpdateGlobalConfigRequest>,
-) -> Result<Json<serde_json::Value>, VcsError> {
-    WorkspaceManager::update_global_config(payload.server_port)?;
-    ok_json()
-}
-
 #[derive(Deserialize)]
 pub struct UpdateWorkspaceConfigRequest {
     pub workspace_name: Option<String>,

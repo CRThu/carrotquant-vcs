@@ -39,7 +39,7 @@ if not exist "%ROOT_DIR%node_modules" (
     )
 )
 
-REM 2.5 Resolve backend port (VCS_BACKEND_PORT > config.yaml server_port > 28888)
+REM 2.5 Resolve backend port (VCS_BACKEND_PORT > 28888)
 call :resolve_backend_port
 
 REM 3. Clean up occupied development ports (5173 for Vite, !BACKEND_PORT! for Axum Backend)
@@ -93,20 +93,6 @@ goto :eof
 set "BACKEND_PORT=28888"
 if defined VCS_BACKEND_PORT (
     echo(!VCS_BACKEND_PORT!| findstr /r "^[0-9][0-9]*$" >nul && set "BACKEND_PORT=!VCS_BACKEND_PORT!"
-    goto :eof
-)
-set "CONFIG_FILE=%USERPROFILE%\.carrotquant\vcs\config.yaml"
-if defined CARROTQUANT_VCS_CONFIG_PATH (
-    if not "!CARROTQUANT_VCS_CONFIG_PATH: =!"=="" set "CONFIG_FILE=!CARROTQUANT_VCS_CONFIG_PATH!"
-)
-if exist "%CONFIG_FILE%" (
-    for /f "usebackq tokens=1,2 delims=:	 " %%a in ("%CONFIG_FILE%") do (
-        if "%%a"=="server_port" (
-            for /f "tokens=1 delims=#" %%p in ("%%b") do (
-                echo(%%p| findstr /r "^[0-9][0-9]*$" >nul && set "BACKEND_PORT=%%p"
-            )
-        )
-    )
 )
 goto :eof
 

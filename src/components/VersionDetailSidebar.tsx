@@ -22,6 +22,7 @@ import * as api from '../api/client';
 import { FileNode } from '../types';
 import { validateVersionName } from '../utils/validation';
 import { formatVersionPath } from '../utils/versionUtils';
+import { getBranchHexColor } from '../utils/branchColors';
 
 export const VersionDetailSidebar: React.FC = () => {
   const {
@@ -208,59 +209,54 @@ export const VersionDetailSidebar: React.FC = () => {
   };
 
   const getFileIcon = (filePath: string, isBinary: boolean) => {
-    if (isBinary) {
-      if (/\.(png|jpe?g|gif|webp|svg)$/i.test(filePath)) {
-        return <ImageIcon className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />;
-      }
-      return <FileCode className="w-3.5 h-3.5 text-purple-400 flex-shrink-0" />;
+    if (isBinary && /\.(png|jpe?g|gif|webp|svg)$/i.test(filePath)) {
+      return <ImageIcon className="w-3.5 h-3.5 text-ink-muted flex-shrink-0" />;
     }
-    if (filePath.endsWith('.py')) {
-      return <FileCode className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />;
+    if (isBinary || filePath.endsWith('.py')) {
+      return <FileCode className="w-3.5 h-3.5 text-ink-muted flex-shrink-0" />;
     }
     if (filePath.endsWith('.yaml') || filePath.endsWith('.yml') || filePath.endsWith('.json')) {
-      return <FileType className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />;
+      return <FileType className="w-3.5 h-3.5 text-ink-muted flex-shrink-0" />;
     }
-    return <FileText className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />;
+    return <FileText className="w-3.5 h-3.5 text-ink-muted flex-shrink-0" />;
   };
 
   return (
-    <aside className="w-[330px] h-full bg-[#111827] border-l border-[#1e293b] flex flex-col z-10 select-none">
-      {/* 顶栏 */}
-      <div className="h-13 px-4 border-b border-[#1e293b] flex items-center justify-between bg-[#161f30]">
+    <aside className="w-[276px] h-full bg-surface border-l border-line flex flex-col z-10 select-none shrink-0">
+      <div className="h-11 px-3 border-b border-line-muted flex items-center justify-between bg-subtle shrink-0">
         <div className="flex items-center space-x-2 truncate">
-          <span className="font-mono text-sm font-semibold text-slate-100">{selectedVersion.id}</span>
+          <span className="font-mono text-sm font-semibold text-ink tabular-nums">{selectedVersion.id}</span>
           {selectedVersion.meta?.name && (
-            <span className="font-mono text-xs text-slate-400 truncate max-w-[130px]" title={selectedVersion.meta.name}>
+            <span className="font-mono text-xs text-ink-muted truncate max-w-[120px]" title={selectedVersion.meta.name}>
               {selectedVersion.meta.name}
             </span>
           )}
           {selectedVersion.is_active && (
-            <span className="inline-flex items-center space-x-1 text-[10px] text-emerald-400 bg-emerald-950/70 border border-emerald-800/80 px-1.5 py-0.5 rounded font-mono font-medium shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse-subtle" />
+            <span className="inline-flex items-center space-x-1 text-[10px] text-good-fg bg-good-soft border border-good-border px-1.5 py-0.5 rounded font-mono font-medium shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-good-fg" />
               <span>Active</span>
             </span>
           )}
         </div>
         <button
           onClick={() => selectVersion(null)}
-          className="p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded transition-colors shrink-0"
+          className="p-1 text-ink-muted hover:text-ink hover:bg-hover rounded transition-colors shrink-0"
           title="关闭侧边栏"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      {/* 内容区域 */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs text-slate-300">
+      <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs text-ink-secondary">
         {actionError && (
-          <div className="p-2 bg-rose-950/60 border border-rose-800/80 rounded text-rose-300 text-[11px]">
+          <div className="p-2 bg-danger-soft border border-danger-border rounded text-danger-fg text-[11px]">
             {actionError}
           </div>
         )}
-        {/* 版本描述 */}
+
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+            <span className="text-[10px] font-semibold text-ink-muted uppercase tracking-wider">
               版本描述
             </span>
             {!isEditingMeta ? (
@@ -274,7 +270,7 @@ export const VersionDetailSidebar: React.FC = () => {
                 }}
                 disabled={selectedVersion.is_locked}
                 title={selectedVersion.is_locked ? '已锁定，请先解锁后再编辑' : '编辑版本元数据'}
-                className="text-[11px] text-emerald-400 hover:text-emerald-300 disabled:text-slate-600 disabled:cursor-not-allowed transition-colors"
+                className="text-[11px] text-accent hover:underline disabled:text-ink-muted disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 编辑
               </button>
@@ -285,14 +281,14 @@ export const VersionDetailSidebar: React.FC = () => {
                     setIsEditingMeta(false);
                     setEditError(null);
                   }}
-                  className="text-[11px] text-slate-400 hover:text-slate-200"
+                  className="text-[11px] text-ink-muted hover:text-ink"
                 >
                   取消
                 </button>
                 <button
                   onClick={handleSaveMeta}
                   disabled={isSavingMeta}
-                  className="flex items-center space-x-1 text-[11px] text-emerald-400 hover:text-emerald-300 disabled:opacity-50 font-medium"
+                  className="flex items-center space-x-1 text-[11px] text-accent hover:underline disabled:opacity-50 font-medium"
                 >
                   <Save className="w-3 h-3" />
                   <span>保存</span>
@@ -302,7 +298,7 @@ export const VersionDetailSidebar: React.FC = () => {
           </div>
 
           {editError && (
-            <div className="p-2 bg-rose-950/60 border border-rose-800/80 rounded text-rose-300 text-[11px] font-sans">
+            <div className="p-2 bg-danger-soft border border-danger-border rounded text-danger-fg text-[11px] font-sans">
               {editError}
             </div>
           )}
@@ -310,84 +306,88 @@ export const VersionDetailSidebar: React.FC = () => {
           {isEditingMeta ? (
             <div className="space-y-2">
               <div>
-                <label className="text-[10px] text-slate-400 block mb-0.5 font-mono">策略名称</label>
+                <label className="text-[10px] text-ink-muted block mb-0.5 font-mono">策略名称</label>
                 <input
                   type="text"
                   value={nameInput}
                   onChange={(e) => setNameInput(e.target.value)}
-                  className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-100 focus:outline-none focus:border-emerald-500 font-mono"
+                  className="w-full bg-canvas border border-line rounded px-2.5 py-1 text-xs text-ink focus:outline-none focus:border-accent font-mono"
                   placeholder="策略名称"
                 />
               </div>
               <div>
-                <label className="text-[10px] text-slate-400 block mb-0.5">版本标题</label>
+                <label className="text-[10px] text-ink-muted block mb-0.5">版本标题</label>
                 <input
                   type="text"
                   value={titleInput}
                   onChange={(e) => setTitleInput(e.target.value)}
-                  className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-100 focus:outline-none focus:border-emerald-500 font-medium"
+                  className="w-full bg-canvas border border-line rounded px-2.5 py-1 text-xs text-ink focus:outline-none focus:border-accent font-medium"
                   placeholder="版本标题"
                 />
               </div>
               <div>
-                <label className="text-[10px] text-slate-400 block mb-0.5">演进说明</label>
+                <label className="text-[10px] text-ink-muted block mb-0.5">演进说明</label>
                 <textarea
                   value={summaryInput}
                   onChange={(e) => setSummaryInput(e.target.value)}
                   rows={4}
-                  className="w-full bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 resize-none leading-relaxed font-sans"
+                  className="w-full bg-canvas border border-line rounded px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent resize-none leading-relaxed font-sans"
                   placeholder="版本描述..."
                 />
               </div>
             </div>
           ) : (
-            <div className="bg-[#0b0f19] p-3 rounded-lg border border-[#1e293b] space-y-1">
-              <div className="font-semibold text-slate-100 text-xs">{selectedVersion.meta.title}</div>
-              <div className="text-slate-400 whitespace-pre-wrap leading-relaxed text-[11px]">
+            <div className="bg-canvas p-2.5 rounded-lg border border-line-muted space-y-1">
+              <div className="font-semibold text-ink text-xs">{selectedVersion.meta.title}</div>
+              <div className="text-ink-muted whitespace-pre-wrap leading-relaxed text-[11px]">
                 {selectedVersion.meta.summary || '无描述说明'}
               </div>
             </div>
           )}
         </div>
 
-        {/* 拓扑属性 */}
-        <div className="bg-[#0b0f19] p-3 rounded-lg border border-[#1e293b] space-y-2 font-mono text-[11px]">
+        <div className="bg-canvas p-2.5 rounded-lg border border-line-muted space-y-1.5 font-mono text-[11px] tabular-nums">
           <div className="flex justify-between items-center">
-            <span className="text-slate-500 flex-shrink-0 mr-2">策略目录</span>
-            <span className="text-slate-200 font-semibold truncate text-right">{selectedVersion.meta.name || selectedVersion.id}</span>
+            <span className="text-ink-muted flex-shrink-0 mr-2">策略目录</span>
+            <span className="text-ink font-semibold truncate text-right">{selectedVersion.meta.name || selectedVersion.id}</span>
           </div>
           <div className="flex justify-between items-center">
-            <span className="text-slate-500 flex-shrink-0 mr-2">所属分支</span>
-            <span className="text-emerald-400 font-semibold truncate text-right">{selectedVersion.meta.branch}</span>
+            <span className="text-ink-muted flex-shrink-0 mr-2">所属分支</span>
+            <span className="inline-flex items-center gap-1.5 text-ink font-medium truncate">
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: getBranchHexColor(selectedVersion.meta.branch) }}
+              />
+              {selectedVersion.meta.branch}
+            </span>
           </div>
           <div className="flex justify-between items-start">
-            <span className="text-slate-500 flex-shrink-0 mr-2">父版本</span>
-            <span className="text-slate-300 text-right break-words max-w-[220px]">
+            <span className="text-ink-muted flex-shrink-0 mr-2">父版本</span>
+            <span className="text-ink-secondary text-right break-words max-w-[200px]">
               {selectedVersion.meta.parents.length > 0
                 ? selectedVersion.meta.parents.join(', ')
                 : '根版本'}
             </span>
           </div>
           <div className="flex justify-between items-center">
-            <span className="text-slate-500 flex-shrink-0 mr-2">创建时间</span>
-            <span className="text-slate-400 text-right">{selectedVersion.meta.created_at}</span>
+            <span className="text-ink-muted flex-shrink-0 mr-2">创建时间</span>
+            <span className="text-ink-muted text-right">{selectedVersion.meta.created_at}</span>
           </div>
           <div className="flex justify-between items-center">
-            <span className="text-slate-500 flex-shrink-0 mr-2">锁定状态</span>
-            <span className={selectedVersion.is_locked ? 'text-amber-400 font-semibold' : 'text-slate-400'}>
+            <span className="text-ink-muted flex-shrink-0 mr-2">锁定状态</span>
+            <span className={selectedVersion.is_locked ? 'text-warn-fg font-semibold' : 'text-ink-muted'}>
               {selectedVersion.is_locked ? '已锁定' : '未锁定'}
             </span>
           </div>
         </div>
 
-        {/* 标签 */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[10px]">
-            <span className="font-semibold text-slate-400 uppercase tracking-wider">标签</span>
+            <span className="font-semibold text-ink-muted uppercase tracking-wider">标签</span>
             {!isAddingTag && (
               <button
                 onClick={() => setIsAddingTag(true)}
-                className="flex items-center space-x-1 text-emerald-400 hover:text-emerald-300 text-xs"
+                className="flex items-center space-x-1 text-accent hover:underline text-xs"
               >
                 <Plus className="w-3 h-3" />
                 <span>添加</span>
@@ -399,14 +399,14 @@ export const VersionDetailSidebar: React.FC = () => {
             {selectedVersion.tags.map((t) => (
               <span
                 key={t}
-                className="inline-flex items-center bg-slate-800/90 text-amber-300 border border-amber-800/60 px-2 py-0.5 rounded text-[11px] font-mono"
+                className="inline-flex items-center bg-subtle text-ink-secondary border border-line px-2 py-0.5 rounded text-[11px] font-mono"
               >
-                <Tag className="w-3 h-3 mr-1 text-amber-400" />
+                <Tag className="w-3 h-3 mr-1 text-ink-muted" />
                 <span>{t}</span>
                 <button
                   onClick={() => handleDeleteTag(t)}
                   disabled={isUpdatingTag}
-                  className="ml-1 text-slate-500 hover:text-rose-400 disabled:opacity-40"
+                  className="ml-1 text-ink-muted hover:text-danger-fg disabled:opacity-40"
                   title="删除标签"
                 >
                   ✕
@@ -414,7 +414,7 @@ export const VersionDetailSidebar: React.FC = () => {
               </span>
             ))}
             {selectedVersion.tags.length === 0 && !isAddingTag && (
-              <span className="text-[11px] text-slate-500">暂无标签</span>
+              <span className="text-[11px] text-ink-muted">暂无标签</span>
             )}
           </div>
 
@@ -425,20 +425,20 @@ export const VersionDetailSidebar: React.FC = () => {
                 value={newTagInput}
                 onChange={(e) => setNewTagInput(e.target.value)}
                 placeholder="标签名称"
-                className="flex-1 bg-[#0b0f19] border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 font-mono"
+                className="flex-1 bg-canvas border border-line rounded px-2.5 py-1 text-xs text-ink focus:outline-none focus:border-accent font-mono"
                 autoFocus
                 onKeyDown={(e) => e.key === 'Enter' && handleAddTag()}
               />
               <button
                 onClick={handleAddTag}
                 disabled={isUpdatingTag}
-                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded text-xs font-medium"
+                className="px-2.5 py-1 bg-accent hover:bg-accent-hover disabled:opacity-50 text-white rounded text-xs font-medium"
               >
                 确认
               </button>
               <button
                 onClick={() => setIsAddingTag(false)}
-                className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-400 rounded text-xs"
+                className="px-2.5 py-1 bg-subtle hover:bg-hover text-ink-secondary border border-line rounded text-xs"
               >
                 取消
               </button>
@@ -446,14 +446,13 @@ export const VersionDetailSidebar: React.FC = () => {
           )}
         </div>
 
-        {/* 文件列表 */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[10px]">
-            <span className="font-semibold text-slate-400 uppercase tracking-wider">
+            <span className="font-semibold text-ink-muted uppercase tracking-wider tabular-nums">
               文件列表 ({files.length})
             </span>
           </div>
-          <div className="bg-[#0b0f19] border border-[#1e293b] rounded-lg max-h-48 overflow-y-auto divide-y divide-slate-800/60 font-mono text-[11px]">
+          <div className="bg-canvas border border-line-muted rounded-lg max-h-48 overflow-y-auto divide-y divide-line-muted font-mono text-[11px] tabular-nums">
             {files.map((f) => (
               <div
                 key={f.path}
@@ -464,14 +463,14 @@ export const VersionDetailSidebar: React.FC = () => {
                     openDiff(selectedVersion.id, selectedVersion.id, f.path);
                   }
                 }}
-                className="px-2.5 py-1.5 flex items-center justify-between hover:bg-slate-800/80 cursor-pointer group transition-colors"
+                className="px-2.5 py-1.5 flex items-center justify-between hover:bg-hover cursor-pointer group transition-colors"
                 title="比对该文件差异"
               >
                 <div className="flex items-center space-x-2 truncate">
                   {getFileIcon(f.path, f.is_binary)}
-                  <span className="truncate text-slate-300 group-hover:text-white transition-colors">{f.path}</span>
+                  <span className="truncate text-ink-secondary group-hover:text-ink transition-colors">{f.path}</span>
                 </div>
-                <span className="text-[10px] text-slate-500 font-mono flex-shrink-0 ml-2">
+                <span className="text-[10px] text-ink-muted flex-shrink-0 ml-2">
                   {f.size < 1024 ? `${f.size} B` : `${(f.size / 1024).toFixed(1)} KB`}
                 </span>
               </div>
@@ -480,21 +479,20 @@ export const VersionDetailSidebar: React.FC = () => {
         </div>
       </div>
 
-      {/* 底部操作栏 */}
-      <div className="p-3 bg-[#161f30] border-t border-[#1e293b] space-y-2 text-xs">
-        <div className="grid grid-cols-2 gap-2">
+      <div className="p-2.5 bg-subtle border-t border-line-muted space-y-1.5 text-xs shrink-0">
+        <div className="grid grid-cols-2 gap-1.5">
           <button
             onClick={handleCopyPath}
-            className="flex items-center justify-center space-x-1.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded font-medium border border-slate-700/60 transition-colors"
+            className="flex items-center justify-center space-x-1.5 py-1.5 bg-surface hover:bg-hover text-ink-secondary hover:text-ink rounded font-medium border border-line transition-colors"
           >
             {copiedPath ? (
               <>
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                <Check className="w-3.5 h-3.5 text-good-fg" />
                 <span>已复制</span>
               </>
             ) : (
               <>
-                <Copy className="w-3.5 h-3.5 text-sky-400" />
+                <Copy className="w-3.5 h-3.5 text-ink-muted" />
                 <span>复制路径</span>
               </>
             )}
@@ -502,7 +500,7 @@ export const VersionDetailSidebar: React.FC = () => {
 
           <button
             onClick={() => setEvolveModalOpen(true)}
-            className="flex items-center justify-center space-x-1.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition-colors shadow-sm"
+            className="flex items-center justify-center space-x-1.5 py-1.5 bg-accent hover:bg-accent-hover text-white rounded font-medium transition-colors"
           >
             <GitFork className="w-3.5 h-3.5" />
             <span>新建版本</span>
@@ -516,51 +514,58 @@ export const VersionDetailSidebar: React.FC = () => {
                 openDiff(selectedVersion.id, selectedVersion.id);
               }
             }}
-            className="flex items-center justify-center space-x-1.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded font-medium border border-slate-700/60 transition-colors"
+            className="flex items-center justify-center space-x-1.5 py-1.5 bg-surface hover:bg-hover text-ink-secondary hover:text-ink rounded font-medium border border-line transition-colors"
           >
-            <ArrowLeftRight className="w-3.5 h-3.5 text-amber-400" />
+            <ArrowLeftRight className="w-3.5 h-3.5 text-ink-muted" />
             <span>比对差异</span>
           </button>
 
           <button
             onClick={() => toggleLock(selectedVersion.id)}
-            className="flex items-center justify-center space-x-1.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded font-medium border border-slate-700/60 transition-colors"
+            className="flex items-center justify-center space-x-1.5 py-1.5 bg-surface hover:bg-hover text-ink-secondary hover:text-ink rounded font-medium border border-line transition-colors"
           >
             {selectedVersion.is_locked ? (
               <>
-                <Unlock className="w-3.5 h-3.5 text-slate-400" />
+                <Unlock className="w-3.5 h-3.5 text-ink-muted" />
                 <span>解除锁定</span>
               </>
             ) : (
               <>
-                <Lock className="w-3.5 h-3.5 text-amber-400" />
+                <Lock className="w-3.5 h-3.5 text-warn-fg" />
                 <span>锁定版本</span>
               </>
             )}
           </button>
         </div>
 
-        {!selectedVersion.is_active && (
-          <button
-            onClick={() => activateVersion(selectedVersion.id)}
-            className="w-full flex items-center justify-center space-x-1.5 py-1.5 bg-emerald-950/60 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-800/80 rounded font-medium transition-colors"
+        {(!selectedVersion.is_active || !selectedVersion.is_locked) && (
+          <div
+            className={`grid gap-1.5 ${
+              !selectedVersion.is_active && !selectedVersion.is_locked ? 'grid-cols-2' : 'grid-cols-1'
+            }`}
           >
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>设为当前</span>
-          </button>
-        )}
+            {!selectedVersion.is_active && (
+              <button
+                onClick={() => activateVersion(selectedVersion.id)}
+                className="w-full flex items-center justify-center space-x-1 py-1.5 bg-good-soft hover:opacity-90 text-good-fg border border-good-border rounded font-medium transition-opacity"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>设为当前</span>
+              </button>
+            )}
 
-        {!selectedVersion.is_locked && (
-          <button
-            onClick={() => openDeleteModal(selectedVersion.id)}
-            className="w-full flex items-center justify-center space-x-1.5 py-1.5 bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/60 rounded font-medium transition-colors"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>移入回收站</span>
-          </button>
+            {!selectedVersion.is_locked && (
+              <button
+                onClick={() => openDeleteModal(selectedVersion.id)}
+                className="w-full flex items-center justify-center space-x-1 py-1.5 bg-danger-soft hover:opacity-90 text-danger-fg border border-danger-border rounded font-medium transition-opacity"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>移入回收站</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
     </aside>
   );
 };
-

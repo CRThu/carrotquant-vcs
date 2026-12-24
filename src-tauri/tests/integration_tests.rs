@@ -678,58 +678,18 @@ async fn test_api_health_and_recent_workspaces_management() {
 }
 
 #[tokio::test]
-async fn test_api_global_config_full_lifecycle_and_persistence() {
+async fn test_api_global_config_removed_and_security_guards() {
     let (app, _tmp, _guard) = setup_test_app().await;
 
-    // 1. GET /api/v1/config
+    // 1. /api/v1/config 已移除（recent_workspaces 收口至 /api/v1/workspace/recent）
     let req = Request::builder()
         .uri("/api/v1/config")
         .method("GET")
         .body(Body::empty())
         .unwrap();
-    let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
-    let initial_cfg: Value = serde_json::from_slice(&body).unwrap();
-    assert!(initial_cfg["recent_workspaces"].is_array());
-    assert!(initial_cfg.get("editor_command").is_none());
-    assert!(initial_cfg.get("theme").is_none());
-    assert_eq!(initial_cfg["server_port"], 28888);
+    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::NOT_FOUND);
 
-    // 2. PUT /api/v1/config
-    let req = Request::builder()
-        .uri("/api/v1/config")
-        .method("PUT")
-        .header("Content-Type", "application/json")
-        .body(Body::from(
-            json!({
-                "server_port": 29999
-            })
-            .to_string(),
-        ))
-        .unwrap();
-    let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-
-    // 3. GET /api/v1/config
-    let req = Request::builder()
-        .uri("/api/v1/config")
-        .method("GET")
-        .body(Body::empty())
-        .unwrap();
-    let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
-    let updated_cfg: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(updated_cfg["server_port"], 29999);
-
-    // 4. 物理磁盘真相校验
-    let config_file_path = std::env::var("CARROTQUANT_VCS_CONFIG_PATH").unwrap();
-    let yaml_raw = std::fs::read_to_string(&config_file_path).unwrap();
-    let disk_cfg: carrotquant_vcs_lib::models::GlobalConfig = serde_yaml::from_str(&yaml_raw).unwrap();
-    assert_eq!(disk_cfg.server_port, 29999);
-
-    // 5. 安全回归：GET /api/v1/diff 未知版本返回 404，metric source_file 越界返回 400，/system/open 已移除
+    // 2. 安全回归：GET /api/v1/diff 未知版本返回 404，metric source_file 越界返回 400，/system/open 已移除
     let req_diff_traversal = Request::builder()
         .uri("/api/v1/diff?base=..&target=v1")
         .method("GET")
@@ -1646,7 +1606,7 @@ async fn test_api_security_and_validation_regressions() {
         .unwrap();
     assert_eq!(app.clone().oneshot(req_diff_tmp).await.unwrap().status(), StatusCode::NOT_FOUND);
 
-    // 7. PATCH /workspace/config 拒绝空 source_file 且裁剪首尾空白；PUT /config 拒绝端口 0
+    // 7. PATCH /workspace/config 拒绝空 source_file 且裁剪首尾空白
     let req_bad_src = Request::builder()
         .uri("/api/v1/workspace/config")
         .method("PATCH")
@@ -1677,15 +1637,6 @@ async fn test_api_security_and_validation_regressions() {
         serde_json::from_slice(&to_bytes(app.clone().oneshot(req_get_cfg).await.unwrap().into_body(), usize::MAX).await.unwrap())
             .unwrap();
     assert_eq!(cfg_val["metric_display"]["source_file"], "artifacts/metrics.yaml");
-
-    let req_bad_port = Request::builder()
-        .uri("/api/v1/config")
-        .method("PUT")
-        .header("Authorization", &auth_header)
-        .header("Content-Type", "application/json")
-        .body(Body::from(json!({ "server_port": 0 }).to_string()))
-        .unwrap();
-    assert_eq!(app.clone().oneshot(req_bad_port).await.unwrap().status(), StatusCode::BAD_REQUEST);
 
     drop(guard);
 }

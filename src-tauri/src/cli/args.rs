@@ -21,7 +21,7 @@ pub struct Cli {
 pub enum Commands {
     /// 启动独立 Axum REST API 后端服务
     Server {
-        #[arg(short, long, value_name = "IP:PORT", help = "监听地址与端口 (默认 127.0.0.1:<server_port>，如 0.0.0.0:28888)")]
+        #[arg(short, long, value_name = "IP:PORT", help = "监听地址与端口 (默认 127.0.0.1:28888，如 0.0.0.0:28888)")]
         bind: Option<SocketAddr>,
 
         #[arg(long, help = "API 鉴权 Token (也可通过 CQVCS_API_TOKEN 环境变量配置；未配置时须显式传 --insecure)")]

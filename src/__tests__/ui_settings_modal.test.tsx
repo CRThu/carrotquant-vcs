@@ -12,11 +12,6 @@ vi.mock('../api/client', () => ({
     entries: [{ name: 'Alpha', path: 'D:/Projects/Alpha', is_dir: true }],
   }),
   updateWorkspaceConfig: vi.fn().mockResolvedValue({}),
-  getGlobalConfig: vi.fn().mockResolvedValue({
-    recent_workspaces: [],
-    server_port: 28888,
-  }),
-  updateGlobalConfig: vi.fn().mockResolvedValue({}),
   removeRecentWorkspace: vi.fn().mockResolvedValue([]),
   clearAllLocks: vi.fn().mockResolvedValue(3),
   getWorkspaceOverview: vi.fn().mockResolvedValue({ active: true }),
@@ -68,7 +63,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
 
     // Switch to 偏好设置
     fireEvent.click(screen.getByRole('button', { name: '偏好设置' }));
-    expect(screen.getByText('服务端口')).toBeInTheDocument();
+    expect(screen.getByText('界面主题')).toBeInTheDocument();
 
     // Switch to 危险区
     fireEvent.click(screen.getByRole('button', { name: '危险区' }));
@@ -222,35 +217,14 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
     });
   });
 
-  it('saves global configuration changes in global tab', async () => {
+  it('switches theme directly in global tab without a save button', async () => {
     render(<SettingsModal />);
     fireEvent.click(screen.getByRole('button', { name: '偏好设置' }));
-    await waitFor(() => {
-      expect(api.getGlobalConfig).toHaveBeenCalled();
-    });
-
-    const saveGlobalBtn = screen.getByRole('button', { name: '保存偏好设置' });
-    fireEvent.click(saveGlobalBtn);
-
-    await waitFor(() => {
-      expect(api.updateGlobalConfig).toHaveBeenCalled();
-      expect(screen.getByText('全局偏好设置已保存')).toBeInTheDocument();
-    });
-  });
-
-  it('shows error and blocks saving global config when initial load fails', async () => {
-    (api.getGlobalConfig as any).mockRejectedValueOnce(new Error('config corrupted'));
-
-    render(<SettingsModal />);
-    fireEvent.click(screen.getByRole('button', { name: '偏好设置' }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/加载全局配置失败: config corrupted/)).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: '保存偏好设置' }));
-    expect(api.updateGlobalConfig).not.toHaveBeenCalled();
-    expect(screen.getByText(/全局配置尚未成功加载/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '保存偏好设置' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '浅色' }));
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '深色' }));
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
   });
 
   it('clears all locks with custom internal confirm modal in Danger Zone', async () => {
@@ -279,10 +253,6 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
       workspace: { workspace_name: 'Other_WS' },
     });
     const loadOverviewSpy = vi.fn().mockResolvedValue(undefined);
-    (api.getGlobalConfig as any).mockResolvedValueOnce({
-      recent_workspaces: ['D:/Quant_Strategies', 'D:/Other_WS'],
-      server_port: 28888,
-    });
     (api.removeRecentWorkspace as any).mockResolvedValue(['D:/Quant_Strategies']);
     useWorkspaceStore.setState({
       openWorkspace: openWorkspaceSpy,
@@ -306,7 +276,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
 
     render(<SettingsModal />);
 
-    // 等待 getGlobalConfig 载入历史工作区
+    // 历史工作区直接来自 overview.recent_workspaces
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '清理失效路径' })).toBeInTheDocument();
     });

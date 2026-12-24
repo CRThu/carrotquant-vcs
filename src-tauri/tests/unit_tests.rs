@@ -664,12 +664,10 @@ fn test_global_config_model_and_persistence_fields() {
 
     // 1. 默认值加载
     let default_cfg = WorkspaceManager::load_global_config().unwrap();
-    assert_eq!(default_cfg.server_port, 28888);
     assert_eq!(default_cfg.recent_workspaces.len(), 0);
 
-    // 2. 修改并持久化
+    // 2. 修改并持久化（兼容旧配置文件中残留的 server_port 字段）
     let mut custom_cfg = default_cfg;
-    custom_cfg.server_port = 30000;
     custom_cfg.recent_workspaces = vec![
         "D:/MyStrategies/Main".to_string(),
         "D:/MyStrategies/Alpha".to_string(),
@@ -681,13 +679,18 @@ fn test_global_config_model_and_persistence_fields() {
     let loaded = WorkspaceManager::load_global_config().unwrap();
     assert_eq!(loaded, custom_cfg);
 
-    // 4. 验证磁盘上的 YAML 格式
+    // 4. 验证磁盘上的 YAML 格式仅含 recent_workspaces
     let raw_content = fs::read_to_string(&test_cfg).unwrap();
-    assert!(raw_content.contains("server_port: 30000"));
+    assert!(!raw_content.contains("server_port"));
     assert!(!raw_content.contains("theme:"));
     assert!(!raw_content.contains("editor_command"));
 
-    // 5. 损坏配置必须显式报错，严禁静默回退默认值
+    // 5. 旧版含 server_port 的配置可无损反序列化
+    fs::write(&test_cfg, "recent_workspaces:\n- D:/OldWS\nserver_port: 29999\n").unwrap();
+    let legacy = WorkspaceManager::load_global_config().unwrap();
+    assert_eq!(legacy.recent_workspaces, vec!["D:/OldWS".to_string()]);
+
+    // 6. 损坏配置必须显式报错，严禁静默回退默认值
     fs::write(&test_cfg, ":::invalid_yaml_[[[").unwrap();
     assert!(WorkspaceManager::load_global_config().is_err());
 }

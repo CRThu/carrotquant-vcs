@@ -29,7 +29,7 @@ export const MetricFieldRows: React.FC<MetricFieldRowsProps> = ({
           className={
             compact
               ? 'flex items-center space-x-2'
-              : 'flex items-center space-x-2 bg-[#0b0f19] p-2 rounded-lg border border-slate-800'
+              : 'flex items-center space-x-2 bg-canvas p-2 rounded-lg border border-line'
           }
         >
           <input
@@ -37,19 +37,19 @@ export const MetricFieldRows: React.FC<MetricFieldRowsProps> = ({
             value={field.key}
             onChange={(e) => updateField(idx, { key: e.target.value })}
             placeholder="键名 / dot.path"
-            className={`flex-1 bg-[#111827] border border-slate-700/80 rounded ${inputPad} text-xs text-slate-100 font-mono focus:outline-none focus:border-emerald-500`}
+            className={`flex-1 bg-surface border border-line rounded ${inputPad} text-xs text-ink font-mono focus:outline-none focus:border-accent`}
           />
           <input
             type="text"
             value={field.label}
             onChange={(e) => updateField(idx, { label: e.target.value })}
             placeholder="标签"
-            className={`flex-1 bg-[#111827] border border-slate-700/80 rounded ${inputPad} text-xs text-slate-100 focus:outline-none focus:border-emerald-500`}
+            className={`flex-1 bg-surface border border-line rounded ${inputPad} text-xs text-ink focus:outline-none focus:border-accent`}
           />
           <select
             value={field.format || 'number'}
             onChange={(e) => updateField(idx, { format: e.target.value })}
-            className="bg-[#111827] border border-slate-700/80 rounded px-2 py-1 text-xs text-slate-300 focus:outline-none focus:border-emerald-500"
+            className="bg-surface border border-line rounded px-2 py-1 text-xs text-ink-secondary focus:outline-none focus:border-accent"
           >
             <option value="number">数值</option>
             <option value="percent">百分比</option>
@@ -58,7 +58,7 @@ export const MetricFieldRows: React.FC<MetricFieldRowsProps> = ({
           <button
             type="button"
             onClick={() => onChange(fields.filter((_, i) => i !== idx))}
-            className="p-1 text-slate-500 hover:text-rose-400 hover:bg-rose-950/60 rounded transition-colors"
+            className="p-1 text-ink-muted hover:text-danger-fg hover:bg-danger-soft rounded transition-colors"
             title="删除字段"
           >
             <Trash2 className={iconCls} />

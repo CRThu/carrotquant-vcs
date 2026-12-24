@@ -112,7 +112,6 @@ describe('API Client: Full Coverage Test Suite', () => {
     });
     const postSpy = vi.spyOn(client.apiClient, 'post').mockResolvedValue({ data: {} });
     const patchSpy = vi.spyOn(client.apiClient, 'patch').mockResolvedValue({ data: {} });
-    const putSpy = vi.spyOn(client.apiClient, 'put').mockResolvedValue({ data: {} });
     const deleteSpy = vi.spyOn(client.apiClient, 'delete').mockResolvedValue({
       data: { cleared_locks_count: 3 },
     });
@@ -165,10 +164,6 @@ describe('API Client: Full Coverage Test Suite', () => {
     expect(deleteSpy).toHaveBeenCalledWith('/trash');
 
     // Config
-    await client.getGlobalConfig();
-    await client.updateGlobalConfig({ server_port: 29999 });
-    expect(putSpy).toHaveBeenCalledWith('/config', { server_port: 29999 });
-
     await client.getWorkspaceConfig();
     await client.updateWorkspaceConfig({ workspace_name: 'New WS' });
     expect(patchSpy).toHaveBeenCalledWith('/workspace/config', { workspace_name: 'New WS' });
