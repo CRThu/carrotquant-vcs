@@ -49,7 +49,7 @@ const MonacoDiffPanel: React.FC<Omit<SourceDiffViewProps, 'isBinary'>> = ({
           minimap: { enabled: true },
           scrollBeyondLastLine: false,
           fontSize: 12,
-          fontFamily: "'JetBrains Mono', 'Fira Code', Cascadia Code, monospace",
+          fontFamily: "'Cascadia Code', 'Fira Code', Consolas, monospace",
           lineNumbers: 'on',
           automaticLayout: true,
           originalEditable: false,

@@ -108,7 +108,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     workspaceRequestSeq += 1;
     const reqSeq = workspaceRequestSeq;
     const epoch = get().sessionEpoch;
-    set({ isLoading: true, error: null });
+    // 保留启动阶段写入且尚未被用户关闭的预览 Cookie 失败提示，避免首屏加载将其抹除
+    set((state) => {
+      const sessionErr = api.getPreviewSessionError();
+      return {
+        isLoading: true,
+        error: state.error && state.error === sessionErr ? state.error : null,
+      };
+    });
     try {
       const overview = await api.getWorkspaceOverview();
       if (reqSeq !== workspaceRequestSeq || epoch !== get().sessionEpoch) return;

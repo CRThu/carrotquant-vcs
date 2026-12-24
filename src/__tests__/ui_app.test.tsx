@@ -28,12 +28,14 @@ vi.mock('../api/client', () => ({
   getVersionFiles: vi.fn().mockResolvedValue([]),
   getFileContent: vi.fn().mockResolvedValue(''),
   getDiff: vi.fn().mockResolvedValue(null),
+  getPreviewSessionError: vi.fn().mockReturnValue(null),
   extractErrorMessage: vi.fn((err: any) => err?.message || 'Error'),
 }));
 
 describe('UI: Root App Component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.getPreviewSessionError).mockReturnValue(null);
     useWorkspaceStore.setState({
       overview: null,
       isLoading: false,
@@ -111,5 +113,22 @@ describe('UI: Root App Component', () => {
     render(<App />);
 
     expect(await screen.findByText('CarrotQuant VCS')).toBeInTheDocument();
+  });
+
+  it('preserves startup previewSessionError across initial loadOverview', async () => {
+    const sessionMsg = '预览会话 Cookie 初始化失败（图片与 HTML 产物可能无法显示）: HTTP 500';
+    vi.mocked(api.getPreviewSessionError).mockReturnValue(sessionMsg);
+    vi.mocked(api.getWorkspaceOverview).mockResolvedValue({
+      active: false,
+      workspace: null,
+      dag: null,
+      recent_workspaces: [],
+    } as any);
+    useWorkspaceStore.setState({ error: sessionMsg });
+
+    render(<App />);
+
+    expect(await screen.findByText('打开工作区')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(sessionMsg);
   });
 });

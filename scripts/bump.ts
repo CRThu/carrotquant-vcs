@@ -41,7 +41,7 @@ const TARGETS: TargetFile[] = [
   {
     relPath: 'docs/api_reference.md',
     pattern: (v) =>
-      new RegExp(`("status":\\s*"ok",\\s*\\r?\\n\\s*"version":\\s*")${escapeRegExp(v)}(")`),
+      new RegExp(`("status":\\s*"ok",\\s*"version":\\s*")${escapeRegExp(v)}(")`),
     replacement: (v) => `$1${v}$2`,
   },
 ];

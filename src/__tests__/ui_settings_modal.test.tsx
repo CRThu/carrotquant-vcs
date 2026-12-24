@@ -25,6 +25,7 @@ vi.mock('../api/client', () => ({
     fixed_nodes: 1,
     cleaned_broken_references: [],
   }),
+  getPreviewSessionError: vi.fn().mockReturnValue(null),
   extractErrorMessage: vi.fn((err: any) => err?.message || 'Error'),
 }));
 

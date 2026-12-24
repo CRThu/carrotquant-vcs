@@ -2,7 +2,7 @@
 
 <div align="center">
 
-![Rust](https://img.shields.io/badge/Rust-1.78+-000000?style=flat-square&logo=rust)
+![Rust](https://img.shields.io/badge/Rust-1.89+-000000?style=flat-square&logo=rust)
 ![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8?style=flat-square&logo=tauri)
 ![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-3178C6?style=flat-square&logo=typescript)
@@ -68,7 +68,7 @@ CTA_Alpha_Trend_Portfolio/          # 工作区根目录
 ## 🚀 快速开始
 
 ### 环境依赖
-- Rust 1.78+
+- Rust 1.89+
 - Node.js 18+ 或 Bun
 - WebView2 / 系统桌面运行环境 (仅桌面端需要)
 
