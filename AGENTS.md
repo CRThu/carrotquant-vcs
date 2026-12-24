@@ -40,6 +40,8 @@ bun run build                                                                   
 
 本地调试：`.\dev.bat`（Web 联调）、`.\dev.bat desktop`（Tauri 桌面）、`.\dev.bat server`（独立调试服务）。
 
+**提交前清理构建缓存**：全量门禁通过后、每次提交前执行 `cargo clean --manifest-path src-tauri/Cargo.toml`（Windows 下 `src-tauri/target` 增量缓存与 `debug` 产物易膨胀至数十 GB，撑满磁盘后会导致 `LNK1140` 链接失败）。
+
 ## 五、关联文档
 
 - REST API 契约：[`docs/api_reference.md`](./docs/api_reference.md)

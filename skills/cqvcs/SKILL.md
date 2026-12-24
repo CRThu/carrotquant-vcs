@@ -5,7 +5,7 @@ description: >-
   the `cqvcs` CLI instead of Git or manual folder copying. Use only when working in a
   CarrotQuant VCS workspace (contains CarrotQuant-managed `cqvcs.yaml`) or when
   explicitly asked to use `cqvcs` (`init`, `commit`, `update`, `delete`, `trash`,
-  `branch`/`checkout`, `merge`, `diff`, `compare`, `status`/`show`/`log`,
+  `branch`/`checkout`, `merge`, `diff`, `metric`, `status`/`show`/`log`,
   `tag`/`lock`/`unlock`, `reindex`, `doctor`).
 ---
 
@@ -35,7 +35,7 @@ description: >-
 
 | 命令 | 说明 |
 | :--- | :--- |
-| `cqvcs init [PATH] [-n <NAME>]` | 初始化新工作区 |
+| `cqvcs init [PATH] [-n <NAME>] [--metric-source <PATH>]` | 初始化新工作区（不传 `--metric-source` 时默认 `metric_display: null`） |
 | `cqvcs status` | 查看活跃分支、当前版本、路径、分支与标签 |
 | `cqvcs show [REF]` | 查看引用详情、路径、锁定状态与指标 |
 | `cqvcs log [-n <N>] [-b <BR>] [--oneline]` | 查看演进历史（按 ID 降序） |
@@ -47,9 +47,14 @@ description: >-
 | `cqvcs branch [NAME [START_REF]]` / `-d <NAME>` / `-m <OLD> <NEW>` | 列出、创建（不切换）、删除或重命名分支 |
 | `cqvcs merge <TARGET> (-m <MSG> \| -F <PATH\|->) [选项]` | 声明多父合并；可选 `-n`、`--seed`、`-b`、`--expect-head` |
 | `cqvcs diff <BASE> <TARGET> [-p <REL> \| --stat \| --name-only] [-a] [-U <N>]` | 默认仅输出变化文件；`-a` 含未变化；`-p` 输出 unified diff（与 `--stat`/`--name-only`/`-a` 互斥） |
-| `cqvcs compare [REF...]` | 横向对比多版本回测指标 |
 | `cqvcs tag [NAME [REF] [-f]]` / `-d <NAME>` | 列出、打标（覆盖须 `-f`）或删除标签 |
 | `cqvcs lock [REF]` / `unlock [REF]` | 锁定 / 解锁版本 |
+| `cqvcs metric` | 查看当前指标配置（来源、匹配键、默认字段与分组） |
+| `cqvcs metric source <PATH \| --clear>` | 设置指标来源文件（保留既有字段与分组），或 `--clear` 清空回 `null` |
+| `cqvcs metric match <DOT_PATH \| --clear>` | 设置/清空匹配 `-p/--profile` 分组的点分键路径 |
+| `cqvcs metric add <KEY> <LABEL> [-p <PROFILE>]` | 添加或按 `key` 覆盖指标字段（无 `-p` 改默认 `fields`，有 `-p` 改对应分组） |
+| `cqvcs metric remove <KEY> [-p <PROFILE>]` | 删除指标字段（分组删空自动移除） |
+| `cqvcs metric compare [REF...] [-a, --all]` | 横向对比多版本指标（已配字段时按 `fields`/`match_key`/`profiles` + `label` 原值展示；未配或 `--all` 全量展开） |
 | `cqvcs reindex` | 补录未登记目录并清洗悬空引用（跳过隐藏目录与未纳管 `.vcsignore` 命中项，无法恢复真实血统与说明） |
 | `cqvcs doctor` | 只读体检（异常写 stderr 并返回退出码 `1`） |
 
@@ -80,7 +85,7 @@ cqvcs -C <ws> commit -m "add feature filter" -n feature_filter --expect-head HEA
 # 4. 比对差异与指标
 cqvcs -C <ws> diff v1 v2 --stat
 cqvcs -C <ws> diff v1 v2 -p <relative_path>
-cqvcs -C <ws> compare v1 v2
+cqvcs -C <ws> metric compare v1 v2
 
 # 5. 切回主分支合并、打标并锁定
 cqvcs -C <ws> checkout main

@@ -23,7 +23,7 @@ export const MetricsTab: React.FC<MetricsTabProps> = ({
       ...metricConfig,
       profiles: {
         ...(metricConfig.profiles || {}),
-        [key]: [{ key: '', label: '', format: 'number' }],
+        [key]: [{ key: '', label: '' }],
       },
     });
     setNewProfileKey('');
@@ -51,7 +51,7 @@ export const MetricsTab: React.FC<MetricsTabProps> = ({
             onClick={() =>
               setMetricConfig({
                 ...metricConfig,
-                fields: [...metricConfig.fields, { key: '', label: '', format: 'number' }],
+                fields: [...metricConfig.fields, { key: '', label: '' }],
               })
             }
             className="text-xs text-accent hover:underline flex items-center space-x-1 font-medium"
@@ -60,7 +60,7 @@ export const MetricsTab: React.FC<MetricsTabProps> = ({
             <span>添加指标</span>
           </button>
         </div>
-        <p className="text-[11px] text-ink-muted">配置拓扑卡片展示的关键指标来源及格式。</p>
+        <p className="text-[11px] text-ink-muted">配置拓扑卡片展示的关键指标来源。</p>
       </div>
 
       <div className="space-y-1">
@@ -69,7 +69,7 @@ export const MetricsTab: React.FC<MetricsTabProps> = ({
           type="text"
           value={metricConfig.source_file}
           onChange={(e) => setMetricConfig({ ...metricConfig, source_file: e.target.value })}
-          placeholder="指标文件路径"
+          placeholder="相对路径；全部留空保存即关闭指标读取"
           className="w-full bg-canvas border border-line rounded px-3 py-1.5 text-xs text-ink font-mono focus:outline-none focus:border-accent"
         />
       </div>
@@ -133,7 +133,7 @@ export const MetricsTab: React.FC<MetricsTabProps> = ({
                         ...metricConfig,
                         profiles: {
                           ...(metricConfig.profiles || {}),
-                          [profileKey]: [...fields, { key: '', label: '', format: 'number' }],
+                          [profileKey]: [...fields, { key: '', label: '' }],
                         },
                       })
                     }

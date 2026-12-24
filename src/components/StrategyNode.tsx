@@ -142,10 +142,10 @@ export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
                 return (
                   <div key={`${f.key}-${idx}`} className="flex flex-col items-center min-w-0">
                     <span className="text-ink-muted text-[8px] uppercase tracking-wider truncate w-full text-center">
-                      {f.label}
+                      {f.label.trim() || f.key}
                     </span>
                     <span className="font-semibold text-ink mt-0.5 truncate w-full text-center">
-                      {formatMetricValue(val, f.format)}
+                      {formatMetricValue(val)}
                     </span>
                   </div>
                 );

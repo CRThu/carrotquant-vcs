@@ -42,7 +42,7 @@
 ### `GET /health`
 免鉴权存活探测。
 ```json
-{ "status": "ok", "version": "1.5.0" }
+{ "status": "ok", "version": "1.6.0" }
 ```
 
 ### `POST /session`
@@ -332,11 +332,12 @@
 返回 `{ "workspace_name", "metric_display" }`。
 
 ### `PATCH /workspace/config`
-更新工作区名称与指标展示配置。`metric_display` 字段：
-- `source_file`：版本目录内 JSON/YAML 指标文件安全相对路径；
-- `fields`：默认字段列表（`{ key, label, format? }`，`key` 支持点分路径）；
+更新工作区名称与指标展示配置。`metric_display` 为三态字段（未传保持不变；显式传 `null` 清空回 `null`；传对象校验后覆写）：
+- `source_file`（必填）：版本目录内 JSON/YAML 指标文件安全相对路径（`\`、`./`、`//` 自动规范化为正斜杠相对路径；禁止绝对路径、盘符前缀、`..` 穿越与 `.lock`/`.tmp_*` 内部文件）；
+- `fields`：默认字段列表（`{ key, label }`，`key` 支持点分路径，数值原样展示；同一列表内 `key` 不可重复，`key`/`label` 不可为空）；
 - `match_key`（可选）：分类匹配的点分路径；
-- `profiles`（可选）：`Record<string, MetricFieldConfig[]>`，未命中时回退至 `fields`。
+- `profiles`（可选）：`Record<string, MetricFieldConfig[]>`，未命中时回退至 `fields`（`trim` 后不可重名，空组自动移除）。
+- 校验失败语义：缺失必填字段（如 `source_file`）或 JSON 类型非法返回 `422`；业务规则校验失败（路径非法、空 `key`/`label`、重复 `key`/`profile`）返回 `400`。
 
 ---
 

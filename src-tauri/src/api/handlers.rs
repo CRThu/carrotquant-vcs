@@ -204,7 +204,7 @@ pub async fn list_versions(
 
     let mut list = Vec::new();
     for (ver_id, meta) in &index.versions {
-        // 先按分支过滤，避免对未匹配版本执行冗余 .lock / metrics.yaml 磁盘读取
+        // 先按分支过滤，避免对未匹配版本执行冗余 .lock / 指标文件磁盘读取
         if let Some(br) = branch_filter {
             if meta.branch != br {
                 continue;
@@ -601,10 +601,20 @@ pub async fn purge_trash_endpoint(
 
 // ---------------- 9. 设置与配置资源 ----------------
 
+fn deserialize_optional_nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    Ok(Some(Option::deserialize(deserializer)?))
+}
+
 #[derive(Deserialize)]
 pub struct UpdateWorkspaceConfigRequest {
     pub workspace_name: Option<String>,
-    pub metric_display: Option<MetricDisplayConfig>,
+    /// 缺失保持不变；显式传 null 清空回 None；传对象校验后覆写
+    #[serde(default, deserialize_with = "deserialize_optional_nullable")]
+    pub metric_display: Option<Option<MetricDisplayConfig>>,
 }
 
 pub async fn get_workspace_config_endpoint(
@@ -623,22 +633,11 @@ pub async fn update_workspace_config_endpoint(
 ) -> Result<Json<serde_json::Value>, VcsError> {
     let ws_path = active_ws(&state)?;
 
-    let mut normalized_md = payload.metric_display;
-    if let Some(md) = normalized_md.as_mut() {
-        let source = md.source_file.trim();
-        if source.is_empty() {
-            return Err(VcsError::InvalidOperation(
-                "指标文件路径 (source_file) 不能为空".to_string(),
-            ));
-        }
-        let clean_source = file_ops::sanitize_relative_path(source)?;
-        if file_ops::should_skip_internal(&clean_source, true) {
-            return Err(VcsError::InvalidOperation(
-                "指标文件路径 (source_file) 不能指向内部保留文件".to_string(),
-            ));
-        }
-        md.source_file = source.to_string();
-    }
+    let normalized_md = match payload.metric_display {
+        Some(Some(md)) => Some(Some(WorkspaceManager::normalize_metric_display(md)?)),
+        Some(None) => Some(None),
+        None => None,
+    };
 
     if let Some(name) = payload.workspace_name.as_deref() {
         if name.trim().is_empty() {
@@ -650,8 +649,8 @@ pub async fn update_workspace_config_endpoint(
         if let Some(name) = payload.workspace_name {
             index.workspace_name = name.trim().to_string();
         }
-        if let Some(md) = normalized_md {
-            index.metric_display = Some(md);
+        if let Some(md_opt) = normalized_md {
+            index.metric_display = md_opt;
         }
         Ok(())
     })?;

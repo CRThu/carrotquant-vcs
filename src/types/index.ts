@@ -1,7 +1,6 @@
 export interface MetricFieldConfig {
   key: string;
   label: string;
-  format?: 'percent' | 'number' | 'currency' | string;
 }
 
 export interface MetricDisplayConfig {
@@ -40,7 +39,7 @@ export interface WorkspaceIndex {
   active_version: string | null;
   active_branch: string;
   next_version_id: number;
-  metric_display?: MetricDisplayConfig;
+  metric_display?: MetricDisplayConfig | null;
   branches: Record<string, string>;
   tags: Record<string, string>;
   versions: Record<string, VersionMeta>;

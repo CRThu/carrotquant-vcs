@@ -22,10 +22,28 @@ import { useTheme, ThemePreference } from '../../utils/theme';
 
 type SettingsTabId = 'workspace' | 'metrics' | 'global' | 'danger';
 
+const toEditableMetricConfig = (md?: MetricDisplayConfig | null): MetricDisplayConfig =>
+  md
+    ? {
+        source_file: md.source_file,
+        fields: (md.fields || []).map((f) => ({ key: f.key, label: f.label })),
+        match_key: md.match_key,
+        profiles: md.profiles
+          ? Object.fromEntries(
+              Object.entries(md.profiles).map(([k, list]) => [
+                k,
+                list.map((f) => ({ key: f.key, label: f.label })),
+              ])
+            )
+          : undefined,
+      }
+    : { source_file: '', fields: [] };
+
+// 仅过滤 key 与 label 均为空的占位行；显式构造字段避免透传历史遗留属性，半填行保留给后端强校验
 const cleanMetricFields = (fields: MetricDisplayConfig['fields']) =>
   fields
-    .map((f) => ({ ...f, key: f.key.trim(), label: f.label.trim() }))
-    .filter((f) => f.key.length > 0);
+    .map((f) => ({ key: f.key.trim(), label: f.label.trim() }))
+    .filter((f) => f.key.length > 0 || f.label.length > 0);
 
 const normalizeMetricConfig = (cfg: MetricDisplayConfig): MetricDisplayConfig => {
   const trimmedMatch = cfg.match_key?.trim();
@@ -68,7 +86,7 @@ export const SettingsModal: React.FC = () => {
   const [workspacePathInput, setWorkspacePathInput] = useState('');
   const [workspaceName, setWorkspaceName] = useState('');
   const [metricConfig, setMetricConfig] = useState<MetricDisplayConfig>({
-    source_file: 'artifacts/metrics.yaml',
+    source_file: '',
     fields: [],
   });
   const [newProfileKey, setNewProfileKey] = useState('');
@@ -90,21 +108,7 @@ export const SettingsModal: React.FC = () => {
     setWorkspacePathInput(overview?.workspace_path || '');
     setWorkspaceName(overview?.workspace?.workspace_name || '');
 
-    const md = overview?.workspace?.metric_display;
-    setMetricConfig(
-      md
-        ? {
-            source_file: md.source_file,
-            fields: (md.fields || []).map((f) => ({ ...f })),
-            match_key: md.match_key,
-            profiles: md.profiles
-              ? Object.fromEntries(
-                  Object.entries(md.profiles).map(([k, list]) => [k, list.map((f) => ({ ...f }))])
-                )
-              : undefined,
-          }
-        : { source_file: 'artifacts/metrics.yaml', fields: [] }
-    );
+    setMetricConfig(toEditableMetricConfig(overview?.workspace?.metric_display));
     setNewProfileKey('');
     // 仅在弹窗打开或工作区切换时重置表单，避免后台刷新覆盖未保存编辑
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -189,13 +193,37 @@ export const SettingsModal: React.FC = () => {
     runAction(
       '保存失败',
       async (isStale) => {
-        await api.updateWorkspaceConfig(
-          scope === 'workspace'
-            ? { workspace_name: workspaceName }
-            : { metric_display: normalizeMetricConfig(metricConfig) }
-        );
+        if (scope === 'workspace') {
+          await api.updateWorkspaceConfig({ workspace_name: workspaceName });
+          if (isStale()) return;
+          await loadOverview();
+          return label;
+        }
+        const normalized = normalizeMetricConfig(metricConfig);
+        if (!normalized.source_file) {
+          const hasOtherConfig =
+            normalized.fields.length > 0 ||
+            Boolean(normalized.match_key) ||
+            Boolean(normalized.profiles) ||
+            Object.keys(metricConfig.profiles || {}).length > 0;
+          if (hasOtherConfig) {
+            throw new Error('请填写指标文件路径，或先清空字段、匹配键与分组后再保存清空配置');
+          }
+          await api.updateWorkspaceConfig({ metric_display: null });
+          if (isStale()) return;
+          setMetricConfig({ source_file: '', fields: [] });
+          setNewProfileKey('');
+          await loadOverview();
+          return '展示指标配置已清空';
+        }
+        await api.updateWorkspaceConfig({ metric_display: normalized });
         if (isStale()) return;
         await loadOverview();
+        if (isStale()) return;
+        const synced = useWorkspaceStore.getState().overview?.workspace?.metric_display;
+        if (synced) {
+          setMetricConfig(toEditableMetricConfig(synced));
+        }
         return label;
       },
       'save'

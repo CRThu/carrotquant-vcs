@@ -38,6 +38,9 @@ pub enum Commands {
 
         #[arg(short, long, help = "工作区名称 (默认采用目标文件夹名称)")]
         name: Option<String>,
+
+        #[arg(long, value_name = "PATH", help = "指标文件路径 (如 report/report.json；不传则默认不读取指标)")]
+        metric_source: Option<String>,
     },
 
     /// 查看当前工作区状态、HEAD版本与分支概况
@@ -232,12 +235,6 @@ pub enum Commands {
         oneline: bool,
     },
 
-    /// 横向对比多个版本的回测指标
-    Compare {
-        #[arg(value_name = "REF", help = "要对比的版本引用列表 (省略时对比全部版本)")]
-        versions: Vec<String>,
-    },
-
     /// 业务标签管理 (列出、创建、删除)
     Tag {
         #[arg(conflicts_with = "delete", help = "标签名称 (省略时列出所有标签)")]
@@ -265,11 +262,74 @@ pub enum Commands {
         target_version: Option<String>,
     },
 
+    /// 配置或查看工作区指标展示规则 (省略子命令时查看当前配置)
+    Metric {
+        #[command(subcommand)]
+        action: Option<MetricCommands>,
+    },
+
     /// 扫描物理磁盘目录自愈拓扑与流水号
     Reindex,
 
     /// 只读工作区健康体检 (检测悬空目录、重复目录名、孤儿锁、无效忽略规则等)
     Doctor,
+}
+
+#[derive(Subcommand, Debug, Clone, PartialEq)]
+pub enum MetricCommands {
+    /// 设置指标来源文件，或使用 --clear 清空整个指标配置回 null
+    Source {
+        #[arg(
+            value_name = "PATH",
+            required_unless_present = "clear",
+            conflicts_with = "clear",
+            help = "版本目录内的 JSON/YAML 指标相对路径"
+        )]
+        path: Option<String>,
+
+        #[arg(long, conflicts_with = "path", help = "清空整个 metric_display 配置回 null")]
+        clear: bool,
+    },
+    /// 设置用于匹配 -p/--profile 分组的指标键路径 (dot.path)，或使用 --clear 清空
+    Match {
+        #[arg(
+            value_name = "DOT_PATH",
+            required_unless_present = "clear",
+            conflicts_with = "clear",
+            help = "指标对象内的点分路径，用于匹配 -p/--profile 分组 (如 meta.kind)"
+        )]
+        path: Option<String>,
+
+        #[arg(long, conflicts_with = "path", help = "清空 match_key")]
+        clear: bool,
+    },
+    /// 添加或按 key 覆盖指标展示字段 (无 -p 改默认 fields，有 -p 改对应 profile)
+    Add {
+        #[arg(help = "指标键名或点分路径 (如 summary.sharpe)")]
+        key: String,
+
+        #[arg(help = "展示标签 (如 Sharpe)")]
+        label: String,
+
+        #[arg(short = 'p', long, help = "目标分组名 (配合 metric match 使用)")]
+        profile: Option<String>,
+    },
+    /// 删除指标展示字段 (profile 删空自动移除该组)
+    Remove {
+        #[arg(help = "要删除的指标键名")]
+        key: String,
+
+        #[arg(short = 'p', long, help = "目标分组名 (省略时删除默认 fields 中的字段)")]
+        profile: Option<String>,
+    },
+    /// 横向对比多个版本的回测指标 (已配字段时默认按规则展示；--all 全量展开)
+    Compare {
+        #[arg(value_name = "REF", help = "要对比的版本引用列表 (省略时对比全部版本)")]
+        versions: Vec<String>,
+
+        #[arg(short = 'a', long, help = "忽略字段筛选，全量扁平化展开所有指标键")]
+        all: bool,
+    },
 }
 
 #[derive(Subcommand, Debug, Clone, PartialEq)]

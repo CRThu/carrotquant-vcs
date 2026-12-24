@@ -223,10 +223,10 @@ export const purgeTrash = () => del('/trash');
 // ---------------- 9. 设置与配置资源 ----------------
 
 export const getWorkspaceConfig = () =>
-  get<{ workspace_name: string; metric_display?: MetricDisplayConfig }>('/workspace/config');
+  get<{ workspace_name: string; metric_display?: MetricDisplayConfig | null }>('/workspace/config');
 export const updateWorkspaceConfig = (payload: {
   workspace_name?: string;
-  metric_display?: MetricDisplayConfig;
+  metric_display?: MetricDisplayConfig | null;
 }) => patch('/workspace/config', payload);
 
 // ---------------- 10. 本地目录浏览 ----------------

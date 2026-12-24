@@ -774,7 +774,7 @@ fn test_security_and_validation_regressions() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     let index_mgr = IndexManager::new();
-    WorkspaceManager::init_workspace_dir(&index_mgr, root, Some("SecWS")).unwrap();
+    WorkspaceManager::init_workspace_dir(&index_mgr, root, Some("SecWS"), None).unwrap();
 
     // 1. 逻辑版本 ID 严格解析（不猜测物理目录名后缀）
     assert_eq!(IndexManager::extract_version_number("v12"), Some(12));
@@ -1112,7 +1112,7 @@ fn test_p0_p1_audit_regressions() {
     let index_mgr = IndexManager::new();
 
     // 1. init_index 锁内判重，拒绝覆盖已有 cqvcs.yaml
-    WorkspaceManager::init_workspace_dir(&index_mgr, root, Some("AuditWS")).unwrap();
+    WorkspaceManager::init_workspace_dir(&index_mgr, root, Some("AuditWS"), None).unwrap();
     let v1 = VersionService::create_version(
         root,
         &index_mgr,
@@ -1277,7 +1277,11 @@ fn test_root_cause_audit_regressions_v2() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     let index_mgr = IndexManager::new();
-    WorkspaceManager::init_workspace_dir(&index_mgr, root, Some("rc_v2")).unwrap();
+    WorkspaceManager::init_workspace_dir(&index_mgr, root, Some("rc_v2"), None).unwrap();
+
+    // 默认 metric_display 必须为 None，即使磁盘存在 artifacts/metrics.yaml 也不得隐式读取
+    let idx_init = index_mgr.read_index(root).unwrap();
+    assert!(idx_init.metric_display.is_none());
 
     let v1 = VersionService::create_version(
         root,
@@ -1465,6 +1469,84 @@ fn test_independent_audit_regressions_v3() {
     let idx_rand = index_mgr.read_index(&good_ws).unwrap();
     let rname = file_ops::generate_unique_version_name(&good_ws, &idx_rand).unwrap();
     assert!(rname.contains('_') && rname.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+}
+
+#[test]
+fn test_sanitize_relative_path_cross_platform() {
+    let ok = file_ops::sanitize_relative_path(r".\report\\sub\metrics.json").unwrap();
+    assert_eq!(file_ops::normalize_path_str(&ok), "report/sub/metrics.json");
+
+    for bad in [
+        r"C:\foo\bar.json",
+        "C:foo.json",
+        "./C:/foo.json",
+        r".\C:\foo.json",
+        "./C:foo.json",
+        r"\\server\share\metrics.json",
+        "/etc/passwd",
+        "report/../../secret.json",
+        "./",
+    ] {
+        assert!(
+            file_ops::sanitize_relative_path(bad).is_err(),
+            "sanitize_relative_path should reject: {}",
+            bad
+        );
+    }
+}
+
+#[test]
+fn test_metric_read_blocks_internal_files_and_normalizes_slashes() {
+    use carrotquant_vcs_lib::models::MetricDisplayConfig;
+
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let index_mgr = IndexManager::new();
+    let mut index = index_mgr.init_index(root, "MetricSafe").unwrap();
+
+    let v1_dir = root.join("alpha");
+    fs::create_dir_all(v1_dir.join("report")).unwrap();
+    fs::write(v1_dir.join("report/report.json"), r#"{"sharpe": 1.23}"#).unwrap();
+    fs::write(v1_dir.join(".lock"), r#"{"secret": 99}"#).unwrap();
+    fs::write(v1_dir.join(".tmp_secret.json"), r#"{"secret": 88}"#).unwrap();
+
+    let meta = VersionMeta {
+        name: "alpha".to_string(),
+        parents: vec![],
+        branch: "main".to_string(),
+        title: "Alpha".to_string(),
+        created_at: "".to_string(),
+        summary: "".to_string(),
+    };
+    index.versions.insert("v1".to_string(), meta.clone());
+    index.branches.insert("main".to_string(), "v1".to_string());
+    index.active_version = Some("v1".to_string());
+
+    // 1. 即使手改 cqvcs.yaml 指向 .lock 或 .tmp_*，读取端也必须拦截
+    for internal_path in [".lock", ".tmp_secret.json", r".\report\..\.lock"] {
+        index.metric_display = Some(MetricDisplayConfig {
+            source_file: internal_path.to_string(),
+            fields: vec![],
+            match_key: None,
+            profiles: None,
+        });
+        let detail = index_mgr.get_version_detail(root, &index, "v1").unwrap();
+        assert!(
+            detail.metrics.is_none(),
+            "internal file should never be read as metrics: {}",
+            internal_path
+        );
+    }
+
+    // 2. 即使历史 cqvcs.yaml 含 Windows 反斜杠，读取端也应统一兼容读取
+    index.metric_display = Some(MetricDisplayConfig {
+        source_file: r"report\report.json".to_string(),
+        fields: vec![],
+        match_key: None,
+        profiles: None,
+    });
+    let detail = index_mgr.get_version_detail(root, &index, "v1").unwrap();
+    assert_eq!(detail.metrics.unwrap()["sharpe"], serde_json::json!(1.23));
 }
 
 

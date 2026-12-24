@@ -779,11 +779,11 @@ async fn test_api_metric_profiles_and_html_raw_stream() {
                 "metric_display": {
                     "source_file": "out/summary.json",
                     "match_key": "meta.kind",
-                    "fields": [{ "key": "stats.score", "label": "Score", "format": "number" }],
+                    "fields": [{ "key": "stats.score", "label": "Score" }],
                     "profiles": {
                         "kind_a": [
-                            { "key": "stats.score", "label": "Score", "format": "number" },
-                            { "key": "stats.rate", "label": "Rate", "format": "percent" }
+                            { "key": "stats.score", "label": "Score" },
+                            { "key": "stats.rate", "label": "Rate" }
                         ]
                     }
                 }
@@ -1637,6 +1637,306 @@ async fn test_api_security_and_validation_regressions() {
         serde_json::from_slice(&to_bytes(app.clone().oneshot(req_get_cfg).await.unwrap().into_body(), usize::MAX).await.unwrap())
             .unwrap();
     assert_eq!(cfg_val["metric_display"]["source_file"], "artifacts/metrics.yaml");
+
+    // 8. PATCH 省略 metric_display 保持不变；显式传 null 清空回 null；空 key/profile 名返回 400；全空 profiles 自动归一为 None
+    let req_empty_key = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "metric_display": {
+                    "source_file": "report/report.json",
+                    "fields": [{ "key": "   ", "label": "EmptyKey" }]
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_empty_key).await.unwrap().status(), StatusCode::BAD_REQUEST);
+
+    let req_empty_profile = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "metric_display": {
+                    "source_file": "report/report.json",
+                    "fields": [],
+                    "profiles": { "   ": [{ "key": "ic", "label": "IC" }] }
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_empty_profile).await.unwrap().status(), StatusCode::BAD_REQUEST);
+
+    let req_empty_profiles_map = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "metric_display": {
+                    "source_file": "artifacts/metrics.yaml",
+                    "fields": [],
+                    "profiles": { "empty_group": [] }
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_empty_profiles_map).await.unwrap().status(), StatusCode::OK);
+    let req_get_norm = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("GET")
+        .header("Authorization", &auth_header)
+        .body(Body::empty())
+        .unwrap();
+    let cfg_norm: Value =
+        serde_json::from_slice(&to_bytes(app.clone().oneshot(req_get_norm).await.unwrap().into_body(), usize::MAX).await.unwrap())
+            .unwrap();
+    assert!(cfg_norm["metric_display"].get("profiles").is_none());
+
+    let req_keep_md = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "workspace_name": "RenamedWS" }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_keep_md).await.unwrap().status(), StatusCode::OK);
+    let req_get_after_keep = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("GET")
+        .header("Authorization", &auth_header)
+        .body(Body::empty())
+        .unwrap();
+    let cfg_val: Value =
+        serde_json::from_slice(&to_bytes(app.clone().oneshot(req_get_after_keep).await.unwrap().into_body(), usize::MAX).await.unwrap())
+            .unwrap();
+    assert_eq!(cfg_val["metric_display"]["source_file"], "artifacts/metrics.yaml");
+
+    let req_clear_md = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "metric_display": null }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_clear_md).await.unwrap().status(), StatusCode::OK);
+    let req_get_cleared = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("GET")
+        .header("Authorization", &auth_header)
+        .body(Body::empty())
+        .unwrap();
+    let cfg_val: Value =
+        serde_json::from_slice(&to_bytes(app.clone().oneshot(req_get_cleared).await.unwrap().into_body(), usize::MAX).await.unwrap())
+            .unwrap();
+    assert!(cfg_val["metric_display"].is_null());
+
+    // 9. 缺 source_file / 非法类型 -> 422；trim 后重名 profile / 空 label / 重复 key -> 400；路径规范化为正斜杠
+    let req_missing_source = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({ "metric_display": { "fields": [{ "key": "sharpe", "label": "SR" }] } }).to_string(),
+        ))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_missing_source).await.unwrap().status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let req_bad_type = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "metric_display": "invalid" }).to_string()))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_bad_type).await.unwrap().status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let req_dup_profile = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "metric_display": {
+                    "source_file": "report/report.json",
+                    "fields": [],
+                    "profiles": {
+                        "alpha": [{ "key": "ic", "label": "IC" }],
+                        " alpha ": [{ "key": "sr", "label": "SR" }]
+                    }
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_dup_profile).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    let req_empty_label = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "metric_display": {
+                    "source_file": "report/report.json",
+                    "fields": [{ "key": "sharpe", "label": "   " }]
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_empty_label).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    let req_dup_key = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "metric_display": {
+                    "source_file": "report/report.json",
+                    "fields": [
+                        { "key": "sharpe", "label": "SR1" },
+                        { "key": " sharpe ", "label": "SR2" }
+                    ]
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_dup_key).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    // 一空一非空 trim 后重名 profile 也必须拒绝
+    let req_dup_profile_mixed = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "metric_display": {
+                    "source_file": "report/report.json",
+                    "fields": [],
+                    "profiles": {
+                        "alpha": [],
+                        " alpha ": [{ "key": "ic", "label": "IC" }]
+                    }
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_dup_profile_mixed).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    // profile 内重复 key 也必须拒绝
+    let req_dup_profile_key = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "metric_display": {
+                    "source_file": "report/report.json",
+                    "fields": [],
+                    "profiles": {
+                        "alpha": [
+                            { "key": "ic", "label": "IC1" },
+                            { "key": "ic", "label": "IC2" }
+                        ]
+                    }
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req_dup_profile_key).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    // 盘符路径 / UNC / 穿越路径在全平台统一拒绝
+    for bad_path in [r"C:\foo\bar.json", "C:foo.json", r"\\server\share\m.json", "report/../../x.json"] {
+        let req_bad_path = Request::builder()
+            .uri("/api/v1/workspace/config")
+            .method("PATCH")
+            .header("Authorization", &auth_header)
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                json!({
+                    "metric_display": {
+                        "source_file": bad_path,
+                        "fields": []
+                    }
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(req_bad_path).await.unwrap().status(),
+            StatusCode::BAD_REQUEST,
+            "bad path should be rejected: {}",
+            bad_path
+        );
+    }
+
+    let req_norm_source = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "metric_display": {
+                    "source_file": r".\report\\report.json",
+                    "fields": [{ "key": "sharpe", "label": "SR" }]
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_norm_source).await.unwrap().status(), StatusCode::OK);
+    let req_get_norm_src = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("GET")
+        .header("Authorization", &auth_header)
+        .body(Body::empty())
+        .unwrap();
+    let cfg_norm_src: Value =
+        serde_json::from_slice(&to_bytes(app.clone().oneshot(req_get_norm_src).await.unwrap().into_body(), usize::MAX).await.unwrap())
+            .unwrap();
+    assert_eq!(cfg_norm_src["metric_display"]["source_file"], "report/report.json");
 
     drop(guard);
 }

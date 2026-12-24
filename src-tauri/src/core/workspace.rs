@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use crate::errors::VcsError;
-use crate::models::{GlobalConfig, ReindexResponse, VersionMeta, WorkspaceIndex, WorkspaceOverview};
+use crate::models::{
+    GlobalConfig, MetricDisplayConfig, MetricFieldConfig, ReindexResponse, VersionMeta,
+    WorkspaceIndex, WorkspaceOverview,
+};
 use super::dag_engine::DagEngine;
 use super::file_ops;
 use super::index_manager::{IndexManager, INDEX_FILENAME};
@@ -111,12 +114,23 @@ impl WorkspaceManager {
             .ok_or_else(|| VcsError::WorkspaceNotFound("当前尚未打开任何工作区".to_string()))
     }
 
-    /// DRY 单一入口：初始化工作区目录（创建 cqvcs.yaml 与默认 .vcsignore 模板）
+    /// DRY 单一入口：初始化工作区目录（创建 cqvcs.yaml 与默认 .vcsignore 模板；metric_source 为 None 时不启用指标读取）
     pub fn init_workspace_dir(
         index_manager: &IndexManager,
         path: &Path,
         name_opt: Option<&str>,
+        metric_source: Option<&str>,
     ) -> Result<WorkspaceIndex, VcsError> {
+        let initial_metric = match metric_source {
+            Some(raw) => Some(MetricDisplayConfig {
+                source_file: Self::normalize_metric_source(raw)?,
+                fields: Vec::new(),
+                match_key: None,
+                profiles: None,
+            }),
+            None => None,
+        };
+
         fs::create_dir_all(path)?;
 
         let ws_name = name_opt
@@ -128,7 +142,7 @@ impl WorkspaceManager {
                     .unwrap_or_else(|| "CarrotQuant-Workspace".to_string())
             });
 
-        let index = index_manager.init_index(path, &ws_name)?;
+        let index = index_manager.init_index_with_metric(path, &ws_name, initial_metric)?;
 
         let ignore_path = path.join(".vcsignore");
         if !ignore_path.exists() {
@@ -136,6 +150,298 @@ impl WorkspaceManager {
         }
 
         Ok(index)
+    }
+
+    /// 校验并规范化指标文件路径（非空、相对安全路径、统一正斜杠、禁止内部保留文件）
+    pub fn normalize_metric_source(raw: &str) -> Result<String, VcsError> {
+        let source = raw.trim();
+        if source.is_empty() {
+            return Err(VcsError::InvalidOperation(
+                "指标文件路径 (source_file) 不能为空".to_string(),
+            ));
+        }
+        let clean_source = file_ops::sanitize_relative_path(source)?;
+        if file_ops::should_skip_internal(&clean_source, true) {
+            return Err(VcsError::InvalidOperation(
+                "指标文件路径 (source_file) 不能指向内部保留文件".to_string(),
+            ));
+        }
+        Ok(file_ops::normalize_path_str(&clean_source))
+    }
+
+    /// 校验并规范化单个指标展示字段
+    pub fn normalize_metric_field(field: MetricFieldConfig) -> Result<MetricFieldConfig, VcsError> {
+        let key = field.key.trim().to_string();
+        if key.is_empty() {
+            return Err(VcsError::InvalidOperation(
+                "指标字段 key 不能为空".to_string(),
+            ));
+        }
+        let label = field.label.trim().to_string();
+        if label.is_empty() {
+            return Err(VcsError::InvalidOperation(
+                "指标字段 label 不能为空".to_string(),
+            ));
+        }
+        Ok(MetricFieldConfig { key, label })
+    }
+
+    /// 校验并规范化字段列表（禁止同列表内出现重复 key）
+    fn normalize_metric_field_list(
+        list: Vec<MetricFieldConfig>,
+    ) -> Result<Vec<MetricFieldConfig>, VcsError> {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::with_capacity(list.len());
+        for raw in list {
+            let field = Self::normalize_metric_field(raw)?;
+            if !seen.insert(field.key.clone()) {
+                return Err(VcsError::InvalidOperation(format!(
+                    "指标字段 key '{}' 重复",
+                    field.key
+                )));
+            }
+            out.push(field);
+        }
+        Ok(out)
+    }
+
+    /// 校验并规范化完整 MetricDisplayConfig（CLI 与 REST 共享单一内核）
+    pub fn normalize_metric_display(
+        mut md: MetricDisplayConfig,
+    ) -> Result<MetricDisplayConfig, VcsError> {
+        md.source_file = Self::normalize_metric_source(&md.source_file)?;
+        md.match_key = md
+            .match_key
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty());
+        md.fields = Self::normalize_metric_field_list(md.fields)?;
+        md.profiles = match md.profiles {
+            Some(profiles) => {
+                let mut normalized = indexmap::IndexMap::new();
+                let mut seen_profiles = std::collections::HashSet::new();
+                for (profile_name, list) in profiles {
+                    let trimmed_name = profile_name.trim().to_string();
+                    if trimmed_name.is_empty() {
+                        return Err(VcsError::InvalidOperation(
+                            "指标分组名称 (profile) 不能为空".to_string(),
+                        ));
+                    }
+                    if !seen_profiles.insert(trimmed_name.clone()) {
+                        return Err(VcsError::InvalidOperation(format!(
+                            "指标分组名称 (profile) '{}' 重复",
+                            trimmed_name
+                        )));
+                    }
+                    let norm_list = Self::normalize_metric_field_list(list)?;
+                    if !norm_list.is_empty() {
+                        normalized.insert(trimmed_name, norm_list);
+                    }
+                }
+                if normalized.is_empty() {
+                    None
+                } else {
+                    Some(normalized)
+                }
+            }
+            None => None,
+        };
+        Ok(md)
+    }
+
+    /// 设置指标来源文件（已有 metric_display 时保留 fields / match_key / profiles）
+    pub fn set_metric_source(
+        index_manager: &IndexManager,
+        ws_path: &Path,
+        raw_source: &str,
+    ) -> Result<MetricDisplayConfig, VcsError> {
+        let source_file = Self::normalize_metric_source(raw_source)?;
+        index_manager.mutate_index(ws_path, |index| {
+            let cfg = index
+                .metric_display
+                .get_or_insert_with(|| MetricDisplayConfig {
+                    source_file: source_file.clone(),
+                    fields: Vec::new(),
+                    match_key: None,
+                    profiles: None,
+                });
+            cfg.source_file = source_file;
+            Ok(cfg.clone())
+        })
+    }
+
+    /// 清空整个 metric_display 配置回 None（停止读取指标文件）
+    pub fn clear_metric_display(
+        index_manager: &IndexManager,
+        ws_path: &Path,
+    ) -> Result<(), VcsError> {
+        index_manager.mutate_index(ws_path, |index| {
+            index.metric_display = None;
+            Ok(())
+        })
+    }
+
+    /// 设置分类匹配键路径 match_key（未配置 source_file 时显式报错，严禁隐式补默认值）
+    pub fn set_metric_match(
+        index_manager: &IndexManager,
+        ws_path: &Path,
+        raw_key: &str,
+    ) -> Result<MetricDisplayConfig, VcsError> {
+        let key = raw_key.trim();
+        if key.is_empty() {
+            return Err(VcsError::InvalidOperation(
+                "match_key 不能为空（如需清空请使用 --clear）".to_string(),
+            ));
+        }
+        index_manager.mutate_index(ws_path, |index| {
+            let cfg = index.metric_display.as_mut().ok_or_else(|| {
+                VcsError::InvalidOperation(
+                    "尚未配置指标来源文件，请先执行 'cqvcs metric source <PATH>'".to_string(),
+                )
+            })?;
+            cfg.match_key = Some(key.to_string());
+            Ok(cfg.clone())
+        })
+    }
+
+    /// 清空分类匹配键 match_key（未配置 metric_display 或本无 match_key 时不写盘）
+    pub fn clear_metric_match(
+        index_manager: &IndexManager,
+        ws_path: &Path,
+    ) -> Result<Option<MetricDisplayConfig>, VcsError> {
+        let current = index_manager.read_index(ws_path)?;
+        match current.metric_display.as_ref() {
+            None => return Ok(None),
+            Some(cfg) if cfg.match_key.is_none() => return Ok(Some(cfg.clone())),
+            Some(_) => {}
+        }
+        index_manager.mutate_index(ws_path, |index| {
+            if let Some(cfg) = index.metric_display.as_mut() {
+                cfg.match_key = None;
+            }
+            Ok(index.metric_display.clone())
+        })
+    }
+
+    /// 添加或按 key 覆盖更新指标展示字段（未传 profile 作用于默认 fields；未配置 source_file 时显式报错）
+    pub fn upsert_metric_field(
+        index_manager: &IndexManager,
+        ws_path: &Path,
+        key: &str,
+        label: &str,
+        profile: Option<&str>,
+    ) -> Result<(bool, MetricFieldConfig), VcsError> {
+        let field = Self::normalize_metric_field(MetricFieldConfig {
+            key: key.to_string(),
+            label: label.to_string(),
+        })?;
+        let profile_name = match profile {
+            Some(p) => {
+                let trimmed = p.trim();
+                if trimmed.is_empty() {
+                    return Err(VcsError::InvalidOperation(
+                        "profile 名称不能为空".to_string(),
+                    ));
+                }
+                Some(trimmed.to_string())
+            }
+            None => None,
+        };
+
+        index_manager.mutate_index(ws_path, |index| {
+            let cfg = index.metric_display.as_mut().ok_or_else(|| {
+                VcsError::InvalidOperation(
+                    "尚未配置指标来源文件，请先执行 'cqvcs metric source <PATH>'".to_string(),
+                )
+            })?;
+
+            let list = match profile_name {
+                Some(p_name) => cfg
+                    .profiles
+                    .get_or_insert_with(indexmap::IndexMap::new)
+                    .entry(p_name)
+                    .or_default(),
+                None => &mut cfg.fields,
+            };
+
+            if let Some(existing) = list.iter_mut().find(|item| item.key == field.key) {
+                *existing = field.clone();
+                Ok((true, field))
+            } else {
+                list.push(field.clone());
+                Ok((false, field))
+            }
+        })
+    }
+
+    /// 删除指标展示字段（profile 删空时自动移除该组；目标不存在显式报错）
+    pub fn remove_metric_field(
+        index_manager: &IndexManager,
+        ws_path: &Path,
+        raw_key: &str,
+        profile: Option<&str>,
+    ) -> Result<(), VcsError> {
+        let key = raw_key.trim();
+        if key.is_empty() {
+            return Err(VcsError::InvalidOperation(
+                "指标字段 key 不能为空".to_string(),
+            ));
+        }
+        let profile_name = match profile {
+            Some(p) => {
+                let trimmed = p.trim();
+                if trimmed.is_empty() {
+                    return Err(VcsError::InvalidOperation(
+                        "profile 名称不能为空".to_string(),
+                    ));
+                }
+                Some(trimmed.to_string())
+            }
+            None => None,
+        };
+
+        index_manager.mutate_index(ws_path, |index| {
+            let cfg = index.metric_display.as_mut().ok_or_else(|| {
+                VcsError::InvalidOperation(
+                    "尚未配置指标来源文件，请先执行 'cqvcs metric source <PATH>'".to_string(),
+                )
+            })?;
+
+            match profile_name {
+                Some(p_name) => {
+                    let profiles = cfg.profiles.as_mut().ok_or_else(|| {
+                        VcsError::InvalidOperation(format!("不存在指标分组 '{}'", p_name))
+                    })?;
+                    let list = profiles.get_mut(&p_name).ok_or_else(|| {
+                        VcsError::InvalidOperation(format!("不存在指标分组 '{}'", p_name))
+                    })?;
+                    let before = list.len();
+                    list.retain(|item| item.key != key);
+                    if list.len() == before {
+                        return Err(VcsError::InvalidOperation(format!(
+                            "分组 '{}' 中未找到指标字段 '{}'",
+                            p_name, key
+                        )));
+                    }
+                    if list.is_empty() {
+                        profiles.shift_remove(&p_name);
+                    }
+                    if profiles.is_empty() {
+                        cfg.profiles = None;
+                    }
+                }
+                None => {
+                    let before = cfg.fields.len();
+                    cfg.fields.retain(|item| item.key != key);
+                    if cfg.fields.len() == before {
+                        return Err(VcsError::InvalidOperation(format!(
+                            "默认展示字段中未找到 '{}'",
+                            key
+                        )));
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     /// 切换/打开指定物理工作区（拒绝空/相对路径；不存在 cqvcs.yaml 时幂等初始化）
@@ -159,7 +465,7 @@ impl WorkspaceManager {
             )));
         }
         if !index_file.is_file() {
-            match Self::init_workspace_dir(&self.index_manager, clean_path, None) {
+            match Self::init_workspace_dir(&self.index_manager, clean_path, None, None) {
                 Ok(_) | Err(VcsError::AlreadyExists(_)) => {}
                 Err(e) => return Err(e),
             }

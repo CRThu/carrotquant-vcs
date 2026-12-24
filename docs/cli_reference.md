@@ -30,7 +30,7 @@
 | :--- | :--- |
 | `cqvcs-gui` | 独立桌面图形界面 |
 | `cqvcs server [-b, --bind <IP:PORT>] [--token <TOKEN>] [--insecure]` | 启动内嵌 Web UI 的 REST API 服务（默认 `127.0.0.1:28888`；必须配置 `--token` / `CQVCS_API_TOKEN` 或显式传 `--insecure`，否则以退出码 `2` 拒绝启动） |
-| `cqvcs init [PATH] [-n <NAME>]` | 初始化新工作区（创建 `cqvcs.yaml` 与默认 `.vcsignore`，拒绝覆盖已有工作区） |
+| `cqvcs init [PATH] [-n <NAME>] [--metric-source <PATH>]` | 初始化新工作区（创建 `cqvcs.yaml` 与默认 `.vcsignore`，拒绝覆盖已有工作区；不传 `--metric-source` 时 `metric_display` 为 `null`） |
 | `cqvcs status` | 查看活跃分支、当前版本、绝对路径、分支与标签 |
 | `cqvcs show [REF]` | 查看指定引用（默认 `HEAD`）详情、路径、标签、锁定状态与指标 |
 | `cqvcs log [-n <LIMIT>] [-b <BRANCH>] [--oneline]` | 查看演进历史（按逻辑 ID 降序） |
@@ -42,9 +42,14 @@
 | `cqvcs branch [NAME [START_REF]]` / `[-d <NAME>]` / `[-m <OLD> <NEW>]` | 列出、创建（不切换）、删除或重命名分支（操作互斥） |
 | `cqvcs merge <TARGET> (-m <MSG> \| -F <PATH\|->) [-n <NAME>] [--seed <REF>] [-b <BRANCH>] [--expect-head <REF>]` | 声明多父合并版本（`--seed` 须为合并父版本之一） |
 | `cqvcs diff <BASE> <TARGET> [-p <REL_PATH> \| --stat \| --name-only] [-a, --all] [-U <N>]` | 默认仅输出变动文件；`-a` 含未变化项；`-p` 输出 unified diff（与 `--stat`/`--name-only`/`--all` 互斥） |
-| `cqvcs compare [REF...]` | 横向对比多个版本（省略参数对比全部）的回测指标 |
 | `cqvcs tag [NAME [REF] [-f, --force]]` / `[-d <NAME>]` | 列出、创建（覆盖须 `-f`）或删除标签（`-d` 与位置参数互斥） |
 | `cqvcs lock [REF]` / `unlock [REF]` | 锁定 / 解锁版本（默认 `HEAD`） |
+| `cqvcs metric` | 查看当前 `metric_display` 配置（来源、匹配键、默认字段与分组） |
+| `cqvcs metric source <PATH \| --clear>` | 设置指标来源文件（保留既有字段与分组），或 `--clear` 清空整个 `metric_display` 回 `null` |
+| `cqvcs metric match <DOT_PATH \| --clear>` | 设置/清空用于匹配 `-p/--profile` 分组的点分键路径（如 `meta.kind`） |
+| `cqvcs metric add <KEY> <LABEL> [-p <PROFILE>]` | 添加或按 `key` 覆盖指标字段（无 `-p` 改默认 `fields`，有 `-p` 改对应分组） |
+| `cqvcs metric remove <KEY> [-p <PROFILE>]` | 删除指标字段（分组删空自动移除） |
+| `cqvcs metric compare [REF...] [-a, --all]` | 横向对比多版本指标（已配字段时默认按 `fields`/`match_key`/`profiles` + `label` 原值展示；未配字段或 `--all` 全量展开） |
 | `cqvcs reindex` | 扫描磁盘未登记目录补录进索引、清洗悬空引用并自愈流水号（跳过隐藏目录与未纳管 `.vcsignore` 命中项，保护已纳管目录） |
 | `cqvcs doctor` | 只读体检（DAG 环、缺失目录、悬空引用、重复目录名、孤儿 `.lock`、未纳管目录、无效 `.vcsignore`） |
 

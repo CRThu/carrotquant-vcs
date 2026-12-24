@@ -46,15 +46,6 @@ export const MetricFieldRows: React.FC<MetricFieldRowsProps> = ({
             placeholder="标签"
             className={`flex-1 bg-surface border border-line rounded ${inputPad} text-xs text-ink focus:outline-none focus:border-accent`}
           />
-          <select
-            value={field.format || 'number'}
-            onChange={(e) => updateField(idx, { format: e.target.value })}
-            className="bg-surface border border-line rounded px-2 py-1 text-xs text-ink-secondary focus:outline-none focus:border-accent"
-          >
-            <option value="number">数值</option>
-            <option value="percent">百分比</option>
-            <option value="currency">金额</option>
-          </select>
           <button
             type="button"
             onClick={() => onChange(fields.filter((_, i) => i !== idx))}

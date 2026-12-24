@@ -12,7 +12,8 @@ let workspaceDir = '';
 test.describe('CarrotQuant VCS E2E smoke flow', () => {
   test.beforeAll(() => {
     workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cqvcs-e2e-ws-'));
-    execFileSync(cqvcsBin, ['init', workspaceDir, '-n', 'E2E_Smoke']);
+    execFileSync(cqvcsBin, ['init', workspaceDir, '-n', 'E2E_Smoke', '--metric-source', 'artifacts/metrics.yaml']);
+    execFileSync(cqvcsBin, ['-C', workspaceDir, 'metric', 'add', 'sharpe', 'Sharpe']);
     execFileSync(cqvcsBin, ['-C', workspaceDir, 'commit', '-m', 'Initial baseline', '-n', 'alpha', '--empty']);
     const alphaDir = path.join(workspaceDir, 'alpha');
     fs.writeFileSync(path.join(alphaDir, 'strategy.py'), "def run():\n    return 'v1'\n", 'utf-8');
@@ -50,6 +51,7 @@ test.describe('CarrotQuant VCS E2E smoke flow', () => {
     await page.getByRole('button', { name: '打开' }).click();
 
     await expect(page.getByRole('heading', { name: 'Initial baseline' })).toBeVisible();
+    await expect(page.getByText('1.85')).toBeVisible();
     await page.getByRole('heading', { name: 'Initial baseline' }).click();
     await expect(page.getByText('strategy.py')).toBeVisible();
 

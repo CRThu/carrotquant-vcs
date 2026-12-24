@@ -1,5 +1,5 @@
 /**
- * CarrotQuant VCS - Diff 与格式化纯函数工具集
+ * CarrotQuant VCS - Diff 与指标辅助纯函数工具集
  * 遵循单一事实来源 (SSOT) 与纯函数原则
  */
 
@@ -130,7 +130,7 @@ export function getNestedMetricValue(obj: any, path: string): any {
  */
 export function resolveMetricFields(
   metrics: any,
-  config?: MetricDisplayConfig
+  config?: MetricDisplayConfig | null
 ): MetricFieldConfig[] {
   if (!config) return [];
   if (config.match_key && config.profiles && metrics && typeof metrics === 'object') {
@@ -146,21 +146,10 @@ export function resolveMetricFields(
 }
 
 /**
- * 指标数值格式化工具
+ * 指标值原样转文本（不猜精度、不硬编码币种）
  */
-export function formatMetricValue(val: any, format?: string): string {
+export function formatMetricValue(val: any): string {
   if (val === undefined || val === null) return '-';
-  const num = Number(val);
-  if (isNaN(num)) return String(val);
-
-  if (format === 'percent') {
-    return `${(num * 100).toFixed(1)}%`;
-  }
-  if (format === 'currency') {
-    return `¥${num.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  }
-  if (format === 'number' || !format) {
-    return num.toFixed(2);
-  }
+  if (typeof val === 'object') return safeStringify(val);
   return String(val);
 }

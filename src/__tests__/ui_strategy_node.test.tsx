@@ -47,9 +47,9 @@ describe('UI: StrategyNode Card Component', () => {
           metric_display: {
             source_file: 'metrics.yaml',
             fields: [
-              { key: 'sharpe', label: 'SHARPE', format: undefined },
-              { key: 'max_drawdown', label: 'MAXDD', format: 'percent' },
-              { key: 'win_rate', label: 'WIN', format: 'percent' },
+              { key: 'sharpe', label: 'SHARPE' },
+              { key: 'max_drawdown', label: 'MAXDD' },
+              { key: 'win_rate', label: 'WIN' },
             ],
           },
         },
@@ -85,8 +85,8 @@ describe('UI: StrategyNode Card Component', () => {
     expect(screen.getByText('candidate')).toBeInTheDocument();
     expect(screen.getByText('production_ready')).toBeInTheDocument();
     expect(screen.getByText('2.35')).toBeInTheDocument();
-    expect(screen.getByText('8.2%')).toBeInTheDocument();
-    expect(screen.getByText('61.5%')).toBeInTheDocument();
+    expect(screen.getByText('0.082')).toBeInTheDocument();
+    expect(screen.getByText('0.615')).toBeInTheDocument();
   });
 
   it('does not attach redundant root onClick (selection is delegated to DagCanvas onNodeClick)', () => {
@@ -182,11 +182,11 @@ describe('UI: StrategyNode Card Component', () => {
           metric_display: {
             source_file: 'out/summary.json',
             match_key: 'meta.kind',
-            fields: [{ key: 'stats.fallback', label: 'FB', format: 'number' }],
+            fields: [{ key: 'stats.fallback', label: 'FB' }],
             profiles: {
               kind_a: [
-                { key: 'stats.score', label: 'SCORE', format: 'number' },
-                { key: 'stats.ratio', label: 'RATIO', format: 'percent' },
+                { key: 'stats.score', label: 'SCORE' },
+                { key: 'stats.ratio', label: 'RATIO' },
               ],
             },
           },
@@ -226,7 +226,7 @@ describe('UI: StrategyNode Card Component', () => {
     );
     expect(screen.getByText('SCORE')).toBeInTheDocument();
     expect(screen.getByText('1.85')).toBeInTheDocument();
-    expect(screen.getByText('42.0%')).toBeInTheDocument();
+    expect(screen.getByText('0.42')).toBeInTheDocument();
 
     // 未命中 profile 时回退到默认 fields
     const unmatchedNode = {
@@ -259,6 +259,51 @@ describe('UI: StrategyNode Card Component', () => {
       </ReactFlowProvider>
     );
     expect(screen.getByText('FB')).toBeInTheDocument();
-    expect(screen.getByText('9.50')).toBeInTheDocument();
+    expect(screen.getByText('9.5')).toBeInTheDocument();
+  });
+
+  it('falls back to field key when legacy label is empty', () => {
+    useWorkspaceStore.setState({
+      overview: {
+        active: true,
+        workspace_path: '/fake',
+        recent_workspaces: [],
+        workspace: {
+          workspace_name: 'Test_WS',
+          active_version: 'v1_test_model',
+          active_branch: 'main',
+          next_version_id: 2,
+          branches: { main: 'v1_test_model' },
+          tags: {},
+          versions: {},
+          metric_display: {
+            source_file: 'metrics.yaml',
+            fields: [{ key: 'sharpe', label: '' }],
+          },
+        },
+        dag: null,
+      },
+      selectedVersionId: null,
+    });
+    render(
+      <ReactFlowProvider>
+        <StrategyNode
+          id="v1_test_model"
+          data={mockNodeData as any}
+          selected={false}
+          type="strategyNode"
+          zIndex={1}
+          isConnectable={false}
+          positionAbsoluteX={0}
+          positionAbsoluteY={0}
+          dragging={false}
+          deletable={false}
+          selectable={true}
+          draggable={false}
+        />
+      </ReactFlowProvider>
+    );
+    expect(screen.getByText('sharpe')).toBeInTheDocument();
+    expect(screen.getByText('2.35')).toBeInTheDocument();
   });
 });

@@ -2,11 +2,10 @@ mod args;
 mod doctor;
 mod output;
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-pub use args::{Cli, Commands, TrashCommands};
+pub use args::{Cli, Commands, MetricCommands, TrashCommands};
 
 use crate::core::branch_service::BranchService;
 use crate::core::dag_engine::DagEngine;
@@ -21,7 +20,7 @@ use crate::core::workspace::WorkspaceManager;
 use crate::errors::VcsError;
 use crate::models::{version_sort_key, FileChangeStatus, WorkspaceIndex};
 use doctor::run_doctor;
-use output::{flatten_metrics, normalize_abs_path, paint, paint_err, version_abs_path};
+use output::{normalize_abs_path, paint, paint_err, print_metric_comparison, version_abs_path};
 
 /// 读取 -m / -F 说明输入（-F '-' 从 stdin 读取；自动去除末尾单个换行符，统一校验非空）
 fn read_message_input(
@@ -128,7 +127,11 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             "Server 命令由系统入口调度，不在此处执行".to_string(),
         )),
 
-        Commands::Init { path, name } => {
+        Commands::Init {
+            path,
+            name,
+            metric_source,
+        } => {
             let target_path = match path {
                 Some(p) => p.clone(),
                 None => match cli.workspace.clone() {
@@ -136,14 +139,21 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                     None => std::env::current_dir().map_err(|e| VcsError::IoError(e.to_string()))?,
                 },
             };
-            let index =
-                WorkspaceManager::init_workspace_dir(&index_mgr, &target_path, name.as_deref())?;
+            let index = WorkspaceManager::init_workspace_dir(
+                &index_mgr,
+                &target_path,
+                name.as_deref(),
+                metric_source.as_deref(),
+            )?;
             println!(
                 "已初始化工作区 [{}] ({}), 活跃分支: {}",
                 index.workspace_name,
                 normalize_abs_path(&target_path),
                 index.active_branch
             );
+            if let Some(md) = &index.metric_display {
+                println!("指标来源: {}", md.source_file);
+            }
             Ok(ExitCode::SUCCESS)
         }
 
@@ -601,57 +611,6 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             Ok(ExitCode::SUCCESS)
         }
 
-        Commands::Compare { versions } => {
-            let (ws_path, index) = open_ws_index(cli, &index_mgr)?;
-            let target_ids: Vec<String> = if versions.is_empty() {
-                let mut ids: Vec<String> = index.versions.keys().cloned().collect();
-                ids.sort_by(|a, b| version_sort_key(a).cmp(&version_sort_key(b)));
-                ids
-            } else {
-                versions
-                    .iter()
-                    .map(|r| IndexManager::resolve_ref(&index, r))
-                    .collect::<Result<Vec<_>, _>>()?
-            };
-
-            let details: Vec<_> = target_ids
-                .iter()
-                .map(|vid| index_mgr.get_version_detail(&ws_path, &index, vid))
-                .collect::<Result<Vec<_>, _>>()?;
-
-            let mut all_keys: Vec<String> = Vec::new();
-            let mut per_ver_metrics: Vec<HashMap<String, String>> = Vec::new();
-            for d in &details {
-                let mut map = HashMap::new();
-                if let Some(m) = &d.metrics {
-                    let mut flat = Vec::new();
-                    flatten_metrics("", m, &mut flat);
-                    for (k, v) in flat {
-                        if !all_keys.contains(&k) {
-                            all_keys.push(k.clone());
-                        }
-                        map.insert(k, v);
-                    }
-                }
-                per_ver_metrics.push(map);
-            }
-            all_keys.sort();
-
-            print!("{:<6} {:<20} {:<16}", "ID", "NAME", "BRANCH");
-            for k in &all_keys {
-                print!(" {:<14}", k);
-            }
-            println!();
-            for (d, m) in details.iter().zip(per_ver_metrics.iter()) {
-                print!("{:<6} {:<20} {:<16}", d.id, d.meta.name, d.meta.branch);
-                for k in &all_keys {
-                    print!(" {:<14}", m.get(k).map(String::as_str).unwrap_or("-"));
-                }
-                println!();
-            }
-            Ok(ExitCode::SUCCESS)
-        }
-
         Commands::Tag {
             name,
             target_version,
@@ -692,6 +651,117 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             let ws_path = open_ws(cli)?;
             let v_id = run_lock_action(&ws_path, &index_mgr, target_version.as_deref(), false)?;
             println!("已解除版本 {} 的物理锁定", v_id);
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Commands::Metric { action } => {
+            let ws_path = open_ws(cli)?;
+            match action {
+                None => {
+                    let index = index_mgr.read_index(&ws_path)?;
+                    let Some(md) = index.metric_display.as_ref() else {
+                        println!("指标配置: (未配置)");
+                        return Ok(ExitCode::SUCCESS);
+                    };
+                    println!("指标来源: {}", md.source_file);
+                    if let Some(mk) = md.match_key.as_deref() {
+                        println!("匹配键:   {}", mk);
+                    }
+                    if md.fields.is_empty() {
+                        println!("默认字段: (无)");
+                    } else {
+                        println!("默认字段:");
+                        for f in &md.fields {
+                            let label = if f.label.trim().is_empty() { &f.key } else { f.label.trim() };
+                            println!("  - {} => {}", f.key, label);
+                        }
+                    }
+                    if let Some(profiles) = md.profiles.as_ref() {
+                        for (profile_name, fields) in profiles {
+                            println!("分组 [{}]:", profile_name);
+                            for f in fields {
+                                let label = if f.label.trim().is_empty() { &f.key } else { f.label.trim() };
+                                println!("  - {} => {}", f.key, label);
+                            }
+                        }
+                    }
+                }
+                Some(MetricCommands::Source { path, clear }) => {
+                    if *clear {
+                        WorkspaceManager::clear_metric_display(&index_mgr, &ws_path)?;
+                        println!("已清空指标配置 (metric_display: null)");
+                    } else if let Some(raw_path) = path {
+                        let md = WorkspaceManager::set_metric_source(&index_mgr, &ws_path, raw_path)?;
+                        println!("已设置指标来源: {}", md.source_file);
+                    }
+                }
+                Some(MetricCommands::Match { path, clear }) => {
+                    if *clear {
+                        let cleared = WorkspaceManager::clear_metric_match(&index_mgr, &ws_path)?;
+                        if cleared.is_some() {
+                            println!("已清空指标匹配键 (match_key)");
+                        } else {
+                            println!("当前未配置指标来源，无需清空 match_key");
+                        }
+                    } else if let Some(raw_key) = path {
+                        let md = WorkspaceManager::set_metric_match(&index_mgr, &ws_path, raw_key)?;
+                        println!(
+                            "已设置指标匹配键: {}",
+                            md.match_key.as_deref().unwrap_or("")
+                        );
+                    }
+                }
+                Some(MetricCommands::Add {
+                    key,
+                    label,
+                    profile,
+                }) => {
+                    let (updated, field) = WorkspaceManager::upsert_metric_field(
+                        &index_mgr,
+                        &ws_path,
+                        key,
+                        label,
+                        profile.as_deref(),
+                    )?;
+                    let verb = if updated { "已更新" } else { "已添加" };
+                    let scope = profile
+                        .as_deref()
+                        .map(|p| format!("分组 [{}]", p.trim()))
+                        .unwrap_or_else(|| "默认字段".to_string());
+                    println!("{}{}指标: {} => {}", verb, scope, field.key, field.label);
+                }
+                Some(MetricCommands::Remove { key, profile }) => {
+                    WorkspaceManager::remove_metric_field(
+                        &index_mgr,
+                        &ws_path,
+                        key,
+                        profile.as_deref(),
+                    )?;
+                    let scope = profile
+                        .as_deref()
+                        .map(|p| format!("分组 [{}]", p.trim()))
+                        .unwrap_or_else(|| "默认字段".to_string());
+                    println!("已从{}移除指标: {}", scope, key.trim());
+                }
+                Some(MetricCommands::Compare { versions, all }) => {
+                    let index = index_mgr.read_index(&ws_path)?;
+                    let target_ids: Vec<String> = if versions.is_empty() {
+                        let mut ids: Vec<String> = index.versions.keys().cloned().collect();
+                        ids.sort_by(|a, b| version_sort_key(a).cmp(&version_sort_key(b)));
+                        ids
+                    } else {
+                        versions
+                            .iter()
+                            .map(|r| IndexManager::resolve_ref(&index, r))
+                            .collect::<Result<Vec<_>, _>>()?
+                    };
+                    let details: Vec<_> = target_ids
+                        .iter()
+                        .map(|vid| index_mgr.get_version_detail(&ws_path, &index, vid))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    print_metric_comparison(&details, index.metric_display.as_ref(), *all);
+                }
+            }
             Ok(ExitCode::SUCCESS)
         }
 

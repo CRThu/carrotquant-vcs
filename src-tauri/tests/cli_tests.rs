@@ -181,7 +181,7 @@ fn test_cli_merge_flow() {
 fn test_cli_lock_and_show() {
     let tmp = tempdir().unwrap();
     let tmp_path = tmp.path().to_string_lossy().to_string();
-    run_vcs(&["init", &tmp_path]);
+    run_vcs(&["init", &tmp_path, "--metric-source", "artifacts/metrics.yaml"]);
     run_vcs(&["-C", &tmp_path, "commit", "-m", "Baseline", "--name", "baseline", "--empty"]);
 
     // 1. 物理锁定 v1
@@ -281,9 +281,17 @@ fn test_cli_help_and_all_subcommands() {
     assert!(stdout.contains("delete"));
     assert!(stdout.contains("trash"));
     assert!(stdout.contains("update"));
-    assert!(stdout.contains("compare"));
+    assert!(stdout.contains("metric"));
+    assert!(!stdout.contains("  compare"));
     assert!(stdout.contains("doctor"));
     assert!(stdout.contains("reindex"));
+
+    // 验证 metric --help 包含 compare / source / match / add / remove
+    let (ok, metric_help, _) = run_vcs(&["metric", "--help"]);
+    assert!(ok);
+    for sub in ["source", "match", "add", "remove", "compare"] {
+        assert!(metric_help.contains(sub), "metric --help missing {}: {}", sub, metric_help);
+    }
 
     // 验证 commit --help 说明克隆派生语义与无数字随机英文名
     let (ok, commit_help, _) = run_vcs(&["commit", "--help"]);
@@ -504,7 +512,14 @@ fn test_cli_tags_lifecycle() {
 fn test_cli_agent_commands_end_to_end() {
     let tmp = tempdir().unwrap();
     let tmp_path = tmp.path().to_string_lossy().to_string();
-    let (ok, _, stderr) = run_vcs(&["init", &tmp_path, "--name", "AgentWS"]);
+    let (ok, _, stderr) = run_vcs(&[
+        "init",
+        &tmp_path,
+        "--name",
+        "AgentWS",
+        "--metric-source",
+        "artifacts/metrics.yaml",
+    ]);
     assert!(ok, "init failed: {}", stderr);
 
     // 1. commit 输出路径，支持 --expect-head
@@ -576,8 +591,8 @@ fn test_cli_agent_commands_end_to_end() {
     assert!(stdout.contains("-line2"));
     assert!(stdout.contains("+line2_mod"));
 
-    // 5. compare 横向指标对比
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "compare", "alpha", "prod"]);
+    // 5. metric compare 横向指标对比（未配字段时自动全量扁平展开）
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "metric", "compare", "alpha", "prod"]);
     assert!(ok);
     assert!(stdout.contains("sharpe"));
     assert!(stdout.contains("2.3"));
@@ -875,4 +890,177 @@ fn test_cli_ergonomics_conflicts_exit_codes_and_no_ansi() {
         .output()
         .unwrap();
     assert_eq!(srv_blank_token.status.code(), Some(2));
+}
+
+#[test]
+fn test_cli_metric_config_lifecycle() {
+    let tmp = tempdir().unwrap();
+    let tmp_path = tmp.path().to_string_lossy().to_string();
+
+    // 0. init --metric-source 非法路径须在创建目录/索引前显式拒绝，不留脏目录
+    let bad_ws_dir = tmp.path().join("bad_init_ws");
+    let bad_ws = bad_ws_dir.to_string_lossy().to_string();
+    assert!(!run_vcs(&["init", &bad_ws, "--metric-source", "../escape.json"]).0);
+    assert!(!bad_ws_dir.exists(), "非法 --metric-source 不应创建脏目录");
+    assert!(!run_vcs(&["init", &bad_ws, "--metric-source", "   "]).0);
+    assert!(!bad_ws_dir.exists(), "空白 --metric-source 不应创建脏目录");
+
+    // 1. 默认 init 不启用 metric_display，且 show / compare 均严禁隐式读取 artifacts/metrics.yaml
+    let (ok, _, stderr) = run_vcs(&["init", &tmp_path]);
+    assert!(ok, "init failed: {}", stderr);
+    let (ok, out, _) = run_vcs(&["-C", &tmp_path, "metric"]);
+    assert!(ok);
+    assert!(out.contains("未配置"));
+    let (ok, clear_none_out, _) = run_vcs(&["-C", &tmp_path, "metric", "match", "--clear"]);
+    assert!(ok);
+    assert!(clear_none_out.contains("未配置指标来源"));
+
+    let (ok, _, _) = run_vcs(&["-C", &tmp_path, "commit", "-m", "base", "-n", "v1_dir", "--empty"]);
+    assert!(ok);
+    let legacy_metric = tmp.path().join("v1_dir/artifacts/metrics.yaml");
+    fs::create_dir_all(legacy_metric.parent().unwrap()).unwrap();
+    fs::write(&legacy_metric, "sharpe: 9.99\n").unwrap();
+    let (ok, show_out, _) = run_vcs(&["-C", &tmp_path, "show", "v1"]);
+    assert!(ok);
+    assert!(!show_out.contains("9.99"), "不应隐式读取未配置的 artifacts/metrics.yaml: {}", show_out);
+    let (ok, cmp_out, _) = run_vcs(&["-C", &tmp_path, "metric", "compare", "v1"]);
+    assert!(ok);
+    assert!(!cmp_out.contains("9.99"), "metric compare 不应隐式读取未配置的 artifacts/metrics.yaml: {}", cmp_out);
+    // 顶级 compare 已移除，不保留历史别名
+    assert!(!run_vcs(&["-C", &tmp_path, "compare", "v1"]).0);
+
+    // 2. 未配置 source_file 时执行 add / match 必须显式报错；无参 metric source 报错防误删
+    let (ok, _, _) = run_vcs(&["-C", &tmp_path, "metric", "source"]);
+    assert!(!ok);
+    let (ok, _, err) = run_vcs(&["-C", &tmp_path, "metric", "add", "sharpe", "Sharpe"]);
+    assert!(!ok);
+    assert!(err.contains("metric source"));
+    let (ok, _, _) = run_vcs(&["-C", &tmp_path, "metric", "match", "meta.kind"]);
+    assert!(!ok);
+
+    // 3. 越界路径 / 内部保留文件拦截
+    assert!(!run_vcs(&["-C", &tmp_path, "metric", "source", "../secret.json"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "metric", "source", ".lock"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "metric", "source", r"C:\secret.json"]).0);
+
+    // 4. 设置 report/report.json 并验证 show 读取
+    let report_path = tmp.path().join("v1_dir/report/report.json");
+    fs::create_dir_all(report_path.parent().unwrap()).unwrap();
+    fs::write(&report_path, r#"{"meta":{"kind":"alpha"},"sharpe":1.85}"#).unwrap();
+
+    let (ok, _, stderr) = run_vcs(&["-C", &tmp_path, "metric", "source", r".\report\\report.json"]);
+    assert!(ok, "metric source failed: {}", stderr);
+    let (ok, norm_list, _) = run_vcs(&["-C", &tmp_path, "metric"]);
+    assert!(ok);
+    assert!(norm_list.contains("指标来源: report/report.json"), "应规范化相对路径: {}", norm_list);
+    let (ok, show_out, _) = run_vcs(&["-C", &tmp_path, "show", "v1"]);
+    assert!(ok);
+    assert!(show_out.contains("1.85"), "应读取 report/report.json: {}", show_out);
+
+    // 5. 空 label 显式报错；配置 match_key、默认字段、profile 分组字段，覆盖更新并验证切换 source 不丢字段
+    assert!(!run_vcs(&["-C", &tmp_path, "metric", "add", "bad", "   "]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "add", "sharpe", "Sharpe"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "add", "sharpe", "SR"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "match", "meta.kind"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "add", "ic", "IC", "-p", "alpha"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "add", "win_rate", "夏普胜率", "-p", "alpha"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "add", "pnl", "PnL"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "source", "out/metrics.json"]).0);
+
+    // 验证 metric compare 默认按匹配分组与 label 原值展示，--all 全量扁平展开
+    let (ok, _, stderr) = run_vcs(&["-C", &tmp_path, "commit", "-m", "v2", "-n", "v2_dir"]);
+    assert!(ok, "commit v2 failed: {}", stderr);
+    let m1 = tmp.path().join("v1_dir/out/metrics.json");
+    let m2 = tmp.path().join("v2_dir/out/metrics.json");
+    fs::create_dir_all(m1.parent().unwrap()).unwrap();
+    fs::create_dir_all(m2.parent().unwrap()).unwrap();
+    fs::write(
+        &m1,
+        r#"{"meta":{"kind":"alpha"},"ic":0.0321,"win_rate":0.615,"extra":"hidden_a"}"#,
+    )
+    .unwrap();
+    fs::write(
+        &m2,
+        r#"{"meta":{"kind":"other"},"sharpe":2.345,"pnl":12345.678,"extra":"hidden_b"}"#,
+    )
+    .unwrap();
+
+    let (ok, cmp_cfg_out, stderr) = run_vcs(&["-C", &tmp_path, "metric", "compare"]);
+    assert!(ok, "metric compare failed: {}", stderr);
+    let lines: Vec<&str> = cmp_cfg_out.lines().collect();
+    assert_eq!(lines.len(), 3, "应包含表头 + 2 行版本数据: {}", cmp_cfg_out);
+    assert!(lines[0].contains("IC") && lines[0].contains("夏普胜率") && lines[0].contains("SR") && lines[0].contains("PnL"));
+    assert!(lines[1].starts_with("v1") && lines[1].contains("0.0321") && lines[1].contains("0.615"));
+    assert!(lines[2].starts_with("v2") && lines[2].contains("2.345") && lines[2].contains("12345.678"));
+    assert!(!cmp_cfg_out.contains("hidden_a"), "默认模式不应输出未配置字段: {}", cmp_cfg_out);
+    assert!(!cmp_cfg_out.contains("hidden_b"), "默认模式不应输出未配置字段: {}", cmp_cfg_out);
+    // 验证中文宽字符表头与数据行显示宽度一致
+    let disp_width = |s: &str| s.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum::<usize>();
+    assert_eq!(disp_width(lines[0]), disp_width(lines[1]), "中文表头与数据行显示宽度应一致:\n{}", cmp_cfg_out);
+    assert_eq!(disp_width(lines[0]), disp_width(lines[2]), "中文表头与数据行显示宽度应一致:\n{}", cmp_cfg_out);
+
+    let (ok, cmp_all_out, _) = run_vcs(&["-C", &tmp_path, "metric", "compare", "--all"]);
+    assert!(ok);
+    assert!(cmp_all_out.contains("hidden_a"), "--all 应输出全部字段: {}", cmp_all_out);
+    assert!(cmp_all_out.contains("hidden_b"), "--all 应输出全部字段: {}", cmp_all_out);
+
+    // 仅配置 profiles 且默认 fields 为空时，对比未命中 profile 的版本不静默退化为全量展开
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "remove", "pnl"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "remove", "sharpe"]).0);
+    let (ok, cmp_unmatched, _) = run_vcs(&["-C", &tmp_path, "metric", "compare", "v2"]);
+    assert!(ok);
+    assert!(cmp_unmatched.contains("--all"), "未命中 profile 应提示使用 --all: {}", cmp_unmatched);
+    assert!(!cmp_unmatched.contains("hidden_b"), "不应静默退化为全量展开: {}", cmp_unmatched);
+
+    // 验证跨 profile 同 key 表头取声明顺序而非版本传入顺序（v1 v2 与 v2 v1 一致）
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "add", "ic", "BetaIC", "-p", "beta"]).0);
+    fs::write(
+        &m2,
+        r#"{"meta":{"kind":"beta"},"ic":0.099,"sharpe":2.345,"pnl":12345.678,"extra":"hidden_b"}"#,
+    )
+    .unwrap();
+    let (ok, cmp_rev, _) = run_vcs(&["-C", &tmp_path, "metric", "compare", "v2", "v1"]);
+    assert!(ok);
+    let rev_header = cmp_rev.lines().next().unwrap_or("");
+    assert!(
+        rev_header.contains("IC") && !rev_header.contains("BetaIC"),
+        "跨 profile 同 key 表头应遵循声明顺序而非版本顺序: {}",
+        rev_header
+    );
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "remove", "ic", "-p", "beta"]).0);
+    fs::write(
+        &m2,
+        r#"{"meta":{"kind":"other"},"sharpe":2.345,"pnl":12345.678,"extra":"hidden_b"}"#,
+    )
+    .unwrap();
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "add", "sharpe", "SR"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "add", "pnl", "PnL"]).0);
+
+    let (ok, list_out, _) = run_vcs(&["-C", &tmp_path, "metric"]);
+    assert!(ok);
+    assert!(list_out.contains("out/metrics.json"));
+    assert!(list_out.contains("meta.kind"));
+    assert!(list_out.contains("sharpe => SR"));
+    assert!(list_out.contains("分组 [alpha]"));
+    assert!(list_out.contains("ic => IC"));
+
+    // 6. 移除 profile 唯一字段后自动清除空组；移除默认字段及不存在字段报错；match --clear 与 source --clear 彻底清空
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "remove", "win_rate", "-p", "alpha"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "remove", "ic", "-p", "alpha"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "metric", "remove", "ic", "-p", "alpha"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "remove", "pnl"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "remove", "sharpe"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "metric", "remove", "sharpe"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "match", "--clear"]).0);
+    let (ok, list_out, _) = run_vcs(&["-C", &tmp_path, "metric"]);
+    assert!(ok);
+    assert!(!list_out.contains("分组 [alpha]"));
+    assert!(!list_out.contains("sharpe => SR"));
+    assert!(list_out.contains("默认字段: (无)"));
+    assert!(!list_out.contains("匹配键"));
+
+    assert!(run_vcs(&["-C", &tmp_path, "metric", "source", "--clear"]).0);
+    let (ok, list_out, _) = run_vcs(&["-C", &tmp_path, "metric"]);
+    assert!(ok);
+    assert!(list_out.contains("未配置"));
 }

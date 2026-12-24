@@ -42,7 +42,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
           versions: {},
           metric_display: {
             source_file: 'artifacts/metrics.yaml',
-            fields: [{ key: 'sharpe', label: 'Sharpe', format: 'number' }],
+            fields: [{ key: 'sharpe', label: 'Sharpe' }],
           },
         },
         dag: null,
@@ -145,7 +145,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
           metric_display: expect.objectContaining({
             match_key: 'meta.kind',
             profiles: {
-              group_x: [{ key: 'stats.ratio', label: 'Ratio', format: 'number' }],
+              group_x: [{ key: 'stats.ratio', label: 'Ratio' }],
             },
           }),
         })
@@ -172,7 +172,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
           metric_display: {
             source_file: 'out/summary.json',
             match_key: 'meta.kind',
-            fields: [{ key: 'score', label: 'Score', format: 'number' }],
+            fields: [{ key: 'score', label: 'Score' }],
           },
         },
         dag: null,
@@ -201,7 +201,144 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
     });
     rerender(<SettingsModal />);
     expect(screen.queryByDisplayValue('meta.kind')).not.toBeInTheDocument();
-    expect(screen.getByDisplayValue('artifacts/metrics.yaml')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('artifacts/metrics.yaml')).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText('相对路径；全部留空保存即关闭指标读取')).toHaveValue('');
+  });
+
+  it('blocks clearing metric_display when source_file is blank but other config remains', async () => {
+    render(<SettingsModal />);
+    fireEvent.click(screen.getByRole('button', { name: '展示指标' }));
+    fireEvent.change(screen.getByDisplayValue('artifacts/metrics.yaml'), {
+      target: { value: '   ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存指标设置' }));
+
+    await waitFor(() => {
+      expect(api.updateWorkspaceConfig).not.toHaveBeenCalled();
+      expect(
+        screen.getByText(/请填写指标文件路径，或先清空字段、匹配键与分组后再保存清空配置/)
+      ).toBeInTheDocument();
+    });
+  });
+
+  it('blocks clearing metric_display when source_file is blank but an empty-row profile group exists', async () => {
+    render(<SettingsModal />);
+    fireEvent.click(screen.getByRole('button', { name: '展示指标' }));
+    fireEvent.change(screen.getByDisplayValue('artifacts/metrics.yaml'), {
+      target: { value: '   ' },
+    });
+    fireEvent.change(screen.getByDisplayValue('sharpe'), { target: { value: '' } });
+    fireEvent.change(screen.getByDisplayValue('Sharpe'), { target: { value: '' } });
+    fireEvent.change(screen.getByPlaceholderText('新分组匹配值'), { target: { value: 'alpha' } });
+    fireEvent.click(screen.getByRole('button', { name: '添加分组' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存指标设置' }));
+
+    await waitFor(() => {
+      expect(api.updateWorkspaceConfig).not.toHaveBeenCalled();
+      expect(
+        screen.getByText(/请填写指标文件路径，或先清空字段、匹配键与分组后再保存清空配置/)
+      ).toBeInTheDocument();
+    });
+  });
+
+  it('clears metric_display to null and resets local form when all fields/match_key/profiles are empty', async () => {
+    render(<SettingsModal />);
+    fireEvent.click(screen.getByRole('button', { name: '展示指标' }));
+    fireEvent.change(screen.getByDisplayValue('artifacts/metrics.yaml'), {
+      target: { value: '   ' },
+    });
+    const profileInput = screen.getByPlaceholderText('新分组匹配值');
+    fireEvent.change(profileInput, { target: { value: 'draft_group' } });
+    // 清空默认字段（将 key 与 label 都置空）
+    fireEvent.change(screen.getByDisplayValue('sharpe'), { target: { value: '' } });
+    fireEvent.change(screen.getByDisplayValue('Sharpe'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存指标设置' }));
+
+    await waitFor(() => {
+      expect(api.updateWorkspaceConfig).toHaveBeenCalledWith({ metric_display: null });
+      expect(screen.getByText('展示指标配置已清空')).toBeInTheDocument();
+      expect(profileInput).toHaveValue('');
+    });
+  });
+
+  it('forwards partially filled metric row (key without label) to backend validation instead of dropping it', async () => {
+    render(<SettingsModal />);
+    fireEvent.click(screen.getByRole('button', { name: '展示指标' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加指标' }));
+
+    const keyInputs = screen.getAllByPlaceholderText('键名 / dot.path');
+    fireEvent.change(keyInputs[keyInputs.length - 1], { target: { value: 'orphan_key' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存指标设置' }));
+
+    await waitFor(() => {
+      expect(api.updateWorkspaceConfig).toHaveBeenCalledWith({
+        metric_display: {
+          source_file: 'artifacts/metrics.yaml',
+          fields: [
+            { key: 'sharpe', label: 'Sharpe' },
+            { key: 'orphan_key', label: '' },
+          ],
+        },
+      });
+    });
+  });
+
+  it('strips legacy extra properties like format when saving metric fields', async () => {
+    useWorkspaceStore.setState({
+      overview: {
+        active: true,
+        workspace_path: '/ws/legacy',
+        recent_workspaces: [],
+        workspace: {
+          workspace_name: 'LegacyWS',
+          active_version: null,
+          active_branch: 'main',
+          next_version_id: 1,
+          metric_display: {
+            source_file: 'artifacts/metrics.yaml',
+            fields: [{ key: 'sharpe', label: 'Sharpe', format: 'percent' } as any],
+          },
+          branches: { main: '' },
+          tags: {},
+          versions: {},
+        },
+        dag: null,
+      },
+    });
+    render(<SettingsModal />);
+    fireEvent.click(screen.getByRole('button', { name: '展示指标' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存指标设置' }));
+
+    await waitFor(() => {
+      expect(api.updateWorkspaceConfig).toHaveBeenCalledWith({
+        metric_display: {
+          source_file: 'artifacts/metrics.yaml',
+          fields: [{ key: 'sharpe', label: 'Sharpe' }],
+        },
+      });
+    });
+  });
+
+  it('forwards partially filled metric row (label without key) to backend validation instead of dropping it', async () => {
+    render(<SettingsModal />);
+    fireEvent.click(screen.getByRole('button', { name: '展示指标' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加指标' }));
+
+    const labelInputs = screen.getAllByPlaceholderText('标签');
+    fireEvent.change(labelInputs[labelInputs.length - 1], { target: { value: 'OrphanLabel' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存指标设置' }));
+
+    await waitFor(() => {
+      expect(api.updateWorkspaceConfig).toHaveBeenCalledWith({
+        metric_display: {
+          source_file: 'artifacts/metrics.yaml',
+          fields: [
+            { key: 'sharpe', label: 'Sharpe' },
+            { key: '', label: 'OrphanLabel' },
+          ],
+        },
+      });
+    });
   });
 
   it('saves metrics configuration in metrics tab', async () => {

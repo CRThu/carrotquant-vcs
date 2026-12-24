@@ -112,11 +112,21 @@ impl IndexManager {
         })
     }
 
-    /// 初始化一个全新的 cqvcs.yaml（锁内判重，严禁覆写既有索引）
+    /// 初始化一个全新的 cqvcs.yaml（锁内判重，严禁覆写既有索引；默认 metric_display 为 None）
     pub fn init_index(
         &self,
         workspace_root: &Path,
         workspace_name: &str,
+    ) -> Result<WorkspaceIndex, VcsError> {
+        self.init_index_with_metric(workspace_root, workspace_name, None)
+    }
+
+    /// 锁内原子初始化 cqvcs.yaml（可显式传入初始 metric_display）
+    pub(crate) fn init_index_with_metric(
+        &self,
+        workspace_root: &Path,
+        workspace_name: &str,
+        metric_display: Option<MetricDisplayConfig>,
     ) -> Result<WorkspaceIndex, VcsError> {
         self.with_workspace_lock(workspace_root, || {
             let index_path = workspace_root.join(INDEX_FILENAME);
@@ -135,7 +145,7 @@ impl IndexManager {
                 active_version: None,
                 active_branch: "main".to_string(),
                 next_version_id: 1,
-                metric_display: Some(MetricDisplayConfig::default()),
+                metric_display,
                 branches,
                 tags: indexmap::IndexMap::new(),
                 versions: HashMap::new(),
@@ -319,49 +329,50 @@ impl IndexManager {
             }
         }
 
-        // 解析指标产物（强制校验 source_file 位于版本目录内；单个版本损坏仅告警不拖垮整库查询）
+        // 仅在显式配置 metric_display 时读取指标产物（零隐式默认回退；单版本异常仅告警不拖垮整库查询）
         let mut metrics = None;
-        let metric_source = index
-            .metric_display
-            .as_ref()
-            .map(|m| m.source_file.as_str())
-            .unwrap_or(crate::models::DEFAULT_METRIC_SOURCE);
-
-        match file_ops::resolve_safe_child(&strategy_dir, metric_source) {
-            Ok(metric_path) if metric_path.is_file() => {
-                let too_large = fs::metadata(&metric_path)
-                    .map(|m| m.len() > file_ops::MAX_TEXT_FILE_SIZE)
-                    .unwrap_or(false);
-                if too_large {
-                    tracing::warn!(
-                        "版本 {} 的指标文件 {:?} 超过 {} 字节上限，已跳过",
-                        version_id,
-                        metric_path,
-                        file_ops::MAX_TEXT_FILE_SIZE
-                    );
-                } else {
-                    match fs::read_to_string(&metric_path) {
-                        Ok(content) => {
-                            // YAML 1.2 超集兼容 JSON，统一走 serde_yaml 解析
-                            match serde_yaml::from_str::<serde_json::Value>(&content) {
-                                Ok(val) => metrics = Some(val),
-                                Err(_) => tracing::warn!("指标文件解析失败: {:?}", metric_path),
+        if let Some(metric_cfg) = index.metric_display.as_ref() {
+            let metric_source = metric_cfg.source_file.trim();
+            if metric_source.is_empty() {
+                tracing::warn!("版本 {} 跳过空的 metric_display.source_file", version_id);
+            } else {
+                match file_ops::resolve_readable_file(&strategy_dir, metric_source, true) {
+                    Ok((_, metric_path)) if metric_path.is_file() => {
+                        let too_large = fs::metadata(&metric_path)
+                            .map(|m| m.len() > file_ops::MAX_TEXT_FILE_SIZE)
+                            .unwrap_or(false);
+                        if too_large {
+                            tracing::warn!(
+                                "版本 {} 的指标文件 {:?} 超过 {} 字节上限，已跳过",
+                                version_id,
+                                metric_path,
+                                file_ops::MAX_TEXT_FILE_SIZE
+                            );
+                        } else {
+                            match fs::read_to_string(&metric_path) {
+                                Ok(content) => {
+                                    // YAML 1.2 超集兼容 JSON，统一走 serde_yaml 解析
+                                    match serde_yaml::from_str::<serde_json::Value>(&content) {
+                                        Ok(val) => metrics = Some(val),
+                                        Err(_) => tracing::warn!("指标文件解析失败: {:?}", metric_path),
+                                    }
+                                }
+                                Err(e) => {
+                                    tracing::warn!("读取指标文件失败 {:?}: {}", metric_path, e);
+                                }
                             }
                         }
-                        Err(e) => {
-                            tracing::warn!("读取指标文件失败 {:?}: {}", metric_path, e);
-                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::warn!(
+                            "版本 {} 的指标路径 {:?} 非法或越界，已跳过: {}",
+                            version_id,
+                            metric_source,
+                            e
+                        );
                     }
                 }
-            }
-            Ok(_) => {}
-            Err(e) => {
-                tracing::warn!(
-                    "版本 {} 的指标路径 {:?} 非法或越界，已跳过: {}",
-                    version_id,
-                    metric_source,
-                    e
-                );
             }
         }
 

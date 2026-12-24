@@ -10,15 +10,12 @@ use super::version::{extract_version_number, VersionMeta};
 pub struct MetricFieldConfig {
     pub key: String,
     pub label: String,
-    #[serde(default)]
-    pub format: Option<String>, // e.g. "percent", "number", "currency"
 }
 
 /// 指标卡片展示配置（工作区级定制）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MetricDisplayConfig {
-    #[serde(default = "default_metric_source")]
-    pub source_file: String, // 默认为 "artifacts/metrics.yaml"
+    pub source_file: String,
     #[serde(default)]
     pub fields: Vec<MetricFieldConfig>,
     /// 可选：指标对象内用于选择 profile 的点分路径（未命中时回退至 fields）
@@ -27,40 +24,6 @@ pub struct MetricDisplayConfig {
     /// 可选：match_key 取值到字段列表的映射（保持声明顺序）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profiles: Option<IndexMap<String, Vec<MetricFieldConfig>>>,
-}
-
-/// 默认指标展示相对路径（单一事实来源）
-pub const DEFAULT_METRIC_SOURCE: &str = "artifacts/metrics.yaml";
-
-fn default_metric_source() -> String {
-    DEFAULT_METRIC_SOURCE.to_string()
-}
-
-impl Default for MetricDisplayConfig {
-    fn default() -> Self {
-        Self {
-            source_file: default_metric_source(),
-            fields: vec![
-                MetricFieldConfig {
-                    key: "sharpe".to_string(),
-                    label: "Sharpe".to_string(),
-                    format: None,
-                },
-                MetricFieldConfig {
-                    key: "max_drawdown".to_string(),
-                    label: "MaxDD".to_string(),
-                    format: Some("percent".to_string()),
-                },
-                MetricFieldConfig {
-                    key: "win_rate".to_string(),
-                    label: "Win".to_string(),
-                    format: Some("percent".to_string()),
-                },
-            ],
-            match_key: None,
-            profiles: None,
-        }
-    }
 }
 
 /// 根目录全局索引 cqvcs.yaml 的完整强类型契约 (SSOT)
@@ -162,19 +125,25 @@ mod tests {
 
     #[test]
     fn test_metric_display_backward_compat_and_profiles() {
-        // 旧格式无 match_key / profiles，反序列化应向后兼容且序列化省略空字段
+        // 旧格式无 match_key / profiles，且含已移除的 format 字段时仍应向后兼容并丢弃未知字段
         let legacy_yaml = r#"
 source_file: artifacts/metrics.yaml
 fields:
   - key: sharpe
     label: Sharpe
+    format: number
+  - key: win_rate
+    label: WinRate
+    format: percent
 "#;
         let legacy: MetricDisplayConfig = serde_yaml::from_str(legacy_yaml).unwrap();
         assert_eq!(legacy.match_key, None);
         assert_eq!(legacy.profiles, None);
+        assert_eq!(legacy.fields.len(), 2);
         let serialized_legacy = serde_yaml::to_string(&legacy).unwrap();
         assert!(!serialized_legacy.contains("match_key"));
         assert!(!serialized_legacy.contains("profiles"));
+        assert!(!serialized_legacy.contains("format"));
 
         // 新格式支持点分 match_key 与 profiles 映射并保持声明顺序
         let profiled_yaml = r#"
@@ -187,11 +156,9 @@ profiles:
   alpha:
     - key: stats.ratio
       label: Ratio
-      format: number
   beta:
     - key: stats.rate
       label: Rate
-      format: percent
 "#;
         let parsed: MetricDisplayConfig = serde_yaml::from_str(profiled_yaml).unwrap();
         assert_eq!(parsed.match_key.as_deref(), Some("meta.kind"));
@@ -203,6 +170,10 @@ profiles:
         let roundtrip: MetricDisplayConfig =
             serde_yaml::from_str(&serde_yaml::to_string(&parsed).unwrap()).unwrap();
         assert_eq!(roundtrip, parsed);
+
+        // 严禁省略 source_file 时隐式回退默认值
+        let missing_source = "fields:\n  - key: sharpe\n    label: Sharpe\n";
+        assert!(serde_yaml::from_str::<MetricDisplayConfig>(missing_source).is_err());
     }
 }
 

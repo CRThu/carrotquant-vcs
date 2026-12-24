@@ -236,9 +236,23 @@ pub fn validate_version_name(name: &str) -> Result<(), VcsError> {
     Ok(())
 }
 
-/// 校验相对路径，防御路径穿越攻击（如 ../../ 等）
+/// 判断路径字符串首段是否形如 Windows 盘符前缀（如 C:\ / C:/ / C:）
+fn has_drive_prefix(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
+/// 校验相对路径，统一正斜杠并防御路径穿越与 Windows 盘符攻击（如 ../../、C:\foo、./C:/foo 等）
 pub fn sanitize_relative_path(path: &str) -> Result<PathBuf, VcsError> {
-    let raw_path = Path::new(path);
+    let slash_path = path.replace('\\', "/");
+    if has_drive_prefix(&slash_path) {
+        return Err(VcsError::PathTraversal(format!(
+            "检测到非法路径穿越尝试: '{}'",
+            path
+        )));
+    }
+
+    let raw_path = Path::new(&slash_path);
     let mut clean_buf = PathBuf::new();
 
     for comp in raw_path.components() {
@@ -256,6 +270,14 @@ pub fn sanitize_relative_path(path: &str) -> Result<PathBuf, VcsError> {
 
     if clean_buf.as_os_str().is_empty() {
         return Err(VcsError::PathTraversal("路径解析为空".to_string()));
+    }
+
+    // 二次校验规范化首段，拦截前导 ./ 跳过 Component::CurDir 后暴露的盘符（如 ./C:/foo.json）
+    if has_drive_prefix(&clean_buf.to_string_lossy()) {
+        return Err(VcsError::PathTraversal(format!(
+            "检测到非法路径穿越尝试: '{}'",
+            path
+        )));
     }
 
     Ok(clean_buf)
