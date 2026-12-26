@@ -46,7 +46,7 @@ export const Header: React.FC = () => {
   const dropdownRef = useRef<HTMLDivElement>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
 
-  const workspaceName = overview?.workspace?.workspace_name || '未打开工作区';
+  const workspaceName = overview?.workspace?.name || '未打开工作区';
   const currentPath = overview?.workspace_path || '';
   const recentWorkspaces = overview?.recent_workspaces || [];
 

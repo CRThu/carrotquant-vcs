@@ -108,6 +108,7 @@ export const EvolveModal: React.FC = () => {
 
   const isMergeMode = selectedParents.length >= 2;
   const isRootMode = selectedParents.length === 0;
+  const isInitialWorkspace = versionsList.length === 0;
   const isSingleParent = selectedParents.length === 1;
 
   let defaultBranch = activeBranch;
@@ -116,7 +117,7 @@ export const EvolveModal: React.FC = () => {
   }
   const targetBranch = branchMode === 'same' ? defaultBranch : newBranchName.trim();
 
-  const fullVersionIdPreview = name.trim() ? name.trim() : '<策略名称>';
+  const fullVersionIdPreview = name.trim() ? name.trim() : '<目录名>';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -124,7 +125,7 @@ export const EvolveModal: React.FC = () => {
     setError(null);
 
     if (name.trim()) {
-      const nameErr = validateVersionName(name, '策略名称');
+      const nameErr = validateVersionName(name, '目录名');
       if (nameErr) {
         setError(nameErr);
         return;
@@ -147,16 +148,16 @@ export const EvolveModal: React.FC = () => {
       let newVer: any;
       if (isMergeMode) {
         newVer = await api.mergeVersions({
-          name: name.trim(),
+          dir: name.trim(),
           branch: targetBranch,
           parents: selectedParents,
-          seed_parent: seedParent || selectedParents[0] || null,
+          base_parent: seedParent || selectedParents[0] || null,
           title: title.trim(),
           summary: summary.trim(),
         });
       } else {
         newVer = await api.createVersion({
-          name: name.trim(),
+          dir: name.trim(),
           branch: targetBranch,
           parent: isRootMode ? null : selectedParents[0],
           is_empty: isRootMode || contentMode === 'empty',
@@ -185,7 +186,15 @@ export const EvolveModal: React.FC = () => {
 
   return (
     <ModalShell
-      title={isMergeMode ? '分支合并' : isRootMode ? '新建初始版本' : '新建版本'}
+      title={
+        isMergeMode
+          ? '分支合并'
+          : isRootMode
+            ? isInitialWorkspace
+              ? '新建初始版本'
+              : '新建根节点'
+            : '新建版本'
+      }
       icon={
         isMergeMode ? (
           <GitMerge className="w-4 h-4 text-accent" />
@@ -245,7 +254,9 @@ export const EvolveModal: React.FC = () => {
               {isMergeMode
                 ? `分支合并 (${selectedParents.length})`
                 : isRootMode
-                  ? '初始版本'
+                  ? isInitialWorkspace
+                    ? '初始版本'
+                    : '根节点'
                   : '派生版本'}
             </span>
             <span className="text-accent font-bold">{fullVersionIdPreview}</span>
@@ -254,7 +265,7 @@ export const EvolveModal: React.FC = () => {
 
         <div className="space-y-1">
           <div className="flex items-center justify-between">
-            <label className="text-ink font-medium">策略名称</label>
+            <label className="text-ink font-medium">目录名</label>
             <span className="text-[10px] text-ink-muted">留空自动随机</span>
           </div>
           <div className="flex items-center space-x-1.5">
@@ -265,7 +276,7 @@ export const EvolveModal: React.FC = () => {
                 nameTouchedRef.current = true;
                 setName(e.target.value);
               }}
-              placeholder="策略名称"
+              placeholder="目录名"
               className="flex-1 bg-canvas border border-line rounded px-2.5 py-1.5 text-xs text-ink font-mono focus:outline-none focus:border-accent"
               autoFocus
             />
@@ -316,7 +327,7 @@ export const EvolveModal: React.FC = () => {
           <div className="p-2 bg-canvas border border-line rounded-lg min-h-[38px] flex flex-wrap items-center gap-1.5 font-mono">
             {selectedParents.length === 0 ? (
               <span className="text-ink-muted text-[11px] font-sans">
-                初始版本（不继承前序代码）
+                {isInitialWorkspace ? '初始版本（空目录，无父节点）' : '根节点（空目录，无父节点）'}
               </span>
             ) : (
               selectedParents.map((p) => {
@@ -424,7 +435,7 @@ export const EvolveModal: React.FC = () => {
         {isMergeMode && (
           <div className="p-2.5 bg-canvas border border-accent-border rounded-lg space-y-1.5 font-mono">
             <label className="text-accent font-medium text-[11px] block">
-              代码基础来源:
+              目录底本（不做自动文本合并）:
             </label>
             <div className="flex flex-wrap gap-1.5">
               {selectedParents.map((p) => (
@@ -457,7 +468,7 @@ export const EvolveModal: React.FC = () => {
               }`}
             >
               <Copy className="w-3 h-3" />
-              <span>继承代码</span>
+              <span>克隆父目录</span>
             </button>
             <button
               type="button"
@@ -512,23 +523,23 @@ export const EvolveModal: React.FC = () => {
         </div>
 
         <div className="space-y-1">
-          <label className="text-ink font-medium">策略标题</label>
+          <label className="text-ink font-medium">标题</label>
           <input
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="策略标题"
+            placeholder="标题"
             className="w-full bg-canvas border border-line rounded px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent"
           />
         </div>
 
         <div className="space-y-1">
-          <label className="text-ink font-medium">策略描述</label>
+          <label className="text-ink font-medium">说明</label>
           <textarea
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
             rows={2}
-            placeholder="策略描述..."
+            placeholder="说明..."
             className="w-full bg-canvas border border-line rounded px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent resize-none leading-relaxed font-sans"
           />
         </div>

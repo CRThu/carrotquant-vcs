@@ -61,7 +61,7 @@ describe('UI: DiffWindow & Views', () => {
         workspace_path: '/fake',
         recent_workspaces: [],
         workspace: {
-          workspace_name: 'Test_WS',
+          name: 'Test_WS',
           active_version: 'v1',
           active_branch: 'main',
           next_version_id: 3,

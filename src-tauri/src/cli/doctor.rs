@@ -48,13 +48,15 @@ pub(super) fn run_doctor(
     }
 
     for (b_name, b_ver) in &index.branches {
-        if !b_ver.is_empty() && !index.versions.contains_key(b_ver) {
-            issues.push(json!({
-                "kind": "dangling_branch",
-                "branch": b_name,
-                "target": b_ver,
-                "message": format!("分支 '{}' 指向不存在的版本 '{}'", b_name, b_ver),
-            }));
+        if let Some(ver_id) = b_ver.as_deref() {
+            if !index.versions.contains_key(ver_id) {
+                issues.push(json!({
+                    "kind": "dangling_branch",
+                    "branch": b_name,
+                    "target": ver_id,
+                    "message": format!("分支 '{}' 指向不存在的版本 '{}'", b_name, ver_id),
+                }));
+            }
         }
     }
     for (t_name, t_ver) in &index.tags {
@@ -102,11 +104,19 @@ pub(super) fn run_doctor(
             }));
         }
         if !file_ops::is_ignored(&ignore_matcher, Path::new(&dir_name), true) {
-            issues.push(json!({
-                "kind": "untracked_dir",
-                "dir_name": dir_name,
-                "message": format!("发现未纳管顶层目录 '{}'（可运行 reindex 纳入或加入 .vcsignore）", dir_name),
-            }));
+            if file_ops::validate_version_dir(&dir_name).is_err() {
+                issues.push(json!({
+                    "kind": "invalid_dir_name",
+                    "dir_name": dir_name,
+                    "message": format!("未纳管顶层目录 '{}' 名称非法或为保留引用名，reindex 会跳过（请重命名或加入 .vcsignore）", dir_name),
+                }));
+            } else {
+                issues.push(json!({
+                    "kind": "untracked_dir",
+                    "dir_name": dir_name,
+                    "message": format!("发现未纳管顶层目录 '{}'（可运行 reindex 纳入或加入 .vcsignore）", dir_name),
+                }));
+            }
         }
     }
 

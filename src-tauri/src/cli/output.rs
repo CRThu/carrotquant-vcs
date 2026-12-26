@@ -251,11 +251,11 @@ pub(super) fn print_metric_comparison(
 
     // 动态计算每列终端显示宽度，兼容中文标签与长数值
     let mut id_w = str_display_width("ID");
-    let mut name_w = str_display_width("NAME");
+    let mut dir_w = str_display_width("DIR");
     let mut branch_w = str_display_width("BRANCH");
     for d in details {
         id_w = id_w.max(str_display_width(&d.id));
-        name_w = name_w.max(str_display_width(&d.meta.name));
+        dir_w = dir_w.max(str_display_width(&d.meta.dir));
         branch_w = branch_w.max(str_display_width(&d.meta.branch));
     }
     let mut col_widths: Vec<usize> = columns
@@ -272,7 +272,7 @@ pub(super) fn print_metric_comparison(
     print!(
         "{}  {}  {}",
         pad_to_width("ID", id_w),
-        pad_to_width("NAME", name_w),
+        pad_to_width("DIR", dir_w),
         pad_to_width("BRANCH", branch_w)
     );
     for ((_, header), width) in columns.iter().zip(col_widths.iter()) {
@@ -283,7 +283,7 @@ pub(super) fn print_metric_comparison(
         print!(
             "{}  {}  {}",
             pad_to_width(&d.id, id_w),
-            pad_to_width(&d.meta.name, name_w),
+            pad_to_width(&d.meta.dir, dir_w),
             pad_to_width(&d.meta.branch, branch_w)
         );
         for ((k, _), width) in columns.iter().zip(col_widths.iter()) {

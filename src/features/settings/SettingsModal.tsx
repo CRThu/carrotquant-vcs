@@ -106,7 +106,7 @@ export const SettingsModal: React.FC = () => {
     setStatusMsg(null);
     setConfirmDialog(null);
     setWorkspacePathInput(overview?.workspace_path || '');
-    setWorkspaceName(overview?.workspace?.workspace_name || '');
+    setWorkspaceName(overview?.workspace?.name || '');
 
     setMetricConfig(toEditableMetricConfig(overview?.workspace?.metric_display));
     setNewProfileKey('');
@@ -147,7 +147,7 @@ export const SettingsModal: React.FC = () => {
     try {
       const newOverview = await openWorkspace(targetPath);
       if (newOverview) {
-        setWorkspaceName(newOverview.workspace?.workspace_name || '');
+        setWorkspaceName(newOverview.workspace?.name || '');
       }
     } catch (err: any) {
       setStatusMsg({ type: 'error', text: `切换工作区失败: ${api.extractErrorMessage(err)}` });
@@ -194,7 +194,7 @@ export const SettingsModal: React.FC = () => {
       '保存失败',
       async (isStale) => {
         if (scope === 'workspace') {
-          await api.updateWorkspaceConfig({ workspace_name: workspaceName });
+          await api.updateWorkspaceConfig({ name: workspaceName });
           if (isStale()) return;
           await loadOverview();
           return label;
@@ -232,7 +232,7 @@ export const SettingsModal: React.FC = () => {
   const triggerClearAllLocks = () => {
     setConfirmDialog({
       title: '一键清除全库锁定',
-      description: '确定批量清除工作区内所有版本的 .lock 物理锁定文件吗？清除后所有版本将恢复可写与可派生状态。',
+      description: '确定批量清除工作区内所有版本的 .lock 锁定文件（软锁）吗？清除后所有版本将恢复可编辑与可删除状态。',
       confirmText: '确认清除全部锁定',
       onConfirm: () =>
         runAction(

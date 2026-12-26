@@ -33,7 +33,7 @@ describe('Store Full Coverage Test Suite', () => {
     (api.getWorkspaceOverview as any).mockResolvedValueOnce({
       active: true,
       workspace: {
-        workspace_name: 'TestWS',
+        name: 'TestWS',
         active_version: 'v1',
         branches: { main: 'v1' },
       },

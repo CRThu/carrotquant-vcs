@@ -141,8 +141,8 @@ pub fn generate_unique_version_name(
         .flat_map(|(id, meta)| {
             let mut keys = Vec::with_capacity(2);
             keys.push(normalize_name_key(id));
-            if !meta.name.is_empty() {
-                keys.push(normalize_name_key(&meta.name));
+            if !meta.dir.is_empty() {
+                keys.push(normalize_name_key(&meta.dir));
             }
             keys
         })
@@ -176,7 +176,7 @@ pub fn generate_unique_version_name(
     }
 
     Err(VcsError::InvalidOperation(
-        "无法生成不冲突的随机版本名，请显式指定策略名称".to_string(),
+        "无法生成不冲突的随机目录名，请显式指定目录名".to_string(),
     ))
 }
 
@@ -219,18 +219,38 @@ pub fn should_skip_internal(rel_path: &Path, skip_lock: bool) -> bool {
     })
 }
 
-/// 校验版本目录名或逻辑版本名（仅允许 ASCII 字母、数字、下划线与短横线）
-pub fn validate_version_name(name: &str) -> Result<(), VcsError> {
-    if name.is_empty() {
-        return Err(VcsError::InvalidVersionName("版本名称不能为空".to_string()));
+/// 判断名称是否与引用解析保留字（HEAD 或 v{N}，忽略 ASCII 大小写）冲突
+pub fn is_reserved_ref_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("HEAD")
+        || name
+            .strip_prefix(['v', 'V'])
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// 校验安全的 ASCII 标识（仅允许字母、数字、下划线与短横线；用于逻辑版本 ID 等内部路径段）
+pub fn validate_safe_id(id: &str) -> Result<(), VcsError> {
+    if id.is_empty() {
+        return Err(VcsError::InvalidVersionName("名称不能为空".to_string()));
     }
-    if !name
+    if !id
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     {
         return Err(VcsError::InvalidVersionName(format!(
-            "版本名称 '{}' 包含非法字符，仅允许英文、数字、下划线(_)与短横线(-)",
-            name
+            "名称 '{}' 包含非法字符，仅允许英文、数字、下划线(_)与短横线(-)",
+            id
+        )));
+    }
+    Ok(())
+}
+
+/// 校验版本物理目录名（ASCII 安全标识，且禁止占用保留引用名 HEAD / v{N}）
+pub fn validate_version_dir(dir: &str) -> Result<(), VcsError> {
+    validate_safe_id(dir)?;
+    if is_reserved_ref_name(dir) {
+        return Err(VcsError::InvalidVersionName(format!(
+            "目录名 '{}' 为保留引用名，禁止使用 HEAD 或 v{{N}} 形式",
+            dir
         )));
     }
     Ok(())

@@ -144,7 +144,7 @@ pub struct RenameBranchRequest {
 
 pub async fn get_branches(
     State(state): State<Arc<AppState>>,
-) -> Result<Json<IndexMap<String, String>>, VcsError> {
+) -> Result<Json<IndexMap<String, Option<String>>>, VcsError> {
     let (_, index) = load_active(&state)?;
     Ok(Json(index.branches))
 }
@@ -188,7 +188,7 @@ pub async fn delete_branch(
     ok_json()
 }
 
-// ---------------- 3. 策略版本生命周期 ----------------
+// ---------------- 3. 版本生命周期 ----------------
 
 #[derive(Deserialize)]
 pub struct ListVersionsQuery {
@@ -254,7 +254,8 @@ pub async fn update_version_meta(
         &state.ws_mgr.index_manager,
         &id,
         UpdateVersionArgs {
-            name: payload.name,
+            dir: payload.dir,
+            branch: payload.branch,
             title: payload.title,
             summary: payload.summary,
         },
@@ -271,7 +272,7 @@ pub async fn create_version(
         &ws_path,
         &state.ws_mgr.index_manager,
         CreateVersionArgs {
-            name: payload.name,
+            dir: payload.dir,
             title: payload.title,
             summary: payload.summary,
             parent: payload.parent,
@@ -292,12 +293,12 @@ pub async fn merge_versions(
         &ws_path,
         &state.ws_mgr.index_manager,
         MergeVersionsArgs {
-            name: payload.name,
+            dir: payload.dir,
             title: payload.title,
             summary: payload.summary,
             parents: payload.parents,
             branch: payload.branch,
-            seed_parent: payload.seed_parent,
+            base_parent: payload.base_parent,
             expect_head: None,
         },
     )?;
@@ -533,7 +534,7 @@ pub async fn stream_version_file_raw(
     Ok(res)
 }
 
-// ---------------- 7. 极简物理锁定资源 ----------------
+// ---------------- 7. 软锁资源 ----------------
 
 pub async fn lock_version_endpoint(
     State(state): State<Arc<AppState>>,
@@ -610,8 +611,9 @@ where
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateWorkspaceConfigRequest {
-    pub workspace_name: Option<String>,
+    pub name: Option<String>,
     /// 缺失保持不变；显式传 null 清空回 None；传对象校验后覆写
     #[serde(default, deserialize_with = "deserialize_optional_nullable")]
     pub metric_display: Option<Option<MetricDisplayConfig>>,
@@ -622,7 +624,7 @@ pub async fn get_workspace_config_endpoint(
 ) -> Result<Json<serde_json::Value>, VcsError> {
     let (_, index) = load_active(&state)?;
     Ok(Json(json!({
-        "workspace_name": index.workspace_name,
+        "name": index.name,
         "metric_display": index.metric_display,
     })))
 }
@@ -639,15 +641,15 @@ pub async fn update_workspace_config_endpoint(
         None => None,
     };
 
-    if let Some(name) = payload.workspace_name.as_deref() {
+    if let Some(name) = payload.name.as_deref() {
         if name.trim().is_empty() {
             return Err(VcsError::InvalidOperation("工作区名称不能为空".to_string()));
         }
     }
 
     state.ws_mgr.index_manager.mutate_index(&ws_path, |index| {
-        if let Some(name) = payload.workspace_name {
-            index.workspace_name = name.trim().to_string();
+        if let Some(name) = payload.name {
+            index.name = name.trim().to_string();
         }
         if let Some(md_opt) = normalized_md {
             index.metric_display = md_opt;

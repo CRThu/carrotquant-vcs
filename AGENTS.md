@@ -12,7 +12,7 @@
 ## 二、核心物理不变量
 
 1. **物理单一事实来源 (SSOT)**：
-   - 工作区根目录平铺的版本目录 `<workspace>/<name>/` 与 `cqvcs.yaml` 是唯一真相（无 `strategies/` 子目录）；
+   - 工作区根目录平铺的版本目录 `<workspace>/<dir>/` 与 `cqvcs.yaml` 是唯一真相（无 `strategies/` 子目录）；
    - 锁定状态仅由 `.lock` 空文件是否存在决定，严禁在 `cqvcs.yaml` 冗余存储 `is_locked`（逻辑软锁，不施加 OS 只读权限）；
    - 逻辑版本 ID 严格为 `v{N}`，与物理目录名解耦；`next_version_id` 仅由 `cqvcs.yaml` 推导；
    - `.vcsignore` 使用 `ignore` crate 解析完整 `.gitignore` 语法，无隐藏硬编码规则；仅 `.lock`、`.tmp_*` 与 `.cqvcs.yaml.tmp_*` 为内核硬排除。

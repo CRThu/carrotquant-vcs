@@ -168,7 +168,7 @@ pub fn create_router(app_state: Arc<AppState>) -> Router {
         .route("/api/v1/branches", post(create_branch))
         .route("/api/v1/branches/{name}", patch(rename_branch))
         .route("/api/v1/branches/{name}", delete(delete_branch))
-        // 3. 策略版本生命周期
+        // 3. 版本生命周期
         .route("/api/v1/versions", get(list_versions))
         .route("/api/v1/versions", post(create_version))
         .route("/api/v1/versions/merge", post(merge_versions))
@@ -187,7 +187,7 @@ pub fn create_router(app_state: Arc<AppState>) -> Router {
         .route("/api/v1/versions/{id}/files", get(get_version_files))
         .route("/api/v1/versions/{id}/files/content", get(get_version_file_content))
         .route("/api/v1/versions/{id}/files/raw", get(stream_version_file_raw))
-        // 7. 极简物理锁定资源
+        // 7. 软锁资源
         .route("/api/v1/versions/{id}/lock", post(lock_version_endpoint))
         .route("/api/v1/versions/{id}/lock", delete(unlock_version_endpoint))
         .route("/api/v1/locks", delete(clear_all_locks_endpoint))

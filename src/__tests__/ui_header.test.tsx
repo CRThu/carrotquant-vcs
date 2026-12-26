@@ -39,7 +39,7 @@ describe('UI: Header Component (Streamlined + Workspace Switcher)', () => {
         active: true,
         workspace_path: 'D:/Quant_Strategies',
         workspace: {
-          workspace_name: 'CTA_Portfolio',
+          name: 'CTA_Portfolio',
           active_version: 'v1_base',
           active_branch: 'main',
           next_version_id: 2,
@@ -111,7 +111,7 @@ describe('UI: Header Component (Streamlined + Workspace Switcher)', () => {
         active: true,
         workspace_path: 'D:/Quant_Strategies',
         workspace: {
-          workspace_name: 'CTA_Portfolio',
+          name: 'CTA_Portfolio',
           active_version: 'v1_base',
           active_branch: 'main',
           next_version_id: 3,
@@ -162,7 +162,7 @@ describe('UI: Header Component (Streamlined + Workspace Switcher)', () => {
         active: true,
         workspace_path: 'D:/Quant_Strategies',
         workspace: {
-          workspace_name: 'CTA_Portfolio',
+          name: 'CTA_Portfolio',
           active_version: 'v1_base',
           active_branch: 'main',
           next_version_id: 2,

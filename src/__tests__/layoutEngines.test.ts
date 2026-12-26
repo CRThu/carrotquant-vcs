@@ -173,7 +173,7 @@ describe('Layout Engines - Pure Algorithm Suite', () => {
           version: {
             id: 'v8_combo_risk',
             meta: {
-              name: 'combo_risk_parity',
+              dir: 'combo_risk_parity',
               parents: ['v4_combo'],
               branch: 'feature/combo',
               title: 'Risk Parity',
@@ -194,7 +194,7 @@ describe('Layout Engines - Pure Algorithm Suite', () => {
           version: {
             id: 'v10_deep_rl',
             meta: {
-              name: 'deep_q_learning_alpha',
+              dir: 'deep_q_learning_alpha',
               parents: ['v4_combo'],
               branch: 'feature/combo',
               title: 'Deep Q Learning',

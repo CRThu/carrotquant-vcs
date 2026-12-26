@@ -116,16 +116,16 @@ impl IndexManager {
     pub fn init_index(
         &self,
         workspace_root: &Path,
-        workspace_name: &str,
+        name: &str,
     ) -> Result<WorkspaceIndex, VcsError> {
-        self.init_index_with_metric(workspace_root, workspace_name, None)
+        self.init_index_with_metric(workspace_root, name, None)
     }
 
     /// 锁内原子初始化 cqvcs.yaml（可显式传入初始 metric_display）
     pub(crate) fn init_index_with_metric(
         &self,
         workspace_root: &Path,
-        workspace_name: &str,
+        name: &str,
         metric_display: Option<MetricDisplayConfig>,
     ) -> Result<WorkspaceIndex, VcsError> {
         self.with_workspace_lock(workspace_root, || {
@@ -138,10 +138,10 @@ impl IndexManager {
             }
 
             let mut branches = indexmap::IndexMap::new();
-            branches.insert("main".to_string(), "".to_string());
+            branches.insert("main".to_string(), None);
 
             let index = WorkspaceIndex {
-                workspace_name: workspace_name.to_string(),
+                name: name.to_string(),
                 active_version: None,
                 active_branch: "main".to_string(),
                 next_version_id: 1,
@@ -179,7 +179,7 @@ impl IndexManager {
         let matched_by_name: Vec<&String> = index
             .versions
             .iter()
-            .filter(|(_, meta)| file_ops::normalize_name_key(&meta.name) == trimmed_key)
+            .filter(|(_, meta)| file_ops::normalize_name_key(&meta.dir) == trimmed_key)
             .map(|(vid, _)| vid)
             .collect();
         if matched_by_name.len() == 1 {
@@ -205,18 +205,18 @@ impl IndexManager {
 
         // 5. 匹配分支指针（空指针分支显式报错）
         if let Some(branch_ver) = index.branches.get(trimmed) {
-            if branch_ver.is_empty() {
+            let Some(ver_id) = branch_ver.as_deref() else {
                 return Err(VcsError::InvalidOperation(format!(
                     "分支 '{}' 尚未包含任何版本",
                     trimmed
                 )));
-            }
-            if index.versions.contains_key(branch_ver) {
-                return Ok(branch_ver.clone());
+            };
+            if index.versions.contains_key(ver_id) {
+                return Ok(ver_id.to_string());
             }
             return Err(VcsError::VersionNotFound(format!(
                 "分支 '{}' 指向的版本 '{}' 不存在",
-                trimmed, branch_ver
+                trimmed, ver_id
             )));
         }
 
@@ -228,10 +228,10 @@ impl IndexManager {
 
     /// 单点权威解析版本物理目录名
     pub fn version_dir_name<'a>(version_id: &'a str, meta: &'a VersionMeta) -> &'a str {
-        if meta.name.is_empty() {
+        if meta.dir.is_empty() {
             version_id
         } else {
-            &meta.name
+            &meta.dir
         }
     }
 
@@ -305,7 +305,7 @@ impl IndexManager {
         file_ops::resolve_safe_child(workspace_root, dir_name)
     }
 
-    /// 提取指定策略版本的完整详情（包括物理锁定、活跃状态、标签与解析后的指标）
+    /// 提取指定版本的完整详情（包括软锁状态、活跃状态、标签与解析后的指标）
     pub fn get_version_detail(
         &self,
         workspace_root: &Path,

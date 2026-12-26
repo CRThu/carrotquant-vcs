@@ -17,7 +17,7 @@ export const DangerTab: React.FC<DangerTabProps> = ({ onClearAllLocks }) => (
         <div className="space-y-0.5 max-w-[360px]">
           <div className="text-ink font-medium">清除全库版本锁定</div>
           <div className="text-ink-muted text-[11px]">
-            批量删除工作区内所有版本的 .lock 物理锁定文件，恢复全部版本的可写状态。
+            批量删除工作区内所有版本的 .lock 锁定文件（软锁），恢复全部版本在 VCS 内的可编辑状态。
           </div>
         </div>
         <button

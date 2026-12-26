@@ -255,7 +255,7 @@ const DagCanvasInner: React.FC = () => {
   }, [layoutedNodes, layoutedEdges, setNodes, setEdges, setViewport]);
 
   const nodesSignature = layoutedNodes.map((n) => n.id).join(',');
-  const triggerKey = `${overview?.workspace_path || overview?.workspace?.workspace_name || 'ws'}_${layoutMode}_${nodesSignature}`;
+  const triggerKey = `${overview?.workspace_path || overview?.workspace?.name || 'ws'}_${layoutMode}_${nodesSignature}`;
 
   return (
     <div className="flex-1 h-full w-full bg-canvas relative overflow-hidden">

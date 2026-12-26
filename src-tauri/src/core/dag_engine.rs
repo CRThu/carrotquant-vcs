@@ -92,7 +92,7 @@ impl DagEngine {
         //    - 若为被删节点自有分支且已无任何剩余版本，则安全移除分支。
         let mut branches_to_update = Vec::new();
         for (branch_name, target_ver) in &index.branches {
-            if target_ver == deleted_version {
+            if target_ver.as_deref() == Some(deleted_version) {
                 branches_to_update.push(branch_name.clone());
             }
         }
@@ -115,7 +115,7 @@ impl DagEngine {
                 });
 
             if let Some(fallback_ver) = latest_for_branch {
-                index.branches.insert(branch_name, fallback_ver);
+                index.branches.insert(branch_name, Some(fallback_ver));
             } else {
                 index.branches.shift_remove(&branch_name);
             }
@@ -129,7 +129,8 @@ impl DagEngine {
             let branch_head = index
                 .branches
                 .get(&index.active_branch)
-                .filter(|v| !v.is_empty() && index.versions.contains_key(v.as_str()))
+                .and_then(|v| v.as_ref())
+                .filter(|v| index.versions.contains_key(v.as_str()))
                 .cloned();
             index.active_version = branch_head.or_else(|| {
                 index
@@ -142,9 +143,9 @@ impl DagEngine {
             Self::align_active_branch(index);
         }
 
-        // 7. 保证分支状态机自洽：全库清空时重置为 main -> ""，避免悬空 active_branch
+        // 7. 保证分支状态机自洽：全库清空时重置为 main -> null，避免悬空 active_branch
         if index.branches.is_empty() {
-            index.branches.insert("main".to_string(), String::new());
+            index.branches.insert("main".to_string(), None);
             index.active_branch = "main".to_string();
         } else if !index.branches.contains_key(&index.active_branch) {
             Self::align_active_branch(index);

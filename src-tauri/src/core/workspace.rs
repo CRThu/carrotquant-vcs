@@ -637,12 +637,12 @@ impl WorkspaceManager {
 
             for (dir_name, mtime) in dir_entries {
                 let dir_key = file_ops::normalize_name_key(&dir_name);
-                // 优先按 meta.name 匹配（Windows 下忽略大小写）；仅在 meta.name 为空时回退匹配逻辑 ID
+                // 优先按 meta.dir 匹配（Windows 下忽略大小写）；仅在 meta.dir 为空时回退匹配逻辑 ID
                 let matched_ver_id = index
                     .versions
                     .iter()
                     .find_map(|(id, meta)| {
-                        if !meta.name.is_empty() && file_ops::normalize_name_key(&meta.name) == dir_key {
+                        if !meta.dir.is_empty() && file_ops::normalize_name_key(&meta.dir) == dir_key {
                             Some(id.clone())
                         } else {
                             None
@@ -650,7 +650,7 @@ impl WorkspaceManager {
                     })
                     .or_else(|| {
                         index.versions.iter().find_map(|(id, meta)| {
-                            if meta.name.is_empty() && file_ops::normalize_name_key(id) == dir_key {
+                            if meta.dir.is_empty() && file_ops::normalize_name_key(id) == dir_key {
                                 Some(id.clone())
                             } else {
                                 None
@@ -660,8 +660,8 @@ impl WorkspaceManager {
 
                 if let Some(vid) = matched_ver_id {
                     if let Some(meta) = index.versions.get_mut(&vid) {
-                        if meta.name.is_empty() || meta.name != dir_name {
-                            meta.name = dir_name.clone();
+                        if meta.dir.is_empty() || meta.dir != dir_name {
+                            meta.dir = dir_name.clone();
                             fixed_nodes += 1;
                         }
                     }
@@ -669,8 +669,8 @@ impl WorkspaceManager {
                         cursor_head = Some(vid);
                     }
                 } else {
-                    // 校验新目录名合法性，避免纳入非法名称后导致回收站无法还原
-                    if let Err(e) = file_ops::validate_version_name(&dir_name) {
+                    // 校验新目录名合法性（含保留引用名 HEAD / v{N} 拦截），避免纳入非法名称导致引用遮蔽
+                    if let Err(e) = file_ops::validate_version_dir(&dir_name) {
                         tracing::warn!("reindex 跳过非法目录名 '{}': {}", dir_name, e);
                         continue;
                     }
@@ -690,7 +690,7 @@ impl WorkspaceManager {
                     index.versions.insert(
                         new_ver_id.clone(),
                         VersionMeta {
-                            name: dir_name.clone(),
+                            dir: dir_name.clone(),
                             parents,
                             branch: index.active_branch.clone(),
                             title: dir_name.clone(),
@@ -727,9 +727,10 @@ impl WorkspaceManager {
             fixed_nodes += tag_before.saturating_sub(index.tags.len());
 
             let branch_before = index.branches.len();
-            index
-                .branches
-                .retain(|_, ver| ver.is_empty() || index.versions.contains_key(ver.as_str()));
+            index.branches.retain(|_, ver| {
+                ver.as_deref()
+                    .is_none_or(|id| index.versions.contains_key(id))
+            });
             fixed_nodes += branch_before.saturating_sub(index.branches.len());
 
             if index
@@ -749,12 +750,14 @@ impl WorkspaceManager {
                 index.active_version = Some(latest_added.clone());
                 index
                     .branches
-                    .insert(index.active_branch.clone(), latest_added.clone());
+                    .insert(index.active_branch.clone(), Some(latest_added.clone()));
             } else if index.active_version.is_none() {
                 if let Some(c) = cursor_head {
                     if index.versions.contains_key(&c) {
                         index.active_version = Some(c.clone());
-                        index.branches.insert(index.active_branch.clone(), c);
+                        index
+                            .branches
+                            .insert(index.active_branch.clone(), Some(c));
                     }
                 }
             }

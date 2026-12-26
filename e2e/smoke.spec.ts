@@ -14,7 +14,7 @@ test.describe('CarrotQuant VCS E2E smoke flow', () => {
     workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cqvcs-e2e-ws-'));
     execFileSync(cqvcsBin, ['init', workspaceDir, '-n', 'E2E_Smoke', '--metric-source', 'artifacts/metrics.yaml']);
     execFileSync(cqvcsBin, ['-C', workspaceDir, 'metric', 'add', 'sharpe', 'Sharpe']);
-    execFileSync(cqvcsBin, ['-C', workspaceDir, 'commit', '-m', 'Initial baseline', '-n', 'alpha', '--empty']);
+    execFileSync(cqvcsBin, ['-C', workspaceDir, 'new', '-m', 'Initial baseline', '-d', 'alpha']);
     const alphaDir = path.join(workspaceDir, 'alpha');
     fs.writeFileSync(path.join(alphaDir, 'strategy.py'), "def run():\n    return 'v1'\n", 'utf-8');
     fs.mkdirSync(path.join(alphaDir, 'artifacts'), { recursive: true });
@@ -57,10 +57,10 @@ test.describe('CarrotQuant VCS E2E smoke flow', () => {
 
     // 2. 派生新版本 v2 (beta)
     await page.getByRole('button', { name: '新建版本' }).first().click();
-    const nameInput = page.getByPlaceholder('策略名称');
+    const nameInput = page.getByPlaceholder('目录名', { exact: true });
     await expect(nameInput).toBeVisible();
     await nameInput.fill('beta');
-    await page.getByPlaceholder('策略标题').fill('Beta Iteration');
+    await page.getByPlaceholder('标题', { exact: true }).fill('Beta Iteration');
     await page.getByRole('button', { name: /创建版本/ }).click();
     await expect(nameInput).toBeHidden();
 

@@ -17,7 +17,7 @@
   ```json
   {
     "code": "VERSION_LOCKED",
-    "error": "策略版本已被物理锁定: v1"
+    "error": "版本已被锁定（软锁）: v1"
   }
   ```
 
@@ -42,7 +42,7 @@
 ### `GET /health`
 免鉴权存活探测。
 ```json
-{ "status": "ok", "version": "1.6.0" }
+{ "status": "ok", "version": "2.0.0" }
 ```
 
 ### `POST /session`
@@ -60,7 +60,7 @@
   "active": true,
   "workspace_path": "D:/Projects/carrotquant-vcs/demo_workspace",
   "workspace": {
-    "workspace_name": "demo_workspace",
+    "name": "demo_workspace",
     "active_version": "v2",
     "active_branch": "feature-rsi",
     "next_version_id": 3,
@@ -69,7 +69,7 @@
     "metric_display": null,
     "versions": {
       "v1": {
-        "name": "dual_ma_baseline",
+        "dir": "dual_ma_baseline",
         "title": "双均线基准模型",
         "branch": "main",
         "parents": [],
@@ -115,7 +115,7 @@
 ## 2. 分支
 
 ### `GET /branches`
-返回 `{ "<branch>": "<version_id>" }`。
+返回 `{ "<branch>": "<version_id>" | null }`（空分支指针为 `null`）。
 
 ### `POST /branches`
 创建分支并切换为当前活跃分支与版本。`base_version` 为必填键（传 `""` 时取当前 `active_version`）。
@@ -144,7 +144,7 @@
   {
     "id": "v1",
     "meta": {
-      "name": "dual_ma_baseline",
+      "dir": "dual_ma_baseline",
       "title": "双均线基准模型",
       "branch": "main",
       "parents": [],
@@ -161,13 +161,14 @@
 
 ### `POST /versions`
 派生新版本目录。
-- `name`、`branch` 为必填键（允许传 `""`：`name` 留空自动生成唯一纯字母随机名，`branch` 留空取 `active_branch`）。
+- `dir`、`branch` 为必填键（允许传 `""`：`dir` 留空自动生成唯一纯字母随机名，`branch` 留空取 `active_branch`）。
+- `dir` 仅允许 ASCII `[a-zA-Z0-9_-]+` 且禁止保留引用名 `HEAD`/`v{N}`；`branch` 支持中文/UTF-8 与层级 `/`（禁空白、控制字符、`\`、`..`、首尾 `/`、`//`、`HEAD`、`v{N}`）。
 - `parent` 省略或传 `""` 时创建根节点 `parents: []`（**非空分支上省略 `parent` 同样会被拒绝并返回 `400 INVALID_OPERATION`**）；`is_empty: true` 且同时传 `parent` 时仍记录父血统，但仅建立空目录。
 - 重名返回 `409 VERSION_ALREADY_EXISTS`；目标分支非空时其当前 HEAD 须为 `parent` 本身或祖先，否则返回 `400 INVALID_OPERATION`。
 
 ```json
 {
-  "name": "rsi_filter",
+  "dir": "rsi_filter",
   "branch": "feature-rsi",
   "parent": "v1",
   "is_empty": false,
@@ -178,13 +179,13 @@
 响应：新建版本的 `VersionDetail`。
 
 ### `POST /versions/merge`
-声明多父合并版本。`name`、`branch`、`parents` 为必填键（解析并去重后不足 2 个返回 `400`）；`seed_parent` 省略或留空取去重后的第一个父版本且须属于 `parents` 之一；分支推进校验同 `POST /versions`。
+克隆 `base_parent` 目录并声明多父合并血统（不做自动文本合并）。`dir`、`branch`、`parents` 为必填键（解析并去重后不足 2 个返回 `400`）；`base_parent` 省略或留空取去重后的第一个父版本且须属于 `parents` 之一；分支推进校验同 `POST /versions`。
 ```json
 {
-  "name": "combo_merge",
+  "dir": "combo_merge",
   "branch": "main",
   "parents": ["v2", "v3"],
-  "seed_parent": "v2",
+  "base_parent": "v2",
   "title": "双特性融合版本",
   "summary": "整合 RSI 震荡过滤与 ATR 动态止损"
 }
@@ -195,9 +196,9 @@
 返回单个 `VersionDetail`。
 
 ### `PATCH /versions/{id}`
-更新元数据或重命名目录（字段均可选）：
+更新元数据、所属分支或重命名目录（字段均可选；`branch` 须为已存在分支，变更时自动回拨旧分支头、按需推进新分支头并在移动当前活跃版本时对齐 `active_branch`）：
 ```json
-{ "name": "new_dir_name", "title": "新标题", "summary": "新说明" }
+{ "dir": "new_dir_name", "branch": "feature-rsi", "title": "新标题", "summary": "新说明" }
 ```
 
 ### `DELETE /versions/{id}`
@@ -306,7 +307,7 @@
       "version_id": "v3",
       "deleted_at": "2026-08-27 10:30:00",
       "original_meta": {
-        "name": "overfit_exp",
+        "dir": "overfit_exp",
         "parents": ["v1"],
         "branch": "experiment",
         "title": "已弃用的过拟合策略",
@@ -329,7 +330,7 @@
 ## 9. 工作区配置
 
 ### `GET /workspace/config`
-返回 `{ "workspace_name", "metric_display" }`。
+返回 `{ "name", "metric_display" }`。
 
 ### `PATCH /workspace/config`
 更新工作区名称与指标展示配置。`metric_display` 为三态字段（未传保持不变；显式传 `null` 清空回 `null`；传对象校验后覆写）：

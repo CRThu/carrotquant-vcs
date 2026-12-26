@@ -6,24 +6,24 @@ use crate::core::index_manager::IndexManager;
 use crate::errors::VcsError;
 use crate::models::WorkspaceIndex;
 
-/// 物理即真相 (Physical SSOT)：判断策略目录是否存在 .lock 文件（异常或符号链接按 fail-closed 视作锁定，防止误删误改）
-pub fn is_locked(strategy_dir: &Path) -> bool {
-    let lock_file = strategy_dir.join(".lock");
+/// 判断版本目录是否存在 .lock 软锁文件（异常或符号链接按 fail-closed 视作锁定，防止误删误改）
+pub fn is_locked(version_dir: &Path) -> bool {
+    let lock_file = version_dir.join(".lock");
     match file_ops::is_symlink_or_reparse(&lock_file) {
         Ok(false) => lock_file.is_file(),
         Ok(true) | Err(_) => true,
     }
 }
 
-/// 锁定指定策略版本（在该目录下创建 .lock 空文件，拒绝跟随 symlink/Junction）
-pub fn lock_version(strategy_dir: &Path) -> Result<(), VcsError> {
-    if !strategy_dir.is_dir() {
+/// 锁定指定版本（在该目录下创建 .lock 空文件作为逻辑软锁，拒绝跟随 symlink/Junction）
+pub fn lock_version(version_dir: &Path) -> Result<(), VcsError> {
+    if !version_dir.is_dir() {
         return Err(VcsError::VersionNotFound(format!(
-            "策略目录不存在: {:?}",
-            strategy_dir
+            "版本目录不存在: {:?}",
+            version_dir
         )));
     }
-    let lock_file = strategy_dir.join(".lock");
+    let lock_file = version_dir.join(".lock");
     file_ops::reject_symlink_or_reparse(&lock_file, ".lock")?;
     if !lock_file.is_file() {
         fs::write(lock_file, "")?;
@@ -31,15 +31,15 @@ pub fn lock_version(strategy_dir: &Path) -> Result<(), VcsError> {
     Ok(())
 }
 
-/// 解锁指定策略版本（删除该目录下的 .lock 空文件，拒绝跟随 symlink/Junction）
-pub fn unlock_version(strategy_dir: &Path) -> Result<(), VcsError> {
-    if !strategy_dir.is_dir() {
+/// 解锁指定版本（删除该目录下的 .lock 空文件，拒绝跟随 symlink/Junction）
+pub fn unlock_version(version_dir: &Path) -> Result<(), VcsError> {
+    if !version_dir.is_dir() {
         return Err(VcsError::VersionNotFound(format!(
-            "策略目录不存在: {:?}",
-            strategy_dir
+            "版本目录不存在: {:?}",
+            version_dir
         )));
     }
-    let lock_file = strategy_dir.join(".lock");
+    let lock_file = version_dir.join(".lock");
     file_ops::reject_symlink_or_reparse(&lock_file, ".lock")?;
     if lock_file.is_file() {
         fs::remove_file(lock_file)?;

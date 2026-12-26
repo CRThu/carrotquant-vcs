@@ -9,11 +9,11 @@ pub fn extract_version_number(version_id: &str) -> Option<u64> {
     digits.parse::<u64>().ok()
 }
 
-/// 策略版本元数据（记录在 cqvcs.yaml 中）
+/// 版本元数据（记录在 cqvcs.yaml 中）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VersionMeta {
     #[serde(default)]
-    pub name: String, // 物理文件夹名称 (如 "sma_cross_baseline")
+    pub dir: String, // 物理文件夹名称 (如 "sma_cross_baseline")
     #[serde(default)]
     pub parents: Vec<String>,
     pub branch: String,
@@ -23,7 +23,7 @@ pub struct VersionMeta {
     pub summary: String,
 }
 
-/// 策略版本完整详情（聚合物理锁状态、活跃状态与回测指标）
+/// 版本完整详情（聚合软锁状态、活跃状态与指标）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VersionDetail {
     pub id: String,
@@ -36,8 +36,9 @@ pub struct VersionDetail {
 
 /// 单父派生/新建版本请求 (2x2 操作矩阵)
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateVersionRequest {
-    pub name: String,
+    pub dir: String,
     pub branch: String,
     pub parent: Option<String>,
     #[serde(default)]
@@ -48,23 +49,26 @@ pub struct CreateVersionRequest {
     pub summary: String,
 }
 
-/// 多父合并演进请求 (Merge Wizard)
+/// 多父合并演进请求（记录多父血统，不做自动文本合并）
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MergeVersionRequest {
-    pub name: String,
+    pub dir: String,
     pub branch: String,
     pub parents: Vec<String>,
-    pub seed_parent: Option<String>, // 作为物理底子拷贝的父版本 ID（为 None 时默认克隆 parents[0]）
+    pub base_parent: Option<String>, // 作为目录底本克隆的父版本 ID（为 None 时默认克隆 parents[0]）
     #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub summary: String,
 }
 
-/// 更新版本元数据请求 (PATCH /api/v1/versions/:id)
+/// 更新版本元数据或重命名目录请求 (PATCH /api/v1/versions/:id)
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateVersionRequest {
-    pub name: Option<String>,
+    pub dir: Option<String>,
+    pub branch: Option<String>,
     pub title: Option<String>,
     pub summary: Option<String>,
 }

@@ -80,20 +80,20 @@ describe('API Client: Full Coverage Test Suite', () => {
     expect(patchSpy).toHaveBeenCalledWith('/versions/v1', { title: 'New Title' });
 
     await client.createVersion({
-      name: 'v2',
+      dir: 'dir_b',
       branch: 'main',
       parent: 'v1',
       title: 'V2',
     });
-    expect(postSpy).toHaveBeenCalledWith('/versions', expect.objectContaining({ name: 'v2' }));
+    expect(postSpy).toHaveBeenCalledWith('/versions', expect.objectContaining({ dir: 'dir_b' }));
 
     await client.mergeVersions({
-      name: 'v3',
+      dir: 'dir_c',
       branch: 'main',
       parents: ['v1', 'v2'],
       title: 'V3',
     });
-    expect(postSpy).toHaveBeenCalledWith('/versions/merge', expect.objectContaining({ name: 'v3' }));
+    expect(postSpy).toHaveBeenCalledWith('/versions/merge', expect.objectContaining({ dir: 'dir_c' }));
 
     await client.deleteVersion('v1');
     expect(deleteSpy).toHaveBeenCalledWith('/versions/v1');
@@ -165,8 +165,8 @@ describe('API Client: Full Coverage Test Suite', () => {
 
     // Config
     await client.getWorkspaceConfig();
-    await client.updateWorkspaceConfig({ workspace_name: 'New WS' });
-    expect(patchSpy).toHaveBeenCalledWith('/workspace/config', { workspace_name: 'New WS' });
+    await client.updateWorkspaceConfig({ name: 'New WS' });
+    expect(patchSpy).toHaveBeenCalledWith('/workspace/config', { name: 'New WS' });
 
     // System directory browser
     await client.browseDirectories('C:/Users');

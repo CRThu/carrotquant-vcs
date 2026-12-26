@@ -147,14 +147,14 @@ export const removeRecentWorkspace = (path?: string, cleanInvalid?: boolean) => 
 
 // ---------------- 2. 分支指针资源 ----------------
 
-export const getBranches = () => get<Record<string, string>>('/branches');
+export const getBranches = () => get<Record<string, string | null>>('/branches');
 export const createBranch = (name: string, baseVersion: string) =>
   post('/branches', { name, base_version: baseVersion });
 export const renameBranch = (oldName: string, newName: string) =>
   patch(`/branches/${enc(oldName)}`, { new_name: newName });
 export const deleteBranch = (name: string) => del(`/branches/${enc(name)}`);
 
-// ---------------- 3. 策略版本生命周期 ----------------
+// ---------------- 3. 版本生命周期 ----------------
 
 export const listVersions = (branch?: string) =>
   get<VersionDetail[]>('/versions', branch ? { branch } : undefined);
@@ -165,7 +165,7 @@ export const getVersion = (id: string) => get<VersionDetail>(`/versions/${enc(id
 export const updateVersionMeta = (id: string, payload: UpdateVersionRequest) =>
   patch<VersionDetail>(`/versions/${enc(id)}`, payload);
 export const createVersion = (payload: {
-  name: string;
+  dir: string;
   branch: string;
   parent?: string | null;
   is_empty?: boolean;
@@ -173,10 +173,10 @@ export const createVersion = (payload: {
   summary?: string;
 }) => post<VersionDetail>('/versions', payload);
 export const mergeVersions = (payload: {
-  name: string;
+  dir: string;
   branch: string;
   parents: string[];
-  seed_parent?: string | null;
+  base_parent?: string | null;
   title: string;
   summary?: string;
 }) => post<VersionDetail>('/versions/merge', payload);
@@ -207,7 +207,7 @@ export function getRawFileUrl(id: string, path: string): string {
   return `${API_BASE}/versions/${enc(id)}/files/raw?path=${enc(path)}`;
 }
 
-// ---------------- 7. 极简物理锁定资源 ----------------
+// ---------------- 7. 软锁资源 ----------------
 
 export const lockVersion = (id: string) => post(`/versions/${enc(id)}/lock`);
 export const unlockVersion = (id: string) => del(`/versions/${enc(id)}/lock`);
@@ -223,9 +223,9 @@ export const purgeTrash = () => del('/trash');
 // ---------------- 9. 设置与配置资源 ----------------
 
 export const getWorkspaceConfig = () =>
-  get<{ workspace_name: string; metric_display?: MetricDisplayConfig | null }>('/workspace/config');
+  get<{ name: string; metric_display?: MetricDisplayConfig | null }>('/workspace/config');
 export const updateWorkspaceConfig = (payload: {
-  workspace_name?: string;
+  name?: string;
   metric_display?: MetricDisplayConfig | null;
 }) => patch('/workspace/config', payload);
 

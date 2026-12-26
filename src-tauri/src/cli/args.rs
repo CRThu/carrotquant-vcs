@@ -52,14 +52,14 @@ pub enum Commands {
         target_version: Option<String>,
     },
 
-    /// 从父版本原子克隆派生新策略目录并推进分支指针（非快照当前改动；-m/-F 写入索引 summary）
-    Commit {
+    /// 从父版本原子克隆派生新目录并推进分支指针（默认父版本为 HEAD；空工作区请改用 new）
+    Fork {
         #[arg(
             short = 'm',
             long,
             required_unless_present = "message_file",
             conflicts_with = "message_file",
-            help = "版本提交说明 / 变更信息"
+            help = "版本说明 (写入索引 summary；未指定 -t 时取首行作为 title)"
         )]
         message: Option<String>,
 
@@ -68,41 +68,80 @@ pub enum Commands {
             long,
             value_name = "PATH",
             conflicts_with = "message",
-            help = "从文件读取提交说明 (传 '-' 从 stdin 读取)"
+            help = "从文件读取版本说明 (传 '-' 从 stdin 读取)"
         )]
         message_file: Option<PathBuf>,
 
-        #[arg(short = 'n', long, help = "策略物理文件夹名称 (可选，默认生成无数字随机英文名)")]
-        name: Option<String>,
+        #[arg(short = 'd', long, help = "物理目录名 (可选，默认生成无数字随机英文名；禁 HEAD 与 v{N})")]
+        dir: Option<String>,
 
-        #[arg(short = 't', long, help = "策略版本标题 (可选)")]
+        #[arg(short = 't', long, help = "版本标题 (可选)")]
         title: Option<String>,
 
-        #[arg(long, conflicts_with = "empty", help = "指定父版本引用 (默认从当前活跃版本派生)")]
+        #[arg(long, help = "指定父版本引用 (默认从当前活跃版本 HEAD 克隆)")]
         from: Option<String>,
 
-        #[arg(short = 'b', long, help = "指定提交所属分支 (默认当前活跃分支)")]
+        #[arg(short = 'b', long, help = "指定所属分支 (默认当前活跃分支；支持中文与层级 '/')")]
         branch: Option<String>,
-
-        #[arg(long, conflicts_with = "from", help = "创建空目录版本 (不克隆父版本文件)")]
-        empty: bool,
 
         #[arg(long, help = "乐观并发校验：要求当前 HEAD 匹配指定引用")]
         expect_head: Option<String>,
     },
 
-    /// 更新指定版本的元数据或重命名物理目录
-    Update {
+    /// 创建空目录版本（不克隆文件；默认继承 HEAD 血统，空工作区或 --root 时为根节点）
+    New {
+        #[arg(
+            short = 'm',
+            long,
+            required_unless_present = "message_file",
+            conflicts_with = "message_file",
+            help = "版本说明 (写入索引 summary；未指定 -t 时取首行作为 title)"
+        )]
+        message: Option<String>,
+
+        #[arg(
+            short = 'F',
+            long,
+            value_name = "PATH",
+            conflicts_with = "message",
+            help = "从文件读取版本说明 (传 '-' 从 stdin 读取)"
+        )]
+        message_file: Option<PathBuf>,
+
+        #[arg(short = 'd', long, help = "物理目录名 (可选，默认生成无数字随机英文名；禁 HEAD 与 v{N})")]
+        dir: Option<String>,
+
+        #[arg(short = 't', long, help = "版本标题 (可选)")]
+        title: Option<String>,
+
+        #[arg(long, conflicts_with = "root", help = "指定父版本引用 (仅挂血统，不克隆文件)")]
+        from: Option<String>,
+
+        #[arg(long, conflicts_with = "from", help = "创建无父节点根节点 (parents: [])；非空分支须配 -b")]
+        root: bool,
+
+        #[arg(short = 'b', long, help = "指定所属分支 (默认当前活跃分支；支持中文与层级 '/')")]
+        branch: Option<String>,
+
+        #[arg(long, help = "乐观并发校验：要求当前 HEAD 匹配指定引用")]
+        expect_head: Option<String>,
+    },
+
+    /// 修改版本元数据或原子重命名物理目录（不修改文件内容；-m 仅更新 summary，不自动改 title）
+    Meta {
         #[arg(value_name = "REF", help = "目标版本引用 (HEAD / v1 / 目录名 / 标签 / 分支)")]
         target: String,
 
-        #[arg(short = 'n', long, help = "新的物理目录名")]
-        name: Option<String>,
+        #[arg(short = 'd', long, help = "新的物理目录名 (禁 HEAD 与 v{N})")]
+        dir: Option<String>,
+
+        #[arg(short = 'b', long, help = "新的所属分支 (须为已存在分支，联动更新相关分支头指针)")]
+        branch: Option<String>,
 
         #[arg(short = 't', long, help = "新的版本标题")]
         title: Option<String>,
 
-        #[arg(short = 'm', long, conflicts_with = "message_file", help = "新的变更说明 summary")]
+        #[arg(short = 'm', long, conflicts_with = "message_file", help = "新的说明 summary (不自动改动 title)")]
         summary: Option<String>,
 
         #[arg(
@@ -110,7 +149,7 @@ pub enum Commands {
             long,
             value_name = "PATH",
             conflicts_with = "summary",
-            help = "从文件读取变更说明 summary (传 '-' 从 stdin 读取)"
+            help = "从文件读取说明 summary (传 '-' 从 stdin 读取)"
         )]
         message_file: Option<PathBuf>,
     },
@@ -127,12 +166,12 @@ pub enum Commands {
         action: Option<TrashCommands>,
     },
 
-    /// 检出切换分支或策略版本
-    Checkout {
+    /// 切换活跃分支或版本指针（不动磁盘文件，仅更新 cqvcs.yaml 指针）
+    Switch {
         #[arg(help = "目标分支名、版本号、目录名或标签 (如 main, v2)")]
         target: Option<String>,
 
-        #[arg(short = 'b', help = "创建新分支并立即切换检出")]
+        #[arg(short = 'b', help = "创建新分支并立即切换至该分支")]
         create_branch: Option<String>,
     },
 
@@ -163,7 +202,7 @@ pub enum Commands {
         rename: Option<Vec<String>>,
     },
 
-    /// 合并分支或多父策略版本
+    /// 克隆 --base 目录并记录多父血统（不做自动文本合并，须按 diff 手动整合）
     Merge {
         #[arg(help = "要合并的目标分支或版本引用", required = true)]
         target: String,
@@ -173,7 +212,7 @@ pub enum Commands {
             long,
             required_unless_present = "message_file",
             conflicts_with = "message_file",
-            help = "合并提交说明"
+            help = "合并说明"
         )]
         message: Option<String>,
 
@@ -186,11 +225,11 @@ pub enum Commands {
         )]
         message_file: Option<PathBuf>,
 
-        #[arg(short = 'n', long, help = "合并后新策略物理文件夹名称 (可选，默认生成无数字随机英文名)")]
-        name: Option<String>,
+        #[arg(short = 'd', long, help = "合并后新物理目录名 (可选，默认生成无数字随机英文名；禁 HEAD 与 v{N})")]
+        dir: Option<String>,
 
-        #[arg(long, help = "指定代码底座来源的父版本引用 (默认当前活跃版本)")]
-        seed: Option<String>,
+        #[arg(long, help = "指定作为目录底本克隆的父版本引用 (默认当前活跃版本 HEAD)")]
+        base: Option<String>,
 
         #[arg(short = 'b', long, help = "指定合并所属分支 (默认当前活跃分支)")]
         branch: Option<String>,
@@ -250,13 +289,13 @@ pub enum Commands {
         force: bool,
     },
 
-    /// 物理锁定策略版本 (防止误改误删)
+    /// 锁定版本（写入 .lock 逻辑软锁，拦截 VCS 修改/删除/改名；不改 OS 权限）
     Lock {
         #[arg(value_name = "REF", help = "目标版本引用 (默认 HEAD)")]
         target_version: Option<String>,
     },
 
-    /// 解除策略版本的物理锁定
+    /// 解除版本锁定（移除 .lock 软锁文件）
     Unlock {
         #[arg(value_name = "REF", help = "目标版本引用 (默认 HEAD)")]
         target_version: Option<String>,

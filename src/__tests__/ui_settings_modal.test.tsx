@@ -33,7 +33,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
         active: true,
         workspace_path: 'D:/Quant_Strategies',
         workspace: {
-          workspace_name: 'CTA_Portfolio',
+          name: 'CTA_Portfolio',
           active_version: 'v1_base',
           active_branch: 'main',
           next_version_id: 2,
@@ -73,7 +73,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
 
   it('triggers workspace switch and updates workspace name', async () => {
     const openWorkspaceSpy = vi.fn().mockResolvedValue({
-      workspace: { workspace_name: 'New_CTA_Portfolio' },
+      workspace: { name: 'New_CTA_Portfolio' },
     });
     useWorkspaceStore.setState({ openWorkspace: openWorkspaceSpy });
 
@@ -162,7 +162,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
         workspace_path: '/ws/a',
         recent_workspaces: [],
         workspace: {
-          workspace_name: 'WS_A',
+          name: 'WS_A',
           active_version: 'v1',
           active_branch: 'main',
           next_version_id: 2,
@@ -188,7 +188,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
         workspace_path: '/ws/b',
         recent_workspaces: [],
         workspace: {
-          workspace_name: 'WS_B',
+          name: 'WS_B',
           active_version: null,
           active_branch: 'main',
           next_version_id: 1,
@@ -290,7 +290,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
         workspace_path: '/ws/legacy',
         recent_workspaces: [],
         workspace: {
-          workspace_name: 'LegacyWS',
+          name: 'LegacyWS',
           active_version: null,
           active_branch: 'main',
           next_version_id: 1,
@@ -387,7 +387,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
 
   it('handles WorkspaceTab recent list actions and workspace name update', async () => {
     const openWorkspaceSpy = vi.fn().mockResolvedValue({
-      workspace: { workspace_name: 'Other_WS' },
+      workspace: { name: 'Other_WS' },
     });
     const loadOverviewSpy = vi.fn().mockResolvedValue(undefined);
     (api.removeRecentWorkspace as any).mockResolvedValue(['D:/Quant_Strategies']);
@@ -398,7 +398,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
         active: true,
         workspace_path: 'D:/Quant_Strategies',
         workspace: {
-          workspace_name: 'CTA_Portfolio',
+          name: 'CTA_Portfolio',
           active_version: 'v1_base',
           active_branch: 'main',
           next_version_id: 2,
@@ -446,7 +446,7 @@ describe('UI: SettingsModal Component (4 Tabs & Actions & In-Modal Confirm)', ()
     fireEvent.click(screen.getByRole('button', { name: '保存工作区设置' }));
     await waitFor(() => {
       expect(api.updateWorkspaceConfig).toHaveBeenCalledWith(
-        expect.objectContaining({ workspace_name: 'CTA_Renamed' })
+        expect.objectContaining({ name: 'CTA_Renamed' })
       );
     });
   });

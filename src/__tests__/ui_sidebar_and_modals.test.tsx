@@ -45,7 +45,7 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
         selectedVersion: {
           id: 'v1',
           meta: {
-            name: 'base_strategy',
+            dir: 'base_strategy',
             parents: [],
             branch: 'main',
             title: 'Base Strategy',
@@ -61,7 +61,7 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
           active: true,
           workspace_path: 'D:/Quant',
           workspace: {
-            workspace_name: 'Quant',
+            name: 'Quant',
             active_version: 'v1',
             active_branch: 'main',
             next_version_id: 2,
@@ -94,7 +94,7 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
         selectedVersion: {
           id: 'v1',
           meta: {
-            name: 'base_strategy',
+            dir: 'base_strategy',
             parents: [],
             branch: 'main',
             title: 'Base Strategy',
@@ -129,7 +129,7 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
           active: true,
           workspace_path: 'D:/Quant',
           workspace: {
-            workspace_name: 'Quant',
+            name: 'Quant',
             active_version: 'v1',
             active_branch: 'main',
             next_version_id: 2,
@@ -137,7 +137,7 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
             tags: {},
             versions: {
               v1: {
-                name: 'base_strategy',
+                dir: 'base_strategy',
                 parents: [],
                 branch: 'main',
                 title: 'Base Strategy',
@@ -157,10 +157,10 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
       render(<EvolveModal />);
       expect(screen.getByText('新建版本')).toBeInTheDocument();
 
-      const nameInput = screen.getByPlaceholderText('策略名称');
+      const nameInput = screen.getByPlaceholderText('目录名');
       fireEvent.change(nameInput, { target: { value: 'rsi_filter' } });
 
-      const titleInput = screen.getByPlaceholderText('策略标题');
+      const titleInput = screen.getByPlaceholderText('标题');
       fireEvent.change(titleInput, { target: { value: 'RSI 过滤增强' } });
 
       const submitBtn = screen.getByRole('button', { name: /创建版本/i });
@@ -169,7 +169,7 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
       await waitFor(() => {
         expect(api.createVersion).toHaveBeenCalledWith(
           expect.objectContaining({
-            name: 'rsi_filter',
+            dir: 'rsi_filter',
             title: 'RSI 过滤增强',
           })
         );
@@ -184,7 +184,7 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
           active: true,
           workspace_path: 'D:/Quant',
           workspace: {
-            workspace_name: 'Quant',
+            name: 'Quant',
             active_version: 'v6',
             active_branch: 'main',
             next_version_id: 7,
@@ -192,7 +192,7 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
             tags: {},
             versions: {
               v4: {
-                name: 'old_combo',
+                dir: 'old_combo',
                 parents: [],
                 branch: 'main',
                 title: 'Old Combo',
@@ -200,7 +200,7 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
                 summary: '',
               },
               v6: {
-                name: 'head_sma',
+                dir: 'head_sma',
                 parents: ['v4'],
                 branch: 'main',
                 title: 'Head SMA',
@@ -263,7 +263,7 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
           active: true,
           workspace_path: 'D:/Quant',
           workspace: {
-            workspace_name: 'Quant',
+            name: 'Quant',
             active_version: null,
             active_branch: 'main',
             next_version_id: 2,
@@ -306,16 +306,16 @@ describe('UI: VersionDetailSidebar & Operation Modals', () => {
           active: true,
           workspace_path: 'D:/Quant',
           workspace: {
-            workspace_name: 'Quant',
+            name: 'Quant',
             active_version: 'v3',
             active_branch: 'main',
             next_version_id: 4,
             branches: { main: 'v3' },
             tags: {},
             versions: {
-              v1: { name: 'root', parents: [], branch: 'main', title: 'R', created_at: '', summary: '' },
-              v2: { name: 'mid', parents: ['v1'], branch: 'main', title: 'M', created_at: '', summary: '' },
-              v3: { name: 'leaf', parents: ['v2'], branch: 'main', title: 'L', created_at: '', summary: '' },
+              v1: { dir: 'root', parents: [], branch: 'main', title: 'R', created_at: '', summary: '' },
+              v2: { dir: 'mid', parents: ['v1'], branch: 'main', title: 'M', created_at: '', summary: '' },
+              v3: { dir: 'leaf', parents: ['v2'], branch: 'main', title: 'L', created_at: '', summary: '' },
             },
           },
           dag: null,

@@ -12,13 +12,13 @@ pub enum VcsError {
     #[error("工作区未打开或不存在: {0}")]
     WorkspaceNotFound(String),
 
-    #[error("策略版本不存在: {0}")]
+    #[error("版本不存在: {0}")]
     VersionNotFound(String),
 
-    #[error("策略版本已被物理锁定: {0}")]
+    #[error("版本已被锁定（软锁）: {0}")]
     VersionLocked(String),
 
-    #[error("策略版本已存在: {0}")]
+    #[error("版本已存在: {0}")]
     VersionAlreadyExists(String),
 
     #[error("资源已存在: {0}")]
@@ -27,7 +27,7 @@ pub enum VcsError {
     #[error("HEAD 并发冲突: {0}")]
     HeadConflict(String),
 
-    #[error("版本名称不合法（仅允许英文字母、数字、下划线及短横线）: {0}")]
+    #[error("目录名不合法（仅允许英文字母、数字、下划线与短横线，且不能为 HEAD 或 v{{N}}）: {0}")]
     InvalidVersionName(String),
 
     #[error("非法路径访问与穿越拦截: {0}")]

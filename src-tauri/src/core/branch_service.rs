@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use crate::core::file_ops;
 use crate::core::index_manager::IndexManager;
 use crate::core::lock_manager;
 use crate::errors::VcsError;
@@ -8,26 +9,32 @@ use crate::errors::VcsError;
 pub struct BranchService;
 
 impl BranchService {
-    /// 校验分支名称合法性（仅 ASCII 字母/数字/`_`/`-`/`/`，禁首尾 `/` 与连续 `//`）
+    /// 校验分支名称合法性（支持 UTF-8/中文与层级 `/`，禁首尾 `/`、`//`、`\`、`..`、空白、控制字符及保留引用名）
     pub fn validate_branch_name(name: &str) -> Result<(), VcsError> {
         let trimmed = name.trim();
         if trimmed.is_empty()
             || trimmed.starts_with('/')
             || trimmed.ends_with('/')
             || trimmed.contains("//")
-            || !trimmed
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '/')
+            || trimmed.contains('\\')
+            || trimmed.contains("..")
+            || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
         {
             return Err(VcsError::InvalidOperation(
-                "分支名称仅支持英文字母、数字、下划线、连字符与单斜杠(/)，且不能以斜杠开头或结尾"
+                "分支名称不能为空，且不能包含空白、控制字符、反斜杠、'..'、首尾斜杠或连续 '//'"
                     .to_string(),
             ));
+        }
+        if file_ops::is_reserved_ref_name(trimmed) {
+            return Err(VcsError::InvalidOperation(format!(
+                "分支名称 '{}' 为保留引用名，禁止使用 HEAD 或 v{{N}} 形式",
+                trimmed
+            )));
         }
         Ok(())
     }
 
-    /// 校验业务标签名称合法性（非空、禁路径分隔符、..、空白与控制字符）
+    /// 校验业务标签名称合法性（支持 UTF-8/中文；非空、禁路径分隔符、..、空白、控制字符及保留引用名）
     pub fn validate_tag_name(name: &str) -> Result<(), VcsError> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
@@ -40,6 +47,12 @@ impl BranchService {
         {
             return Err(VcsError::InvalidOperation(format!(
                 "标签名称 '{}' 包含非法字符，不能包含空白、路径分隔符或 '..'",
+                trimmed
+            )));
+        }
+        if file_ops::is_reserved_ref_name(trimmed) {
+            return Err(VcsError::InvalidOperation(format!(
+                "标签名称 '{}' 为保留引用名，禁止使用 HEAD 或 v{{N}} 形式",
                 trimmed
             )));
         }
@@ -66,18 +79,14 @@ impl BranchService {
             }
 
             let target_ver = match target_version {
-                Some(v) if !v.trim().is_empty() => IndexManager::resolve_ref(index, v)?,
-                _ => index.active_version.clone().unwrap_or_default(),
+                Some(v) if !v.trim().is_empty() => Some(IndexManager::resolve_ref(index, v)?),
+                _ => index.active_version.clone(),
             };
 
             index.branches.insert(trimmed_name.clone(), target_ver.clone());
             if activate {
                 index.active_branch = trimmed_name.clone();
-                index.active_version = if target_ver.is_empty() {
-                    None
-                } else {
-                    Some(target_ver.clone())
-                };
+                index.active_version = target_ver;
             }
             Ok((index.active_branch.clone(), index.active_version.clone()))
         })
@@ -173,28 +182,26 @@ impl BranchService {
         })
     }
 
-    /// 检出切换分支或策略版本（返回检出后的 (active_branch, active_version)）
-    pub fn checkout(
+    /// 切换分支或版本指针（不动磁盘文件；返回切换后的 (active_branch, active_version)）
+    pub fn switch(
         ws_path: &Path,
         index_manager: &IndexManager,
         target: &str,
     ) -> Result<(String, Option<String>), VcsError> {
         let trimmed = target.trim();
         index_manager.mutate_index(ws_path, |index| {
-            // 1. 优先匹配分支名（空指针分支同步清空 active_version；拒绝悬空指针防止后续提交崩溃）
+            // 1. 优先匹配分支名（空分支同步清空 active_version；拒绝悬空指针防止后续操作崩溃）
             if let Some(target_ver) = index.branches.get(trimmed).cloned() {
-                if !target_ver.is_empty() && !index.versions.contains_key(&target_ver) {
-                    return Err(VcsError::VersionNotFound(format!(
-                        "分支 '{}' 指向的版本 '{}' 不存在",
-                        trimmed, target_ver
-                    )));
+                if let Some(ver_id) = target_ver.as_deref() {
+                    if !index.versions.contains_key(ver_id) {
+                        return Err(VcsError::VersionNotFound(format!(
+                            "分支 '{}' 指向的版本 '{}' 不存在",
+                            trimmed, ver_id
+                        )));
+                    }
                 }
                 index.active_branch = trimmed.to_string();
-                index.active_version = if target_ver.is_empty() {
-                    None
-                } else {
-                    Some(target_ver)
-                };
+                index.active_version = target_ver;
                 return Ok((index.active_branch.clone(), index.active_version.clone()));
             }
 
@@ -206,7 +213,7 @@ impl BranchService {
     }
 
     /// 创建并切换新分支（单次事务原子完成）
-    pub fn checkout_new_branch(
+    pub fn switch_new_branch(
         ws_path: &Path,
         index_manager: &IndexManager,
         new_branch_name: &str,

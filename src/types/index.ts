@@ -11,7 +11,7 @@ export interface MetricDisplayConfig {
 }
 
 export interface VersionMeta {
-  name?: string;
+  dir?: string;
   parents: string[];
   branch: string;
   title: string;
@@ -20,7 +20,8 @@ export interface VersionMeta {
 }
 
 export interface UpdateVersionRequest {
-  name?: string;
+  dir?: string;
+  branch?: string;
   title?: string;
   summary?: string;
 }
@@ -35,12 +36,12 @@ export interface VersionDetail {
 }
 
 export interface WorkspaceIndex {
-  workspace_name: string;
+  name: string;
   active_version: string | null;
   active_branch: string;
   next_version_id: number;
   metric_display?: MetricDisplayConfig | null;
-  branches: Record<string, string>;
+  branches: Record<string, string | null>;
   tags: Record<string, string>;
   versions: Record<string, VersionMeta>;
 }

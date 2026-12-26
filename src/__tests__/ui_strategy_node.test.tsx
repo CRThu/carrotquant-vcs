@@ -37,7 +37,7 @@ describe('UI: StrategyNode Card Component', () => {
         workspace_path: '/fake',
         recent_workspaces: [],
         workspace: {
-          workspace_name: 'Test_WS',
+          name: 'Test_WS',
           active_version: 'v1_test_model',
           active_branch: 'main',
           next_version_id: 2,
@@ -172,7 +172,7 @@ describe('UI: StrategyNode Card Component', () => {
         workspace_path: '/fake',
         recent_workspaces: [],
         workspace: {
-          workspace_name: 'Test_WS',
+          name: 'Test_WS',
           active_version: 'v2_nested',
           active_branch: 'main',
           next_version_id: 3,
@@ -269,7 +269,7 @@ describe('UI: StrategyNode Card Component', () => {
         workspace_path: '/fake',
         recent_workspaces: [],
         workspace: {
-          workspace_name: 'Test_WS',
+          name: 'Test_WS',
           active_version: 'v1_test_model',
           active_branch: 'main',
           next_version_id: 2,

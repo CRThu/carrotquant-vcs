@@ -12,7 +12,7 @@ vi.mock('../api/client', () => ({
     id,
     name: id,
     meta: {
-      name: id,
+      dir: id,
       title: '测试策略',
       description: '测试策略描述',
       created_at: '2026-08-27',
@@ -94,7 +94,7 @@ describe('UI: Root App Component', () => {
         nodes: [
           {
             id: 'v1_test',
-            name: 'v1_test',
+            dir: 'v1_test',
             branch: 'main',
             parents: [],
             is_locked: false,

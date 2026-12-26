@@ -32,7 +32,7 @@ const mockOverview: WorkspaceOverview = {
   workspace_path: '/fake/workspace',
   recent_workspaces: ['/fake/workspace'],
   workspace: {
-    workspace_name: 'Alpha_Test_WS',
+    name: 'Alpha_Test_WS',
     active_version: 'v1',
     active_branch: 'main',
     next_version_id: 3,

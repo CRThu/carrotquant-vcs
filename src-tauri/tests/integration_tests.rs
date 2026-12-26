@@ -57,7 +57,7 @@ async fn test_api_workspace_and_branches_flow() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "base",
+                "dir": "base",
                 "branch": "main",
                 "parent": null,
                 "is_empty": true,
@@ -73,7 +73,7 @@ async fn test_api_workspace_and_branches_flow() {
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     let ver: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(ver["id"], "v1");
-    assert_eq!(ver["meta"]["name"], "base");
+    assert_eq!(ver["meta"]["dir"], "base");
     assert_eq!(ver["meta"]["title"], "基准策略");
     assert!(tmp.path().join("base").is_dir());
 
@@ -84,7 +84,7 @@ async fn test_api_workspace_and_branches_flow() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "rsi",
+                "dir": "rsi",
                 "branch": "feature/rsi",
                 "parent": "v1",
                 "is_empty": false,
@@ -100,7 +100,7 @@ async fn test_api_workspace_and_branches_flow() {
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     let ver2: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(ver2["id"], "v2");
-    assert_eq!(ver2["meta"]["name"], "rsi");
+    assert_eq!(ver2["meta"]["dir"], "rsi");
 
     // 4. POST /api/v1/versions (派生 atr -> 逻辑 ID: v3)
     let req = Request::builder()
@@ -109,7 +109,7 @@ async fn test_api_workspace_and_branches_flow() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "atr",
+                "dir": "atr",
                 "branch": "feature/atr",
                 "parent": "v1",
                 "is_empty": false,
@@ -133,7 +133,7 @@ async fn test_api_workspace_and_branches_flow() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "combo_dup",
+                "dir": "combo_dup",
                 "branch": "main",
                 "parents": ["v2", "v2"],
                 "title": "重复父版本"
@@ -151,10 +151,10 @@ async fn test_api_workspace_and_branches_flow() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "combo",
+                "dir": "combo",
                 "branch": "main",
                 "parents": ["v2", "v3"],
-                "seed_parent": "v2",
+                "base_parent": "v2",
                 "title": "双特性合并",
                 "summary": "人工重构融合"
             })
@@ -167,7 +167,7 @@ async fn test_api_workspace_and_branches_flow() {
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     let merge_ver: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(merge_ver["id"], "v4");
-    assert_eq!(merge_ver["meta"]["name"], "combo");
+    assert_eq!(merge_ver["meta"]["dir"], "combo");
     assert_eq!(merge_ver["meta"]["parents"].as_array().unwrap().len(), 2);
 
     // 5.1 物理重命名测试 PATCH /api/v1/versions/v1 (将 base 重命名为 new_base)
@@ -177,7 +177,7 @@ async fn test_api_workspace_and_branches_flow() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "new_base",
+                "dir": "new_base",
                 "title": "重命名后的基准模型"
             })
             .to_string(),
@@ -187,7 +187,7 @@ async fn test_api_workspace_and_branches_flow() {
     assert_eq!(res.status(), StatusCode::OK);
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     let renamed_ver: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(renamed_ver["meta"]["name"], "new_base");
+    assert_eq!(renamed_ver["meta"]["dir"], "new_base");
     assert_eq!(renamed_ver["meta"]["title"], "重命名后的基准模型");
     assert!(tmp.path().join("new_base").is_dir());
     assert!(!tmp.path().join("base").exists());
@@ -199,13 +199,56 @@ async fn test_api_workspace_and_branches_flow() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "new_base"
+                "dir": "new_base"
             })
             .to_string(),
         ))
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::CONFLICT);
+
+    // 5.3 修改版本所属分支 PATCH /api/v1/versions/v2（不存在分支返回 404；合法分支联动更新指针）
+    let req = Request::builder()
+        .uri("/api/v1/versions/v2")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "branch": "no_such_branch" }).to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+    let req = Request::builder()
+        .uri("/api/v1/versions/v2")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "branch": "main" }).to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let moved_ver: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(moved_ver["meta"]["branch"], "main");
+    let req = Request::builder()
+        .uri("/api/v1/branches")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let branches: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(branches["main"], "v4");
+    assert!(branches["feature/rsi"].is_null());
+
+    // 迁回 feature/rsi，恢复原拓扑供后续用例使用
+    let req = Request::builder()
+        .uri("/api/v1/versions/v2")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "branch": "feature/rsi" }).to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
 
     // 6. GET /api/v1/diff (写入真实文件，避免空目录弱断言假阳性；v1 已于步骤 5.1 重命名为 new_base)
     std::fs::create_dir_all(tmp.path().join("new_base/src")).unwrap();
@@ -234,7 +277,7 @@ async fn test_api_workspace_and_branches_flow() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "",
+                "dir": "",
                 "branch": "main",
                 "parent": "v4",
                 "is_empty": false,
@@ -250,7 +293,7 @@ async fn test_api_workspace_and_branches_flow() {
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     let fallback_ver: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(fallback_ver["id"], "v5");
-    let fallback_name = fallback_ver["meta"]["name"].as_str().unwrap();
+    let fallback_name = fallback_ver["meta"]["dir"].as_str().unwrap();
     assert!(
         fallback_name.contains('_') && fallback_name.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
         "expected random lowercase name without digits, got: {}",
@@ -265,10 +308,10 @@ async fn test_api_workspace_and_branches_flow() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "",
+                "dir": "",
                 "branch": "main",
                 "parents": ["v4", "v5"],
-                "seed_parent": "v5",
+                "base_parent": "v5",
                 "title": "",
                 "summary": ""
             })
@@ -281,7 +324,7 @@ async fn test_api_workspace_and_branches_flow() {
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     let fallback_merge: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(fallback_merge["id"], "v6");
-    let merge_name = fallback_merge["meta"]["name"].as_str().unwrap();
+    let merge_name = fallback_merge["meta"]["dir"].as_str().unwrap();
     assert!(
         merge_name.contains('_') && merge_name.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
         "expected random lowercase merge name without digits, got: {}",
@@ -302,7 +345,7 @@ async fn test_api_locks_and_trash_and_tags_lifecycle() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "test_strat",
+                "dir": "test_strat",
                 "branch": "main",
                 "parent": null,
                 "is_empty": true,
@@ -330,7 +373,7 @@ async fn test_api_locks_and_trash_and_tags_lifecycle() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "illegal_rename_locked"
+                "dir": "illegal_rename_locked"
             })
             .to_string(),
         ))
@@ -390,7 +433,7 @@ async fn test_api_locks_and_trash_and_tags_lifecycle() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "test_strat_2",
+                "dir": "test_strat_2",
                 "branch": "main",
                 "parent": "v1",
                 "is_empty": true,
@@ -474,7 +517,7 @@ async fn test_api_raw_files_and_settings() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "raw_test",
+                "dir": "raw_test",
                 "branch": "main",
                 "parent": null,
                 "is_empty": true,
@@ -540,7 +583,7 @@ async fn test_api_raw_files_and_settings() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "workspace_name": "CarrotQuant-New-CTA"
+                "name": "CarrotQuant-New-CTA"
             })
             .to_string(),
         ))
@@ -557,7 +600,7 @@ async fn test_api_raw_files_and_settings() {
     let res = app.clone().oneshot(req).await.unwrap();
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     let ws_cfg: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(ws_cfg["workspace_name"], "CarrotQuant-New-CTA");
+    assert_eq!(ws_cfg["name"], "CarrotQuant-New-CTA");
 }
 
 #[tokio::test]
@@ -580,7 +623,7 @@ async fn test_api_error_responses_and_edge_cases() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "invalid name with space!",
+                "dir": "invalid name with space!",
                 "branch": "main",
                 "parent": null,
                 "is_empty": true,
@@ -600,10 +643,10 @@ async fn test_api_error_responses_and_edge_cases() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "merge_test",
+                "dir": "merge_test",
                 "branch": "main",
                 "parents": ["v1_base"],
-                "seed_parent": null,
+                "base_parent": null,
                 "title": "Invalid Merge",
                 "summary": ""
             })
@@ -742,7 +785,7 @@ async fn test_api_metric_profiles_and_html_raw_stream() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "name": "exp_alpha",
+                "dir": "exp_alpha",
                 "branch": "main",
                 "parent": null,
                 "is_empty": true,
@@ -991,7 +1034,7 @@ async fn test_api_optional_token_auth_bearer_and_query() {
         .header("Authorization", format!("Bearer {}", token))
         .header("Content-Type", "application/json")
         .body(Body::from(
-            json!({ "name": "auth_raw", "branch": "main", "is_empty": true, "title": "AuthRaw" })
+            json!({ "dir": "auth_raw", "branch": "main", "is_empty": true, "title": "AuthRaw" })
                 .to_string(),
         ))
         .unwrap();
@@ -1097,7 +1140,7 @@ async fn test_api_unified_resolve_ref_and_guards() {
         .method("POST")
         .header("Content-Type", "application/json")
         .body(Body::from(
-            json!({ "name": "base_alpha", "branch": "main", "is_empty": true, "title": "Base" })
+            json!({ "dir": "base_alpha", "branch": "main", "is_empty": true, "title": "Base" })
                 .to_string(),
         ))
         .unwrap();
@@ -1108,7 +1151,7 @@ async fn test_api_unified_resolve_ref_and_guards() {
         .method("POST")
         .header("Content-Type", "application/json")
         .body(Body::from(
-            json!({ "name": "child_beta", "branch": "main", "parent": "v1", "title": "Child" })
+            json!({ "dir": "child_beta", "branch": "main", "parent": "v1", "title": "Child" })
                 .to_string(),
         ))
         .unwrap();
@@ -1160,7 +1203,7 @@ async fn test_api_unified_resolve_ref_and_guards() {
         .method("POST")
         .header("Content-Type", "application/json")
         .body(Body::from(
-            json!({ "name": "rewind_err", "branch": "main", "parent": "v1", "title": "Err" })
+            json!({ "dir": "rewind_err", "branch": "main", "parent": "v1", "title": "Err" })
                 .to_string(),
         ))
         .unwrap();
@@ -1174,7 +1217,7 @@ async fn test_api_unified_resolve_ref_and_guards() {
         .uri("/api/v1/workspace/config")
         .method("PATCH")
         .header("Content-Type", "application/json")
-        .body(Body::from(json!({ "workspace_name": "   " }).to_string()))
+        .body(Body::from(json!({ "name": "   " }).to_string()))
         .unwrap();
     assert_eq!(
         app.clone().oneshot(req_empty_name).await.unwrap().status(),
@@ -1243,7 +1286,7 @@ async fn test_api_untested_routes_full_coverage() {
             .header("Content-Type", "application/json")
             .body(Body::from(
                 json!({
-                    "name": name,
+                    "dir": name,
                     "branch": branch,
                     "parent": parent,
                     "is_empty": name == "base_v1",
@@ -1530,7 +1573,7 @@ async fn test_api_security_and_validation_regressions() {
         .method("POST")
         .header("Authorization", &auth_header)
         .header("Content-Type", "application/json")
-        .body(Body::from(json!({ "name": "v1_sec", "branch": "main", "is_empty": true, "title": "S" }).to_string()))
+        .body(Body::from(json!({ "dir": "v1_sec", "branch": "main", "is_empty": true, "title": "S" }).to_string()))
         .unwrap();
     assert_eq!(app.clone().oneshot(req_ver).await.unwrap().status(), StatusCode::OK);
 
@@ -1702,12 +1745,49 @@ async fn test_api_security_and_validation_regressions() {
             .unwrap();
     assert!(cfg_norm["metric_display"].get("profiles").is_none());
 
+    // v2.0.0 拒绝已移除的旧字段（deny_unknown_fields -> 422，严禁静默忽略返回 200）
+    let req_legacy_ws_cfg = Request::builder()
+        .uri("/api/v1/workspace/config")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "workspace_name": "Legacy" }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_legacy_ws_cfg).await.unwrap().status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let req_legacy_patch_ver = Request::builder()
+        .uri("/api/v1/versions/v1")
+        .method("PATCH")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "name": "legacy_dir" }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_legacy_patch_ver).await.unwrap().status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let req_legacy_merge = Request::builder()
+        .uri("/api/v1/versions/merge")
+        .method("POST")
+        .header("Authorization", &auth_header)
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "dir": "legacy_merge",
+                "branch": "main",
+                "parents": ["v1", "v2"],
+                "seed_parent": "v2",
+                "title": "LegacyMerge"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_legacy_merge).await.unwrap().status(), StatusCode::UNPROCESSABLE_ENTITY);
+
     let req_keep_md = Request::builder()
         .uri("/api/v1/workspace/config")
         .method("PATCH")
         .header("Authorization", &auth_header)
         .header("Content-Type", "application/json")
-        .body(Body::from(json!({ "workspace_name": "RenamedWS" }).to_string()))
+        .body(Body::from(json!({ "name": "RenamedWS" }).to_string()))
         .unwrap();
     assert_eq!(app.clone().oneshot(req_keep_md).await.unwrap().status(), StatusCode::OK);
     let req_get_after_keep = Request::builder()

@@ -17,7 +17,7 @@ describe('UI: VersionDetailSidebar Actions & Tags & Metadata', () => {
   const mockVersion = {
     id: 'v2',
     meta: {
-      name: 'rsi_adaptive',
+      dir: 'rsi_adaptive',
       title: 'RSI 自适应策略',
       summary: '初始描述摘要',
       branch: 'feature/rsi',
@@ -82,8 +82,68 @@ describe('UI: VersionDetailSidebar Actions & Tags & Metadata', () => {
 
     await waitFor(() => {
       expect(api.updateVersionMeta).toHaveBeenCalledWith('v2', {
-        name: 'rsi_adaptive',
         title: 'RSI 更新后标题',
+        summary: '初始描述摘要',
+      });
+    });
+  });
+
+  it('allows editing title/summary when unchanged dir equals reserved logical id v1', async () => {
+    const v1Fallback = {
+      ...mockVersion,
+      id: 'v1',
+      meta: { ...mockVersion.meta, dir: 'v1' },
+    };
+    useWorkspaceStore.setState({ selectedVersion: v1Fallback as any, selectedVersionId: 'v1' });
+    vi.mocked(api.updateVersionMeta).mockResolvedValue(v1Fallback as any);
+    render(<VersionDetailSidebar />);
+
+    fireEvent.click(screen.getByText('编辑'));
+    fireEvent.change(screen.getByDisplayValue('RSI 自适应策略'), {
+      target: { value: '保留目录名仅改标题' },
+    });
+    fireEvent.click(screen.getByText('保存'));
+
+    await waitFor(() => {
+      expect(api.updateVersionMeta).toHaveBeenCalledWith('v1', {
+        title: '保留目录名仅改标题',
+        summary: '初始描述摘要',
+      });
+    });
+  });
+
+  it('allows changing version branch via dropdown when branch changes', async () => {
+    useWorkspaceStore.setState({
+      overview: {
+        active: true,
+        workspace_path: 'D:/Quant',
+        workspace: {
+          name: 'demo',
+          active_version: 'v2',
+          active_branch: 'feature/rsi',
+          next_version_id: 3,
+          branches: { main: 'v1', 'feature/rsi': 'v2' },
+          tags: {},
+          versions: {},
+        },
+        dag: null,
+        recent_workspaces: [],
+      },
+    });
+    vi.mocked(api.updateVersionMeta).mockResolvedValue({
+      ...mockVersion,
+      meta: { ...mockVersion.meta, branch: 'main' },
+    } as any);
+    render(<VersionDetailSidebar />);
+
+    fireEvent.click(screen.getByText('编辑'));
+    fireEvent.change(screen.getByLabelText('所属分支'), { target: { value: 'main' } });
+    fireEvent.click(screen.getByText('保存'));
+
+    await waitFor(() => {
+      expect(api.updateVersionMeta).toHaveBeenCalledWith('v2', {
+        branch: 'main',
+        title: 'RSI 自适应策略',
         summary: '初始描述摘要',
       });
     });

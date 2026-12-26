@@ -11,10 +11,10 @@ use crate::core::trash_manager::TrashManager;
 use crate::errors::VcsError;
 use crate::models::{VersionDetail, VersionMeta, WorkspaceIndex};
 
-/// 创建新策略版本的参数
+/// 创建新版本的参数
 #[derive(Debug, Clone)]
 pub struct CreateVersionArgs {
-    pub name: String,
+    pub dir: String,
     pub title: String,
     pub summary: String,
     pub parent: Option<String>,
@@ -26,34 +26,46 @@ pub struct CreateVersionArgs {
 /// 合并多父分支版本的参数
 #[derive(Debug, Clone)]
 pub struct MergeVersionsArgs {
-    pub name: String,
+    pub dir: String,
     pub title: String,
     pub summary: String,
     pub parents: Vec<String>,
     pub branch: String,
-    pub seed_parent: Option<String>,
+    pub base_parent: Option<String>,
     pub expect_head: Option<String>,
 }
 
-/// 更新策略版本元数据的参数
+/// 更新版本元数据或重命名目录的参数
 #[derive(Debug, Clone)]
 pub struct UpdateVersionArgs {
-    pub name: Option<String>,
+    pub dir: Option<String>,
+    pub branch: Option<String>,
     pub title: Option<String>,
     pub summary: Option<String>,
 }
 
-/// 策略版本生命周期核心服务（单一内核）
+/// create_version_locked 内部父节点解析策略（单点消除 bool 组合歧义）
+#[derive(Debug, Clone, Copy)]
+enum ParentMode {
+    /// REST API：省略 parent 即根节点；is_empty 与 parent 正交
+    ExplicitOrRoot,
+    /// CLI fork：省略 parent 默认取 HEAD；无父节点时显式报错（禁止隐式建空目录）
+    ForkFromActive,
+    /// CLI new：始终建空目录；is_root 时置 []，否则省略 parent 默认取 HEAD
+    NewEmpty { is_root: bool },
+}
+
+/// 版本生命周期核心服务（单一内核）
 pub struct VersionService;
 
 impl VersionService {
-    /// DRY 内部核心：校验名称与分支、创建/克隆目录、原子更新索引并失败回滚
+    /// DRY 内部核心：校验目录名与分支、创建/克隆目录、原子更新索引并失败回滚
     #[allow(clippy::too_many_arguments)]
     fn commit_new_version(
         ws_path: &Path,
         index_manager: &IndexManager,
         index: &mut WorkspaceIndex,
-        raw_name: &str,
+        raw_dir: &str,
         raw_title: &str,
         summary: String,
         raw_branch: &str,
@@ -61,12 +73,12 @@ impl VersionService {
         clone_source_dir: Option<&Path>,
     ) -> Result<VersionDetail, VcsError> {
         let next_id = index_manager.allocate_next_version_id(ws_path, index);
-        let trimmed_name = raw_name.trim();
-        let final_name = if trimmed_name.is_empty() {
+        let trimmed_dir = raw_dir.trim();
+        let final_dir = if trimmed_dir.is_empty() {
             file_ops::generate_unique_version_name(ws_path, index)?
         } else {
-            file_ops::validate_version_name(trimmed_name)?;
-            trimmed_name.to_string()
+            file_ops::validate_version_dir(trimmed_dir)?;
+            trimmed_dir.to_string()
         };
 
         let target_branch = if raw_branch.trim().is_empty() {
@@ -77,12 +89,12 @@ impl VersionService {
         BranchService::validate_branch_name(&target_branch)?;
         Self::verify_branch_head(index, &target_branch, &parents)?;
 
-        IndexManager::ensure_version_name_unique(index, &final_name, None)?;
-        let target_dir = file_ops::resolve_safe_child(ws_path, &final_name)?;
+        IndexManager::ensure_version_name_unique(index, &final_dir, None)?;
+        let target_dir = file_ops::resolve_safe_child(ws_path, &final_dir)?;
         if target_dir.exists() {
             return Err(VcsError::VersionAlreadyExists(format!(
-                "目录 '{}' 已存在，请指定不同的版本名称",
-                final_name
+                "目录 '{}' 已存在，请指定不同的目录名",
+                final_dir
             )));
         }
 
@@ -100,7 +112,7 @@ impl VersionService {
         }
 
         let meta = VersionMeta {
-            name: final_name,
+            dir: final_dir,
             parents,
             branch: target_branch.clone(),
             title: final_title,
@@ -109,7 +121,9 @@ impl VersionService {
         };
 
         index.versions.insert(new_ver_id.clone(), meta);
-        index.branches.insert(target_branch.clone(), new_ver_id.clone());
+        index
+            .branches
+            .insert(target_branch.clone(), Some(new_ver_id.clone()));
         index.active_branch = target_branch;
         index.active_version = Some(new_ver_id.clone());
 
@@ -160,10 +174,10 @@ impl VersionService {
         target_branch: &str,
         parents: &[String],
     ) -> Result<(), VcsError> {
-        if let Some(branch_head) = index.branches.get(target_branch) {
-            if !branch_head.is_empty() && !Self::is_branch_head_reachable(index, branch_head, parents) {
+        if let Some(Some(branch_head)) = index.branches.get(target_branch) {
+            if !Self::is_branch_head_reachable(index, branch_head, parents) {
                 return Err(VcsError::InvalidOperation(format!(
-                    "父版本未包含分支 '{}' 的最新节点 ('{}')，直接提交会回拨分支指针；请指定新分支 (-b/--branch) 或切回 '{}'",
+                    "父版本未包含分支 '{}' 的最新节点 ('{}')，直接创建会回拨分支指针；请指定新分支 (-b/--branch) 或切回 '{}'",
                     target_branch, branch_head, branch_head
                 )));
             }
@@ -192,28 +206,64 @@ impl VersionService {
         Ok(())
     }
 
-    /// 锁内执行版本创建的核心实现（default_to_active_parent 为 true 时，parent 为 None 则取当前 active_version）
+    /// 锁内执行版本创建的核心实现（CLI fork / CLI new / REST create 共享单一内核）
     fn create_version_locked(
         ws_path: &Path,
         index_manager: &IndexManager,
         args: CreateVersionArgs,
-        default_to_active_parent: bool,
+        parent_mode: ParentMode,
     ) -> Result<VersionDetail, VcsError> {
         let mut index = index_manager.read_index(ws_path)?;
         Self::verify_expect_head(&index, args.expect_head.as_deref())?;
 
-        let parents = match &args.parent {
-            Some(p_ref) if !p_ref.trim().is_empty() => {
-                let resolved = IndexManager::resolve_ref(&index, p_ref)?;
-                vec![resolved]
+        let (parents, force_empty) = match parent_mode {
+            ParentMode::ExplicitOrRoot => {
+                let p = match &args.parent {
+                    Some(p_ref) if !p_ref.trim().is_empty() => {
+                        vec![IndexManager::resolve_ref(&index, p_ref)?]
+                    }
+                    _ => Vec::new(),
+                };
+                (p, args.is_empty)
             }
-            _ if default_to_active_parent && !args.is_empty => {
-                index.active_version.clone().into_iter().collect()
+            ParentMode::ForkFromActive => {
+                let p = match &args.parent {
+                    Some(p_ref) if !p_ref.trim().is_empty() => {
+                        vec![IndexManager::resolve_ref(&index, p_ref)?]
+                    }
+                    _ => index.active_version.clone().into_iter().collect(),
+                };
+                if p.is_empty() {
+                    let msg = if index.versions.is_empty() {
+                        "当前工作区为空，无法克隆派生；请先使用 'cqvcs new' 创建初始版本"
+                    } else {
+                        "当前分支无活跃版本，无法默认克隆；请指定 --from <REF> 或先使用 'cqvcs new'"
+                    };
+                    return Err(VcsError::InvalidOperation(msg.to_string()));
+                }
+                (p, false)
             }
-            _ => Vec::new(),
+            ParentMode::NewEmpty { is_root } => {
+                if is_root && args.parent.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                    return Err(VcsError::InvalidOperation(
+                        "--root 与 --from 互斥，不能同时指定".to_string(),
+                    ));
+                }
+                let p = if is_root {
+                    Vec::new()
+                } else {
+                    match &args.parent {
+                        Some(p_ref) if !p_ref.trim().is_empty() => {
+                            vec![IndexManager::resolve_ref(&index, p_ref)?]
+                        }
+                        _ => index.active_version.clone().into_iter().collect(),
+                    }
+                };
+                (p, true)
+            }
         };
 
-        let clone_src = if args.is_empty || parents.is_empty() {
+        let clone_src = if force_empty || parents.is_empty() {
             None
         } else {
             let parent_meta = index
@@ -234,7 +284,7 @@ impl VersionService {
             ws_path,
             index_manager,
             &mut index,
-            &args.name,
+            &args.dir,
             &args.title,
             args.summary,
             &args.branch,
@@ -243,25 +293,42 @@ impl VersionService {
         )
     }
 
-    /// 提交创建新版本（支持基于当前 HEAD 派生、指定历史版本派生或创建空目录版本）
+    /// REST 通用创建入口（parent 与 is_empty 正交；省略 parent 创建根节点）
     pub fn create_version(
         ws_path: &Path,
         index_manager: &IndexManager,
         args: CreateVersionArgs,
     ) -> Result<VersionDetail, VcsError> {
         index_manager.with_workspace_lock(ws_path, || {
-            Self::create_version_locked(ws_path, index_manager, args, false)
+            Self::create_version_locked(ws_path, index_manager, args, ParentMode::ExplicitOrRoot)
         })
     }
 
-    /// CLI 专用提交入口：锁内自动回退使用 active_version 作为父版本（消除锁外 TOCTOU）
-    pub fn create_version_from_active(
+    /// CLI fork 入口：始终克隆父目录（省略 parent 默认取 HEAD；工作区为空时显式报错）
+    pub fn fork_version(
         ws_path: &Path,
         index_manager: &IndexManager,
         args: CreateVersionArgs,
     ) -> Result<VersionDetail, VcsError> {
         index_manager.with_workspace_lock(ws_path, || {
-            Self::create_version_locked(ws_path, index_manager, args, true)
+            Self::create_version_locked(ws_path, index_manager, args, ParentMode::ForkFromActive)
+        })
+    }
+
+    /// CLI new 入口：始终创建空目录（is_root 为 true 时断开血统 parents: []，否则继承 HEAD 或 parent）
+    pub fn create_empty_version(
+        ws_path: &Path,
+        index_manager: &IndexManager,
+        args: CreateVersionArgs,
+        is_root: bool,
+    ) -> Result<VersionDetail, VcsError> {
+        index_manager.with_workspace_lock(ws_path, || {
+            Self::create_version_locked(
+                ws_path,
+                index_manager,
+                args,
+                ParentMode::NewEmpty { is_root },
+            )
         })
     }
 
@@ -297,25 +364,25 @@ impl VersionService {
                 ));
             }
 
-            let seed_id = match args.seed_parent.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                Some(raw_seed) => IndexManager::resolve_ref(&index, raw_seed)?,
+            let base_id = match args.base_parent.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(raw_base) => IndexManager::resolve_ref(&index, raw_base)?,
                 None => deduped_parents[0].clone(),
             };
-            if !deduped_parents.contains(&seed_id) {
+            if !deduped_parents.contains(&base_id) {
                 return Err(VcsError::InvalidOperation(format!(
-                    "seed 版本 '{}' 必须属于合并父版本 {:?} 之一",
-                    seed_id, deduped_parents
+                    "base 版本 '{}' 必须属于合并父版本 {:?} 之一",
+                    base_id, deduped_parents
                 )));
             }
-            let seed_meta = index
+            let base_meta = index
                 .versions
-                .get(&seed_id)
-                .ok_or_else(|| VcsError::VersionNotFound(seed_id.clone()))?;
-            let seed_dir = IndexManager::resolve_version_dir(ws_path, &seed_id, seed_meta)?;
-            if !seed_dir.is_dir() {
+                .get(&base_id)
+                .ok_or_else(|| VcsError::VersionNotFound(base_id.clone()))?;
+            let base_dir = IndexManager::resolve_version_dir(ws_path, &base_id, base_meta)?;
+            if !base_dir.is_dir() {
                 return Err(VcsError::VersionNotFound(format!(
-                    "seed 版本 '{}' 物理目录不存在: {:?}",
-                    seed_id, seed_dir
+                    "base 版本 '{}' 物理目录不存在: {:?}",
+                    base_id, base_dir
                 )));
             }
 
@@ -323,12 +390,12 @@ impl VersionService {
                 ws_path,
                 index_manager,
                 &mut index,
-                &args.name,
+                &args.dir,
                 &args.title,
                 args.summary,
                 &args.branch,
                 deduped_parents,
-                Some(&seed_dir),
+                Some(&base_dir),
             )
         })
     }
@@ -352,7 +419,7 @@ impl VersionService {
         if !is_case_only {
             return fs::rename(from, to).map_err(|e| {
                 VcsError::InvalidOperation(format!(
-                    "策略目录重命名失败 ({:?} -> {:?})，目录或内部文件可能正被占用: {}",
+                    "版本目录重命名失败 ({:?} -> {:?})，目录或内部文件可能正被占用: {}",
                     from, to, e
                 ))
             });
@@ -377,7 +444,7 @@ impl VersionService {
                 }
                 Err(e) => {
                     return Err(VcsError::InvalidOperation(format!(
-                        "策略目录重命名失败 ({:?} -> {:?})，目录或内部文件可能正被占用: {}",
+                        "版本目录重命名失败 ({:?} -> {:?})，目录或内部文件可能正被占用: {}",
                         from, to, e
                     )));
                 }
@@ -385,7 +452,7 @@ impl VersionService {
         }
         let temp_dir = temp_dir.ok_or_else(|| {
             VcsError::InvalidOperation(format!(
-                "策略目录重命名失败 ({:?} -> {:?})，无法分配空闲临时路径: {}",
+                "版本目录重命名失败 ({:?} -> {:?})，无法分配空闲临时路径: {}",
                 from,
                 to,
                 last_err
@@ -396,7 +463,7 @@ impl VersionService {
         if let Err(e) = fs::rename(&temp_dir, to) {
             return match fs::rename(&temp_dir, from) {
                 Ok(()) => Err(VcsError::InvalidOperation(format!(
-                    "策略目录重命名失败: {}",
+                    "版本目录重命名失败: {}",
                     e
                 ))),
                 Err(rb_err) => {
@@ -405,7 +472,7 @@ impl VersionService {
                         temp_dir, from, rb_err
                     );
                     Err(VcsError::IoError(format!(
-                        "策略目录重命名失败 ({}) 且自动恢复失败，当前物理目录位于 {:?}: {}",
+                        "版本目录重命名失败 ({}) 且自动恢复失败，当前物理目录位于 {:?}: {}",
                         e, temp_dir, rb_err
                     )))
                 }
@@ -414,7 +481,7 @@ impl VersionService {
         Ok(())
     }
 
-    /// 更新策略版本元数据（锁内解析引用，含物理目录原子重命名与 Windows 大小写重命名支持）
+    /// 更新版本元数据或原子重命名物理目录（锁内解析引用，支持 Windows 大小写重命名）
     pub fn update_version_meta(
         ws_path: &Path,
         index_manager: &IndexManager,
@@ -425,7 +492,7 @@ impl VersionService {
             let mut index = index_manager.read_index(ws_path)?;
             let version_id = IndexManager::resolve_ref(&index, target_ref)?;
 
-            let (old_name, old_dir) = {
+            let (old_dir_name, old_dir, old_branch) = {
                 let meta = index
                     .versions
                     .get(&version_id)
@@ -433,6 +500,7 @@ impl VersionService {
                 (
                     IndexManager::version_dir_name(&version_id, meta).to_string(),
                     IndexManager::resolve_version_dir(ws_path, &version_id, meta)?,
+                    meta.branch.clone(),
                 )
             };
 
@@ -440,57 +508,107 @@ impl VersionService {
                 return Err(VcsError::VersionLocked(version_id.clone()));
             }
 
+            // 在执行任何磁盘目录重命名前校验目标分支，避免半程失败
+            let updated_branch = if let Some(raw_branch) = args.branch {
+                let new_branch = raw_branch.trim().to_string();
+                BranchService::validate_branch_name(&new_branch)?;
+                if !index.branches.contains_key(&new_branch) {
+                    return Err(VcsError::BranchNotFound(new_branch));
+                }
+                (new_branch != old_branch).then_some(new_branch)
+            } else {
+                None
+            };
+
             // 跟踪物理重命名状态以便写索引失败时逆向回滚
             let mut renamed_from_to: Option<(std::path::PathBuf, std::path::PathBuf)> = None;
-            let mut updated_name: Option<String> = None;
+            let mut updated_dir: Option<String> = None;
 
-            if let Some(new_name_raw) = args.name {
-                let new_name = new_name_raw.trim().to_string();
-                if new_name.is_empty() {
+            if let Some(new_dir_raw) = args.dir {
+                let new_dir_name = new_dir_raw.trim().to_string();
+                if new_dir_name.is_empty() {
                     return Err(VcsError::InvalidOperation(
                         "版本目录名不能为空".to_string(),
                     ));
                 }
-                if new_name == old_name {
-                        updated_name = Some(new_name);
-                    } else {
-                        file_ops::validate_version_name(&new_name)?;
-                        IndexManager::ensure_version_name_unique(
-                            &index,
-                            &new_name,
-                            Some(&version_id),
-                        )?;
-                        let new_dir = file_ops::resolve_safe_child(ws_path, &new_name)?;
-                        // 仅在 Windows 大小写不敏感文件系统下允许纯大小写重命名跳过存在性检查，防止 POSIX 覆盖既有空目录
-                        let is_case_only = cfg!(windows) && old_name.eq_ignore_ascii_case(&new_name);
+                if new_dir_name == old_dir_name {
+                    updated_dir = Some(new_dir_name);
+                } else {
+                    file_ops::validate_version_dir(&new_dir_name)?;
+                    IndexManager::ensure_version_name_unique(
+                        &index,
+                        &new_dir_name,
+                        Some(&version_id),
+                    )?;
+                    let new_dir = file_ops::resolve_safe_child(ws_path, &new_dir_name)?;
+                    // 仅在 Windows 大小写不敏感文件系统下允许纯大小写重命名跳过存在性检查，防止 POSIX 覆盖既有空目录
+                    let is_case_only =
+                        cfg!(windows) && old_dir_name.eq_ignore_ascii_case(&new_dir_name);
 
-                        if !is_case_only && new_dir.exists() {
-                            return Err(VcsError::VersionAlreadyExists(format!(
-                                "工作区中已存在同名目录 '{}'，无法重命名",
-                                new_name
-                            )));
-                        }
-
-                        if old_dir.is_dir() {
-                            Self::rename_dir_case_safe(ws_path, &old_dir, &new_dir, "rename")?;
-                            renamed_from_to = Some((old_dir, new_dir));
-                        }
-                        updated_name = Some(new_name);
+                    if !is_case_only && new_dir.exists() {
+                        return Err(VcsError::VersionAlreadyExists(format!(
+                            "工作区中已存在同名目录 '{}'，无法重命名",
+                            new_dir_name
+                        )));
                     }
+
+                    if old_dir.is_dir() {
+                        Self::rename_dir_case_safe(ws_path, &old_dir, &new_dir, "rename")?;
+                        renamed_from_to = Some((old_dir, new_dir));
+                    }
+                    updated_dir = Some(new_dir_name);
                 }
+            }
 
             let meta = index
                 .versions
                 .get_mut(&version_id)
                 .ok_or_else(|| VcsError::VersionNotFound(version_id.clone()))?;
-            if let Some(n) = updated_name {
-                meta.name = n;
+            if let Some(d) = updated_dir {
+                meta.dir = d;
+            }
+            if let Some(ref b) = updated_branch {
+                meta.branch = b.clone();
             }
             if let Some(t) = args.title {
                 meta.title = t;
             }
             if let Some(s) = args.summary {
                 meta.summary = s;
+            }
+
+            if let Some(new_branch) = updated_branch {
+                let ver_num = IndexManager::extract_version_number(&version_id).unwrap_or(0);
+
+                // 旧分支头若指向该版本，回拨至旧分支剩余的最大 v{N}（无剩余则置空保留分支名）
+                if index.branches.get(&old_branch).and_then(|v| v.as_deref())
+                    == Some(version_id.as_str())
+                {
+                    let fallback = index
+                        .versions
+                        .iter()
+                        .filter(|(_, m)| m.branch == old_branch)
+                        .max_by_key(|(id, _)| IndexManager::extract_version_number(id).unwrap_or(0))
+                        .map(|(id, _)| id.clone());
+                    index.branches.insert(old_branch, fallback);
+                }
+
+                // 目标分支为空或头指针编号更小时推进，并在移动当前活跃版本时对齐 active_branch
+                let should_advance =
+                    match index.branches.get(&new_branch).and_then(|v| v.as_deref()) {
+                        None => true,
+                        Some(head_id) => {
+                            IndexManager::extract_version_number(head_id).unwrap_or(0) < ver_num
+                        }
+                    };
+                if should_advance {
+                    index
+                        .branches
+                        .insert(new_branch.clone(), Some(version_id.clone()));
+                }
+                if index.active_version.as_deref() == Some(version_id.as_str()) {
+                    index.active_branch = new_branch;
+                }
             }
 
             if let Err(e) = index_manager.write_index_atomic(ws_path, &index) {
@@ -532,7 +650,7 @@ impl VersionService {
             let strategy_dir = IndexManager::resolve_version_dir(ws_path, &version_id, &meta)?;
             if lock_manager::is_locked(&strategy_dir) {
                 return Err(VcsError::VersionLocked(format!(
-                    "策略版本 '{}' 已被物理锁定，严禁删除。请先解锁再执行删除",
+                    "版本 '{}' 已被锁定（软锁），严禁删除。请先解锁再执行删除",
                     version_id
                 )));
             }

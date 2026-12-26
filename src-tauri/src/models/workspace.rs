@@ -29,7 +29,7 @@ pub struct MetricDisplayConfig {
 /// 根目录全局索引 cqvcs.yaml 的完整强类型契约 (SSOT)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WorkspaceIndex {
-    pub workspace_name: String,
+    pub name: String,
     #[serde(default)]
     pub active_version: Option<String>,
     #[serde(default = "default_branch")]
@@ -39,7 +39,7 @@ pub struct WorkspaceIndex {
     #[serde(default)]
     pub metric_display: Option<MetricDisplayConfig>,
     #[serde(default)]
-    pub branches: IndexMap<String, String>, // branch_name -> version_id (严格保持分支创建先后时序)
+    pub branches: IndexMap<String, Option<String>>, // branch_name -> version_id (空分支为 null；严格保持分支创建先后时序)
     #[serde(default)]
     pub tags: IndexMap<String, String>, // tag_name -> version_id (严格保持标签打标先后时序)
     #[serde(default, serialize_with = "serialize_sorted_versions")]

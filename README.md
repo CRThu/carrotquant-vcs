@@ -64,12 +64,12 @@ cqvcs server --token <TOKEN>
 cqvcs server --insecure
 # 浏览器打开 http://127.0.0.1:28888/（启用 Token 时访问 http://127.0.0.1:28888/?token=<TOKEN>）
 
-# 3. CLI 快速工作流（先 commit 派生新目录，再编辑新目录）
+# 3. CLI 快速工作流（先 new/fork 建目录，再编辑新目录）
 cqvcs init ./my_ws -n my_ws
 cd my_ws
-cqvcs commit -m "baseline" -n sma_baseline --empty
-cqvcs checkout -b exp/rsi
-cqvcs commit -m "add rsi filter" -n rsi_filter
+cqvcs new -m "baseline" -d sma_baseline
+cqvcs switch -b exp/rsi
+cqvcs fork -m "add rsi filter" -d rsi_filter
 cqvcs diff v1 v2 --stat
 cqvcs lock v2
 ```

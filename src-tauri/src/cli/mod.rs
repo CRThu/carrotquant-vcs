@@ -147,7 +147,7 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             )?;
             println!(
                 "已初始化工作区 [{}] ({}), 活跃分支: {}",
-                index.workspace_name,
+                index.name,
                 normalize_abs_path(&target_path),
                 index.active_branch
             );
@@ -164,7 +164,7 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                 None => None,
             };
 
-            println!("工作区:   {}", index.workspace_name);
+            println!("工作区:   {}", index.name);
             println!("路径:     {}", normalize_abs_path(&ws_path));
             println!("当前分支: {}", paint(&index.active_branch, "1;32"));
             match (&index.active_version, &active_detail) {
@@ -173,7 +173,7 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                     println!(
                         "当前版本: {} ({}) - {}{}",
                         paint(&detail.id, "1;36"),
-                        detail.meta.name,
+                        detail.meta.dir,
                         detail.meta.title,
                         lock_badge
                     );
@@ -187,7 +187,7 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                 let items: Vec<String> = index
                     .branches
                     .iter()
-                    .map(|(b, v)| format!("{}->{}", b, v))
+                    .map(|(b, v)| format!("{}->{}", b, v.as_deref().unwrap_or("(空)")))
                     .collect();
                 println!("分支:     {}", items.join(", "));
             }
@@ -209,10 +209,10 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             let detail = index_mgr.get_version_detail(&ws_path, &index, &target_id)?;
             let abs_path = version_abs_path(&ws_path, &detail);
 
-            let lock_badge = if detail.is_locked { " [已物理锁定]" } else { "" };
+            let lock_badge = if detail.is_locked { " [已锁定]" } else { "" };
             let active_badge = if detail.is_active { " [当前活跃 HEAD]" } else { "" };
             println!("版本标识: {}{}{}", paint(&detail.id, "1;36"), active_badge, lock_badge);
-            println!("物理目录: {} ({})", detail.meta.name, abs_path);
+            println!("物理目录: {} ({})", detail.meta.dir, abs_path);
             println!("所属分支: {}", detail.meta.branch);
             println!("版本标题: {}", detail.meta.title);
             println!("创建时间: {}", detail.meta.created_at);
@@ -236,64 +236,105 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             Ok(ExitCode::SUCCESS)
         }
 
-        Commands::Commit {
+        Commands::Fork {
             message,
             message_file,
-            name,
+            dir,
             title,
             from,
             branch,
-            empty,
             expect_head,
         } => {
             let ws_path = open_ws(cli)?;
             let final_msg = read_message_input(message.as_deref(), message_file.as_deref(), true)?
                 .unwrap_or_default();
-            let detail = VersionService::create_version_from_active(
+            let detail = VersionService::fork_version(
                 &ws_path,
                 &index_mgr,
                 CreateVersionArgs {
-                    name: name.clone().unwrap_or_default(),
+                    dir: dir.clone().unwrap_or_default(),
                     title: title
                         .clone()
                         .unwrap_or_else(|| default_title_from_message(&final_msg)),
                     summary: final_msg,
                     parent: from.clone(),
                     branch: branch.clone().unwrap_or_default(),
-                    is_empty: *empty,
+                    is_empty: false,
                     expect_head: expect_head.clone(),
                 },
             )?;
             println!(
-                "[{}] 提交成功: {} ({}) - {}\n路径: {}",
+                "[{}] 已克隆派生: {} ({}) - {}\n路径: {}",
                 detail.meta.branch,
                 paint(&detail.id, "1;36"),
-                detail.meta.name,
+                detail.meta.dir,
                 detail.meta.title,
                 version_abs_path(&ws_path, &detail)
             );
             Ok(ExitCode::SUCCESS)
         }
 
-        Commands::Update {
+        Commands::New {
+            message,
+            message_file,
+            dir,
+            title,
+            from,
+            root,
+            branch,
+            expect_head,
+        } => {
+            let ws_path = open_ws(cli)?;
+            let final_msg = read_message_input(message.as_deref(), message_file.as_deref(), true)?
+                .unwrap_or_default();
+            let detail = VersionService::create_empty_version(
+                &ws_path,
+                &index_mgr,
+                CreateVersionArgs {
+                    dir: dir.clone().unwrap_or_default(),
+                    title: title
+                        .clone()
+                        .unwrap_or_else(|| default_title_from_message(&final_msg)),
+                    summary: final_msg,
+                    parent: from.clone(),
+                    branch: branch.clone().unwrap_or_default(),
+                    is_empty: true,
+                    expect_head: expect_head.clone(),
+                },
+                *root,
+            )?;
+            println!(
+                "[{}] 已创建空目录版本: {} ({}) - {}\n路径: {}",
+                detail.meta.branch,
+                paint(&detail.id, "1;36"),
+                detail.meta.dir,
+                detail.meta.title,
+                version_abs_path(&ws_path, &detail)
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Commands::Meta {
             target,
-            name,
+            dir,
+            branch,
             title,
             summary,
             message_file,
         } => {
             let final_summary =
                 read_message_input(summary.as_deref(), message_file.as_deref(), false)?;
-            if let Some(n) = name.as_deref() {
-                if n.trim().is_empty() {
+            if let Some(d) = dir.as_deref() {
+                if d.trim().is_empty() {
                     return Err(VcsError::InvalidOperation(
-                        "版本目录名 (--name) 不能为空".to_string(),
+                        "目录名 (--dir) 不能为空".to_string(),
                     ));
                 }
             }
-            if name.is_none() && title.is_none() && final_summary.is_none() {
+            if dir.is_none() && branch.is_none() && title.is_none() && final_summary.is_none() {
                 return Err(VcsError::InvalidOperation(
-                    "请至少指定一项更新字段: --name / --title / --summary / -F".to_string(),
+                    "请至少指定一项更新字段: --dir / --branch / --title / --summary (-m) / -F"
+                        .to_string(),
                 ));
             }
             let ws_path = open_ws(cli)?;
@@ -303,15 +344,17 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                 &index_mgr,
                 target,
                 UpdateVersionArgs {
-                    name: name.clone(),
+                    dir: dir.clone(),
+                    branch: branch.clone(),
                     title: title.clone(),
                     summary: final_summary,
                 },
             )?;
             println!(
-                "已更新版本 {} ({}) - {}\n路径: {}",
+                "已更新版本 {} ({}) [{}] - {}\n路径: {}",
                 paint(&detail.id, "1;36"),
-                detail.meta.name,
+                detail.meta.dir,
+                detail.meta.branch,
                 detail.meta.title,
                 version_abs_path(&ws_path, &detail)
             );
@@ -337,12 +380,12 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                     }
                     println!("回收站 (.trash/):");
                     for item in &items {
-                        let name = item
+                        let dir = item
                             .original_meta
                             .as_ref()
-                            .map(|m| m.name.as_str())
+                            .map(|m| m.dir.as_str())
                             .unwrap_or("-");
-                        println!("  {} ({}) - 删除于 {}", item.version_id, name, item.deleted_at);
+                        println!("  {} ({}) - 删除于 {}", item.version_id, dir, item.deleted_at);
                     }
                 }
                 TrashCommands::Restore { version_id } => {
@@ -351,7 +394,7 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                     println!(
                         "已从回收站还原版本 {} ({})\n路径: {}",
                         version_id,
-                        meta.name,
+                        meta.dir,
                         normalize_abs_path(&ws_path.join(dir_name))
                     );
                 }
@@ -369,13 +412,13 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             Ok(ExitCode::SUCCESS)
         }
 
-        Commands::Checkout {
+        Commands::Switch {
             target,
             create_branch,
         } => {
             let ws_path = open_ws(cli)?;
             let (act_br, act_ver) = if let Some(new_br) = create_branch {
-                BranchService::checkout_new_branch(
+                BranchService::switch_new_branch(
                     &ws_path,
                     &index_mgr,
                     new_br,
@@ -384,13 +427,13 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             } else {
                 let tgt = target.as_deref().ok_or_else(|| {
                     VcsError::InvalidOperation(
-                        "请指定要检出的分支名或版本号 (或使用 -b 创建分支)".to_string(),
+                        "请指定要切换的分支名或版本引用 (或使用 -b 创建新分支)".to_string(),
                     )
                 })?;
-                BranchService::checkout(&ws_path, &index_mgr, tgt)?
+                BranchService::switch(&ws_path, &index_mgr, tgt)?
             };
             println!(
-                "已检出至分支 '{}' (当前版本: {})",
+                "已切换至分支 '{}' (当前版本: {})",
                 paint(&act_br, "1;32"),
                 act_ver.as_deref().unwrap_or("(无)")
             );
@@ -425,10 +468,11 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
 
             let index = index_mgr.read_index(&ws_path)?;
             for (b_name, b_ver) in &index.branches {
+                let target_str = b_ver.as_deref().unwrap_or("(空)");
                 if *b_name == index.active_branch {
-                    println!("* {} -> {}", paint(b_name, "1;32"), b_ver);
+                    println!("* {} -> {}", paint(b_name, "1;32"), target_str);
                 } else {
-                    println!("  {} -> {}", b_name, b_ver);
+                    println!("  {} -> {}", b_name, target_str);
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -438,8 +482,8 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             target,
             message,
             message_file,
-            name,
-            seed,
+            dir,
+            base,
             branch,
             expect_head,
         } => {
@@ -451,19 +495,19 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                 &ws_path,
                 &index_mgr,
                 MergeVersionsArgs {
-                    name: name.clone().unwrap_or_default(),
+                    dir: dir.clone().unwrap_or_default(),
                     title: default_title_from_message(&final_msg),
                     summary: final_msg,
                     parents: vec!["HEAD".to_string(), target.clone()],
                     branch: branch.clone().unwrap_or_default(),
-                    seed_parent: seed.clone(),
+                    base_parent: base.clone(),
                     expect_head: expect_head.clone(),
                 },
             )?;
             println!(
                 "合并完成: {} ({}) - {}\n路径: {}",
                 paint(&detail.id, "1;36"),
-                detail.meta.name,
+                detail.meta.dir,
                 detail.meta.title,
                 version_abs_path(&ws_path, &detail)
             );
@@ -583,7 +627,7 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                         act_str,
                         v.meta.branch,
                         v.meta.title,
-                        v.meta.name,
+                        v.meta.dir,
                         lock_str
                     );
                 } else {
@@ -592,7 +636,7 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                         paint(&node.id, "1;36"),
                         act_str,
                         v.meta.branch,
-                        v.meta.name,
+                        v.meta.dir,
                         lock_str
                     );
                     println!("路径: {}", version_abs_path(&ws_path, v));
@@ -643,14 +687,14 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
         Commands::Lock { target_version } => {
             let ws_path = open_ws(cli)?;
             let v_id = run_lock_action(&ws_path, &index_mgr, target_version.as_deref(), true)?;
-            println!("已锁定版本 {} (创建物理 .lock 保护)", v_id);
+            println!("已锁定版本 {} (写入 .lock 软锁)", v_id);
             Ok(ExitCode::SUCCESS)
         }
 
         Commands::Unlock { target_version } => {
             let ws_path = open_ws(cli)?;
             let v_id = run_lock_action(&ws_path, &index_mgr, target_version.as_deref(), false)?;
-            println!("已解除版本 {} 的物理锁定", v_id);
+            println!("已解除版本 {} 的锁定", v_id);
             Ok(ExitCode::SUCCESS)
         }
 

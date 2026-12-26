@@ -40,6 +40,7 @@ export const VersionDetailSidebar: React.FC = () => {
   const [files, setFiles] = useState<FileNode[]>([]);
   const [isEditingMeta, setIsEditingMeta] = useState(false);
   const [nameInput, setNameInput] = useState('');
+  const [branchInput, setBranchInput] = useState('');
   const [titleInput, setTitleInput] = useState('');
   const [summaryInput, setSummaryInput] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
@@ -60,7 +61,8 @@ export const VersionDetailSidebar: React.FC = () => {
     }
     let cancelled = false;
     setFiles([]);
-    setNameInput(selectedVersion.meta.name || selectedVersion.id);
+    setNameInput(selectedVersion.meta.dir || selectedVersion.id);
+    setBranchInput(selectedVersion.meta.branch);
     setTitleInput(selectedVersion.meta.title);
     setSummaryInput(selectedVersion.meta.summary);
     setIsEditingMeta(false);
@@ -103,10 +105,16 @@ export const VersionDetailSidebar: React.FC = () => {
   const handleSaveMeta = async () => {
     if (isSavingMeta) return;
     setEditError(null);
-    const nameErr = validateVersionName(nameInput, '策略目录名称');
-    if (nameErr) {
-      setEditError(nameErr);
-      return;
+    const currentDir = selectedVersion.meta.dir || selectedVersion.id;
+    const trimmedDir = nameInput.trim();
+    const dirChanged = trimmedDir !== currentDir;
+    const branchChanged = branchInput !== selectedVersion.meta.branch;
+    if (dirChanged) {
+      const nameErr = validateVersionName(trimmedDir, '目录名');
+      if (nameErr) {
+        setEditError(nameErr);
+        return;
+      }
     }
 
     const targetId = selectedVersion.id;
@@ -119,7 +127,8 @@ export const VersionDetailSidebar: React.FC = () => {
     setIsSavingMeta(true);
     try {
       await api.updateVersionMeta(targetId, {
-        name: nameInput.trim(),
+        ...(dirChanged ? { dir: trimmedDir } : {}),
+        ...(branchChanged ? { branch: branchInput } : {}),
         title: titleInput.trim(),
         summary: summaryInput.trim(),
       });
@@ -189,7 +198,7 @@ export const VersionDetailSidebar: React.FC = () => {
     setActionError(null);
     const fullPath = formatVersionPath(
       overview?.workspace_path,
-      selectedVersion.meta.name,
+      selectedVersion.meta.dir,
       selectedVersion.id
     );
     try {
@@ -226,9 +235,9 @@ export const VersionDetailSidebar: React.FC = () => {
       <div className="h-11 px-3 border-b border-line-muted flex items-center justify-between bg-subtle shrink-0">
         <div className="flex items-center space-x-2 truncate">
           <span className="font-mono text-sm font-semibold text-ink tabular-nums">{selectedVersion.id}</span>
-          {selectedVersion.meta?.name && (
-            <span className="font-mono text-xs text-ink-muted truncate max-w-[120px]" title={selectedVersion.meta.name}>
-              {selectedVersion.meta.name}
+          {selectedVersion.meta?.dir && (
+            <span className="font-mono text-xs text-ink-muted truncate max-w-[120px]" title={selectedVersion.meta.dir}>
+              {selectedVersion.meta.dir}
             </span>
           )}
           {selectedVersion.is_active && (
@@ -263,7 +272,8 @@ export const VersionDetailSidebar: React.FC = () => {
               <button
                 onClick={() => {
                   if (selectedVersion.is_locked) return;
-                  setNameInput(selectedVersion.meta.name || selectedVersion.id);
+                  setNameInput(selectedVersion.meta.dir || selectedVersion.id);
+                  setBranchInput(selectedVersion.meta.branch);
                   setTitleInput(selectedVersion.meta.title);
                   setSummaryInput(selectedVersion.meta.summary);
                   setIsEditingMeta(true);
@@ -306,33 +316,53 @@ export const VersionDetailSidebar: React.FC = () => {
           {isEditingMeta ? (
             <div className="space-y-2">
               <div>
-                <label className="text-[10px] text-ink-muted block mb-0.5 font-mono">策略名称</label>
+                <label className="text-[10px] text-ink-muted block mb-0.5 font-mono">目录名</label>
                 <input
                   type="text"
                   value={nameInput}
                   onChange={(e) => setNameInput(e.target.value)}
                   className="w-full bg-canvas border border-line rounded px-2.5 py-1 text-xs text-ink focus:outline-none focus:border-accent font-mono"
-                  placeholder="策略名称"
+                  placeholder="目录名"
                 />
               </div>
               <div>
-                <label className="text-[10px] text-ink-muted block mb-0.5">版本标题</label>
+                <label htmlFor="meta-branch-select" className="text-[10px] text-ink-muted block mb-0.5">所属分支</label>
+                <select
+                  id="meta-branch-select"
+                  value={branchInput}
+                  onChange={(e) => setBranchInput(e.target.value)}
+                  className="w-full bg-canvas border border-line rounded px-2.5 py-1 text-xs text-ink focus:outline-none focus:border-accent font-mono"
+                >
+                  {Array.from(
+                    new Set([
+                      ...Object.keys(overview?.workspace?.branches ?? {}),
+                      selectedVersion.meta.branch,
+                    ])
+                  ).map((br) => (
+                    <option key={br} value={br}>
+                      {br}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-[10px] text-ink-muted block mb-0.5">标题</label>
                 <input
                   type="text"
                   value={titleInput}
                   onChange={(e) => setTitleInput(e.target.value)}
                   className="w-full bg-canvas border border-line rounded px-2.5 py-1 text-xs text-ink focus:outline-none focus:border-accent font-medium"
-                  placeholder="版本标题"
+                  placeholder="标题"
                 />
               </div>
               <div>
-                <label className="text-[10px] text-ink-muted block mb-0.5">演进说明</label>
+                <label className="text-[10px] text-ink-muted block mb-0.5">说明</label>
                 <textarea
                   value={summaryInput}
                   onChange={(e) => setSummaryInput(e.target.value)}
                   rows={4}
                   className="w-full bg-canvas border border-line rounded px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-accent resize-none leading-relaxed font-sans"
-                  placeholder="版本描述..."
+                  placeholder="说明..."
                 />
               </div>
             </div>
@@ -348,8 +378,8 @@ export const VersionDetailSidebar: React.FC = () => {
 
         <div className="bg-canvas p-2.5 rounded-lg border border-line-muted space-y-1.5 font-mono text-[11px] tabular-nums">
           <div className="flex justify-between items-center">
-            <span className="text-ink-muted flex-shrink-0 mr-2">策略目录</span>
-            <span className="text-ink font-semibold truncate text-right">{selectedVersion.meta.name || selectedVersion.id}</span>
+            <span className="text-ink-muted flex-shrink-0 mr-2">目录</span>
+            <span className="text-ink font-semibold truncate text-right">{selectedVersion.meta.dir || selectedVersion.id}</span>
           </div>
           <div className="flex justify-between items-center">
             <span className="text-ink-muted flex-shrink-0 mr-2">所属分支</span>

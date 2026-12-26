@@ -6,12 +6,12 @@ describe('API Client Error Extraction', () => {
     const err = {
       response: {
         data: {
-          error: '策略版本已被物理锁定',
+          error: '版本已被锁定（软锁）',
           code: 'VERSION_LOCKED',
         },
       },
     };
-    expect(extractErrorMessage(err)).toBe('策略版本已被物理锁定');
+    expect(extractErrorMessage(err)).toBe('版本已被锁定（软锁）');
   });
 
   it('should fallback to err.message if no response.data.error', () => {

@@ -25,7 +25,7 @@ fn test_dag_topological_sort_and_edges() {
     index.versions.insert(
         "v1".to_string(),
         VersionMeta {
-            name: "sma_base".to_string(),
+            dir: "sma_base".to_string(),
             parents: vec![],
             branch: "main".to_string(),
             title: "基础版本".to_string(),
@@ -36,7 +36,7 @@ fn test_dag_topological_sort_and_edges() {
     index.versions.insert(
         "v2".to_string(),
         VersionMeta {
-            name: "rsi_filter".to_string(),
+            dir: "rsi_filter".to_string(),
             parents: vec!["v1".to_string()],
             branch: "feature/rsi".to_string(),
             title: "RSI 过滤".to_string(),
@@ -47,7 +47,7 @@ fn test_dag_topological_sort_and_edges() {
     index.versions.insert(
         "v3".to_string(),
         VersionMeta {
-            name: "atr_stop".to_string(),
+            dir: "atr_stop".to_string(),
             parents: vec!["v1".to_string()],
             branch: "feature/atr".to_string(),
             title: "ATR 止损".to_string(),
@@ -58,7 +58,7 @@ fn test_dag_topological_sort_and_edges() {
     index.versions.insert(
         "v4".to_string(),
         VersionMeta {
-            name: "combo_merge".to_string(),
+            dir: "combo_merge".to_string(),
             parents: vec!["v2".to_string(), "v3".to_string()],
             branch: "main".to_string(),
             title: "双特性合并".to_string(),
@@ -94,7 +94,7 @@ fn test_dag_cycle_detection() {
     versions.insert(
         "v1".to_string(),
         VersionMeta {
-            name: "a".to_string(),
+            dir: "a".to_string(),
             parents: vec!["v3".to_string()],
             branch: "main".to_string(),
             title: "A".to_string(),
@@ -105,7 +105,7 @@ fn test_dag_cycle_detection() {
     versions.insert(
         "v2".to_string(),
         VersionMeta {
-            name: "b".to_string(),
+            dir: "b".to_string(),
             parents: vec!["v1".to_string()],
             branch: "main".to_string(),
             title: "B".to_string(),
@@ -116,7 +116,7 @@ fn test_dag_cycle_detection() {
     versions.insert(
         "v3".to_string(),
         VersionMeta {
-            name: "c".to_string(),
+            dir: "c".to_string(),
             parents: vec!["v2".to_string()],
             branch: "main".to_string(),
             title: "C".to_string(),
@@ -134,18 +134,22 @@ fn test_dag_cycle_detection() {
 #[test]
 fn test_dag_auto_pruning_and_parent_adoption() {
     let mut index = WorkspaceIndex {
-        workspace_name: "Test".to_string(),
+        name: "Test".to_string(),
         active_version: Some("v3".to_string()),
         active_branch: "feature/rsi".to_string(),
         next_version_id: 4,
         metric_display: None,
-        branches: [("main".to_string(), "v1".to_string()), ("feature/rsi".to_string(), "v3".to_string())].into(),
+        branches: [
+            ("main".to_string(), Some("v1".to_string())),
+            ("feature/rsi".to_string(), Some("v3".to_string())),
+        ]
+        .into(),
         tags: [("prod".to_string(), "v3".to_string())].into(),
         versions: [
             (
                 "v1".to_string(),
                 VersionMeta {
-                    name: "base".to_string(),
+                    dir: "base".to_string(),
                     parents: vec![],
                     branch: "main".to_string(),
                     title: "Base".to_string(),
@@ -156,7 +160,7 @@ fn test_dag_auto_pruning_and_parent_adoption() {
             (
                 "v2".to_string(),
                 VersionMeta {
-                    name: "draft".to_string(),
+                    dir: "draft".to_string(),
                     parents: vec!["v1".to_string()],
                     branch: "feature/rsi".to_string(),
                     title: "Draft".to_string(),
@@ -167,7 +171,7 @@ fn test_dag_auto_pruning_and_parent_adoption() {
             (
                 "v3".to_string(),
                 VersionMeta {
-                    name: "fine".to_string(),
+                    dir: "fine".to_string(),
                     parents: vec!["v2".to_string()],
                     branch: "feature/rsi".to_string(),
                     title: "Fine".to_string(),
@@ -182,7 +186,7 @@ fn test_dag_auto_pruning_and_parent_adoption() {
     DagEngine::prune_version(&mut index, "v2");
     assert!(!index.versions.contains_key("v2"));
     assert_eq!(index.versions.get("v3").unwrap().parents, vec!["v1".to_string()]);
-    assert_eq!(index.branches.get("feature/rsi"), Some(&"v3".to_string()));
+    assert_eq!(index.branches.get("feature/rsi").and_then(|v| v.as_deref()), Some("v3"));
 
     // 2. 删除当前激活版本兼分支 Head 节点 v3 -> 验证 active_version 自动回拨至 v1，feature/rsi 分支安全移除，标签 prod 被清洗
     DagEngine::prune_version(&mut index, "v3");
@@ -224,7 +228,7 @@ fn test_sequence_id_allocation() {
     index.versions.insert(
         "v5".to_string(),
         VersionMeta {
-            name: "arbitrary_name".to_string(),
+            dir: "arbitrary_name".to_string(),
             parents: vec![],
             branch: "main".to_string(),
             title: "V5".to_string(),
@@ -259,7 +263,7 @@ fn test_yaml_multiline_chinese_unicode() {
     index.versions.insert(
         "v1".to_string(),
         VersionMeta {
-            name: "alpha".to_string(),
+            dir: "alpha".to_string(),
             parents: vec![],
             branch: "main".to_string(),
             title: "多因子融合基准 🌟".to_string(),
@@ -271,7 +275,7 @@ fn test_yaml_multiline_chinese_unicode() {
     index_mgr.write_index(root, &index).unwrap();
 
     let read_back = index_mgr.read_index(root).unwrap();
-    assert_eq!(read_back.workspace_name, "CTA策略研究库 🚀");
+    assert_eq!(read_back.name, "CTA策略研究库 🚀");
     let ver = read_back.versions.get("v1").unwrap();
     assert_eq!(ver.title, "多因子融合基准 🌟");
     assert_eq!(ver.summary, rich_summary);
@@ -295,7 +299,7 @@ fn test_yaml_natural_numerical_sort_serialization() {
         index.versions.insert(
             id.to_string(),
             VersionMeta {
-                name: name.to_string(),
+                dir: name.to_string(),
                 parents: vec![],
                 branch: "main".to_string(),
                 title: format!("Title {}", id),
@@ -307,12 +311,12 @@ fn test_yaml_natural_numerical_sort_serialization() {
 
     // 按创建先后顺序插入 branches: main -> feature/rsi -> feature/combo
     index.branches.clear();
-    index.branches.insert("main".to_string(), "v1".to_string());
-    index.branches.insert("feature/rsi".to_string(), "v2".to_string());
-    index.branches.insert("feature/combo".to_string(), "v11".to_string());
+    index.branches.insert("main".to_string(), Some("v1".to_string()));
+    index.branches.insert("feature/rsi".to_string(), Some("v2".to_string()));
+    index.branches.insert("feature/combo".to_string(), Some("v11".to_string()));
 
     // 后续推进 main 分支指针至 v6 (值改变，插入顺序绝不改变)
-    index.branches.insert("main".to_string(), "v6".to_string());
+    index.branches.insert("main".to_string(), Some("v6".to_string()));
 
     // 按打标先后顺序插入 tags: candidate -> production_ready -> backtest_best
     index.tags.clear();
@@ -386,7 +390,7 @@ fn test_physical_lock_manager() {
         lock_idx.versions.insert(
             format!("v{}", i),
             VersionMeta {
-                name,
+                dir: name,
                 parents: vec![],
                 branch: "main".to_string(),
                 title: "lock test".to_string(),
@@ -517,7 +521,7 @@ fn test_trash_disaster_recovery() {
     index.versions.insert(
         "v1".to_string(),
         VersionMeta {
-            name: "cta_strat".to_string(),
+            dir: "cta_strat".to_string(),
             parents: vec![],
             branch: "main".to_string(),
             title: "CTA".to_string(),
@@ -541,7 +545,7 @@ fn test_trash_disaster_recovery() {
     // 2. 从回收站还原
     let restored_meta = TrashManager::restore_from_trash(root, "v1", &mut index).unwrap();
     assert_eq!(restored_meta.title, "CTA");
-    assert_eq!(restored_meta.name, "cta_strat");
+    assert_eq!(restored_meta.dir, "cta_strat");
     assert!(v1_dir.is_dir());
     assert!(root.join("cta_strat").join("strategy.py").is_file());
     assert!(!root.join(".trash").join("v1").exists());
@@ -582,7 +586,7 @@ fn test_branch_management_and_tag_operations() {
     index.versions.insert(
         "v1".to_string(),
         VersionMeta {
-            name: "init_strat".to_string(),
+            dir: "init_strat".to_string(),
             parents: vec![],
             branch: "main".to_string(),
             title: "Init".to_string(),
@@ -592,8 +596,8 @@ fn test_branch_management_and_tag_operations() {
     );
 
     // 分支创建与指针指向
-    index.branches.insert("main".to_string(), "v1".to_string());
-    index.branches.insert("feature/test".to_string(), "v1".to_string());
+    index.branches.insert("main".to_string(), Some("v1".to_string()));
+    index.branches.insert("feature/test".to_string(), Some("v1".to_string()));
     assert_eq!(index.branches.len(), 2);
 
     // 标签绑定与移除
@@ -633,7 +637,7 @@ fn test_recent_workspace_add_remove_and_clean() {
     let ws1 = tmp.path().join("ws1");
     let ws2 = tmp.path().join("ws2");
     fs::create_dir_all(&ws1).unwrap();
-    fs::write(ws1.join("cqvcs.yaml"), "workspace_name: ws1").unwrap();
+    fs::write(ws1.join("cqvcs.yaml"), "name: ws1").unwrap();
 
     let ws1_str = ws1.to_string_lossy().replace('\\', "/");
     let ws2_str = ws2.to_string_lossy().replace('\\', "/");
@@ -747,7 +751,7 @@ fn test_reindex_self_healing_with_decoupled_names() {
     assert_eq!(index.versions.len(), 2);
     assert_eq!(index.next_version_id, 3);
 
-    let names: Vec<String> = index.versions.values().map(|m| m.name.clone()).collect();
+    let names: Vec<String> = index.versions.values().map(|m| m.dir.clone()).collect();
     assert!(names.contains(&"manual_alpha".to_string()));
     assert!(names.contains(&"manual_trend".to_string()));
 
@@ -782,15 +786,26 @@ fn test_security_and_validation_regressions() {
     assert_eq!(IndexManager::extract_version_number("alpha"), None);
     assert_eq!(IndexManager::extract_version_number("v"), None);
 
-    // 2. 分支与标签校验
+    // 2. 分支与标签校验（支持中文与层级 '/'，拦截保留引用名 HEAD / v{N}）
     assert!(BranchService::validate_branch_name("exp/vol").is_ok());
+    assert!(BranchService::validate_branch_name("中文分支").is_ok());
+    assert!(BranchService::validate_branch_name("研究/波动率过滤").is_ok());
+    assert!(BranchService::validate_branch_name("exp/v1").is_ok());
     assert!(BranchService::validate_branch_name("/bad").is_err());
     assert!(BranchService::validate_branch_name("bad/").is_err());
     assert!(BranchService::validate_branch_name("bad//name").is_err());
-    assert!(BranchService::validate_branch_name("中文分支").is_err());
+    assert!(BranchService::validate_branch_name("a\\b").is_err());
+    assert!(BranchService::validate_branch_name("a..b").is_err());
+    assert!(BranchService::validate_branch_name("has space").is_err());
+    assert!(BranchService::validate_branch_name("HEAD").is_err());
+    assert!(BranchService::validate_branch_name("v1").is_err());
+    assert!(BranchService::validate_branch_name("V2").is_err());
     assert!(BranchService::validate_tag_name("").is_err());
     assert!(BranchService::validate_tag_name("a/b").is_err());
+    assert!(BranchService::validate_tag_name("HEAD").is_err());
+    assert!(BranchService::validate_tag_name("v1").is_err());
     assert!(BranchService::validate_tag_name("prod-v1").is_ok());
+    assert!(BranchService::validate_tag_name("实盘基准").is_ok());
 
     // 4. 默认 .vcsignore 模板（含 .ipynb_checkpoints）且运行时零隐藏 DEFAULT_IGNORES
     let default_ignore = fs::read_to_string(root.join(".vcsignore")).unwrap();
@@ -813,7 +828,7 @@ fn test_security_and_validation_regressions() {
         root,
         &index_mgr,
         CreateVersionArgs {
-            name: "alpha".to_string(),
+            dir: "alpha".to_string(),
             title: "Alpha".to_string(),
             summary: "".to_string(),
             parent: None,
@@ -831,13 +846,14 @@ fn test_security_and_validation_regressions() {
         &index_mgr,
         &v1.id,
         UpdateVersionArgs {
-            name: Some("Alpha".to_string()),
+            dir: Some("Alpha".to_string()),
+            branch: None,
             title: None,
             summary: None,
         },
     )
     .unwrap();
-    assert_eq!(v1_renamed.meta.name, "Alpha");
+    assert_eq!(v1_renamed.meta.dir, "Alpha");
 
     // 软锁拦截 rename_branch
     lock_manager::lock_version(&root.join("Alpha")).unwrap();
@@ -858,7 +874,7 @@ fn test_security_and_validation_regressions() {
         root,
         &index_mgr,
         CreateVersionArgs {
-            name: "beta".to_string(),
+            dir: "beta".to_string(),
             title: "Beta".to_string(),
             summary: "".to_string(),
             parent: Some("v1".to_string()),
@@ -873,7 +889,7 @@ fn test_security_and_validation_regressions() {
         root,
         &index_mgr,
         CreateVersionArgs {
-            name: "stale_head".to_string(),
+            dir: "stale_head".to_string(),
             title: "Stale".to_string(),
             summary: "".to_string(),
             parent: None,
@@ -902,12 +918,12 @@ fn test_security_and_validation_regressions() {
         root,
         &index_mgr,
         MergeVersionsArgs {
-            name: "merged".to_string(),
+            dir: "merged".to_string(),
             title: "Merged".to_string(),
             summary: "".to_string(),
             parents: vec![v1.id.clone(), v2.id.clone(), v1.id.clone()],
             branch: "main".to_string(),
-            seed_parent: Some(v1.id.clone()),
+            base_parent: Some(v1.id.clone()),
             expect_head: None,
         },
     )
@@ -919,7 +935,7 @@ fn test_security_and_validation_regressions() {
         root,
         &index_mgr,
         CreateVersionArgs {
-            name: "rewind_attempt".to_string(),
+            dir: "rewind_attempt".to_string(),
             title: "Rewind".to_string(),
             summary: "".to_string(),
             parent: Some(v1.id.clone()),
@@ -933,7 +949,7 @@ fn test_security_and_validation_regressions() {
         root,
         &index_mgr,
         CreateVersionArgs {
-            name: "empty_rewind".to_string(),
+            dir: "empty_rewind".to_string(),
             title: "EmptyRewind".to_string(),
             summary: "".to_string(),
             parent: None,
@@ -959,11 +975,11 @@ fn test_security_and_validation_regressions() {
     DagEngine::prune_version(&mut empty_idx, "v2");
     DagEngine::prune_version(&mut empty_idx, "v1");
     assert_eq!(empty_idx.active_branch, "main");
-    assert_eq!(empty_idx.branches.get("main").map(String::as_str), Some(""));
+    assert_eq!(empty_idx.branches.get("main").and_then(|v| v.as_deref()), None);
 
     // 切到空分支必须清空 active_version
     index_mgr.write_index(root, &empty_idx).unwrap();
-    let (br, ver) = BranchService::checkout(root, &index_mgr, "main").unwrap();
+    let (br, ver) = BranchService::switch(root, &index_mgr, "main").unwrap();
     assert_eq!(br, "main");
     assert_eq!(ver, None);
 
@@ -979,7 +995,7 @@ fn test_security_and_validation_regressions() {
                 &ws,
                 &mgr,
                 CreateVersionArgs {
-                    name: format!("concurrent_{}", i),
+                    dir: format!("concurrent_{}", i),
                     title: format!("C{}", i),
                     summary: "".to_string(),
                     parent: None,
@@ -1000,12 +1016,16 @@ fn test_security_and_validation_regressions() {
 fn test_file_ops_primitives_and_boundary_conditions() {
     use carrotquant_vcs_lib::core::file_ops;
 
-    // validate_version_name 纯 ASCII 边界矩阵
-    for valid in ["v1", "baseline_01", "rsi-filter", "A_z-9"] {
-        assert!(file_ops::validate_version_name(valid).is_ok(), "should accept {}", valid);
+    // validate_version_dir 纯 ASCII + 禁止保留引用名边界矩阵；validate_safe_id 允许 v1
+    for valid in ["v1_base", "baseline_01", "rsi-filter", "A_z-9"] {
+        assert!(file_ops::validate_version_dir(valid).is_ok(), "should accept {}", valid);
+    }
+    for reserved in ["HEAD", "head", "v1", "V2", "v123"] {
+        assert!(file_ops::validate_version_dir(reserved).is_err(), "should reject reserved {}", reserved);
+        assert!(file_ops::validate_safe_id(reserved).is_ok(), "safe_id should accept {}", reserved);
     }
     for invalid in ["", "bad name", "bad.name", "中文", "a/b", "a\\b", "../x", "a\0b"] {
-        assert!(file_ops::validate_version_name(invalid).is_err(), "should reject {:?}", invalid);
+        assert!(file_ops::validate_version_dir(invalid).is_err(), "should reject {:?}", invalid);
     }
 
     // try_load_vcsignore 检测无效语法（非法字符范围 [z-a]）
@@ -1026,7 +1046,7 @@ fn test_file_ops_primitives_and_boundary_conditions() {
 
     // rollback_* 拒绝非法路径穿越 version_id
     let meta = VersionMeta {
-        name: "safe_dir".to_string(),
+        dir: "safe_dir".to_string(),
         parents: vec![],
         branch: "main".to_string(),
         title: "Safe".to_string(),
@@ -1069,7 +1089,7 @@ fn test_dag_prune_root_bridge_and_branch_safety() {
         index.versions.insert(
             id.to_string(),
             VersionMeta {
-                name: format!("dir_{}", id),
+                dir: format!("dir_{}", id),
                 parents,
                 branch: br.to_string(),
                 title: id.to_string(),
@@ -1078,7 +1098,7 @@ fn test_dag_prune_root_bridge_and_branch_safety() {
             },
         );
     }
-    index.branches.insert("main".to_string(), "v3".to_string());
+    index.branches.insert("main".to_string(), Some("v3".to_string()));
     index.active_version = Some("v3".to_string());
     index.next_version_id = 4;
 
@@ -1095,7 +1115,7 @@ fn test_dag_prune_root_bridge_and_branch_safety() {
     assert!(index.versions.is_empty());
     assert_eq!(index.active_version, None);
     assert_eq!(index.active_branch, "main");
-    assert_eq!(index.branches.get("main").map(String::as_str), Some(""));
+    assert_eq!(index.branches.get("main").and_then(|v| v.as_deref()), None);
 }
 
 #[test]
@@ -1117,7 +1137,7 @@ fn test_p0_p1_audit_regressions() {
         root,
         &index_mgr,
         CreateVersionArgs {
-            name: "alpha_base".to_string(),
+            dir: "alpha_base".to_string(),
             title: "Alpha".to_string(),
             summary: "".to_string(),
             parent: None,
@@ -1131,7 +1151,7 @@ fn test_p0_p1_audit_regressions() {
         index_mgr.init_index(root, "Overwrite"),
         Err(VcsError::AlreadyExists(_))
     ));
-    assert_eq!(index_mgr.read_index(root).unwrap().workspace_name, "AuditWS");
+    assert_eq!(index_mgr.read_index(root).unwrap().name, "AuditWS");
 
     // 2. reindex_dir 保护已纳管且被写入 .vcsignore 的已锁定版本；跳过非法中文目录名；新建 v1 不误删 alpha_base
     lock_manager::lock_version(&root.join("alpha_base")).unwrap();
@@ -1142,8 +1162,9 @@ fn test_p0_p1_audit_regressions() {
     assert!(re_res.cleaned_broken_references.is_empty(), "tracked locked version must not be pruned");
     let idx_after = index_mgr.read_index(root).unwrap();
     assert!(idx_after.versions.contains_key(&v1.id));
-    assert_eq!(idx_after.versions.get(&v1.id).unwrap().name, "alpha_base");
-    assert!(!idx_after.versions.values().any(|m| m.name == "非法中文目录"));
+    assert_eq!(idx_after.versions.get(&v1.id).unwrap().dir, "alpha_base");
+    assert!(!idx_after.versions.values().any(|m| m.dir == "非法中文目录"));
+    assert!(!idx_after.versions.values().any(|m| m.dir == "v1"));
     lock_manager::unlock_version(&root.join("alpha_base")).unwrap();
     fs::remove_dir_all(root.join("v1")).unwrap();
     fs::remove_dir_all(root.join("非法中文目录")).unwrap();
@@ -1151,12 +1172,12 @@ fn test_p0_p1_audit_regressions() {
     WorkspaceManager::reindex_dir(&index_mgr, root).unwrap();
 
     // 3. prune_version 回拨 active_version 优先使用当前 active_branch 分支头
-    BranchService::checkout_new_branch(root, &index_mgr, "exp", Some("v1")).unwrap();
-    let v2 = VersionService::create_version_from_active(
+    BranchService::switch_new_branch(root, &index_mgr, "exp", Some("v1")).unwrap();
+    let v2 = VersionService::fork_version(
         root,
         &index_mgr,
         CreateVersionArgs {
-            name: "exp_v2".to_string(),
+            dir: "exp_v2".to_string(),
             title: "Exp2".to_string(),
             summary: "".to_string(),
             parent: None,
@@ -1166,12 +1187,12 @@ fn test_p0_p1_audit_regressions() {
         },
     )
     .unwrap();
-    BranchService::checkout(root, &index_mgr, "main").unwrap();
-    VersionService::create_version_from_active(
+    BranchService::switch(root, &index_mgr, "main").unwrap();
+    VersionService::fork_version(
         root,
         &index_mgr,
         CreateVersionArgs {
-            name: "main_v3".to_string(),
+            dir: "main_v3".to_string(),
             title: "Main3".to_string(),
             summary: "".to_string(),
             parent: None,
@@ -1181,12 +1202,12 @@ fn test_p0_p1_audit_regressions() {
         },
     )
     .unwrap();
-    BranchService::checkout(root, &index_mgr, "exp").unwrap();
-    let v4 = VersionService::create_version_from_active(
+    BranchService::switch(root, &index_mgr, "exp").unwrap();
+    let v4 = VersionService::fork_version(
         root,
         &index_mgr,
         CreateVersionArgs {
-            name: "exp_v4".to_string(),
+            dir: "exp_v4".to_string(),
             title: "Exp4".to_string(),
             summary: "".to_string(),
             parent: None,
@@ -1202,9 +1223,9 @@ fn test_p0_p1_audit_regressions() {
     assert_eq!(idx_prune.active_version.as_deref(), Some(v2.id.as_str()));
 
     // 4. delete_branch 后 checkout/activate 其历史版本不得复活已删分支
-    BranchService::checkout(root, &index_mgr, "main").unwrap();
+    BranchService::switch(root, &index_mgr, "main").unwrap();
     BranchService::delete_branch(root, &index_mgr, "exp").unwrap();
-    let (br_after_co, _) = BranchService::checkout(root, &index_mgr, &v2.id).unwrap();
+    let (br_after_co, _) = BranchService::switch(root, &index_mgr, &v2.id).unwrap();
     assert_ne!(br_after_co, "exp");
     VersionService::activate_version(root, &index_mgr, &v2.id).unwrap();
     assert_ne!(index_mgr.read_index(root).unwrap().active_branch, "exp");
@@ -1214,15 +1235,23 @@ fn test_p0_p1_audit_regressions() {
     for vid in all_ids {
         VersionService::delete_version(root, &index_mgr, &vid).unwrap();
     }
-    assert_eq!(index_mgr.read_index(root).unwrap().branches.get("main").map(String::as_str), Some(""));
+    assert_eq!(index_mgr.read_index(root).unwrap().branches.get("main").and_then(|v| v.as_deref()), None);
     VersionService::restore_version(root, &index_mgr, "v1").unwrap();
     let idx_restored = index_mgr.read_index(root).unwrap();
-    assert_eq!(idx_restored.branches.get("main").map(String::as_str), Some("v1"));
+    assert_eq!(idx_restored.branches.get("main").and_then(|v| v.as_deref()), Some("v1"));
     assert_eq!(IndexManager::resolve_ref(&idx_restored, "main").unwrap(), "v1");
 
     // 6. purge_trash 正常清空（非 symlink）
     TrashManager::purge_trash(root).unwrap();
     assert!(TrashManager::list_trash(root).unwrap().is_empty());
+
+    // 6.1 禁止从回收站还原保留引用名 HEAD（即使无 sidecar 也不绕过）
+    fs::create_dir_all(root.join(".trash/HEAD")).unwrap();
+    assert!(matches!(
+        VersionService::restore_version(root, &index_mgr, "HEAD"),
+        Err(VcsError::InvalidVersionName(_))
+    ));
+    TrashManager::purge_trash(root).unwrap();
 
     // 7. should_skip_internal 逐级拦截 .tmp_* 子目录绕过
     assert!(carrotquant_vcs_lib::core::file_ops::should_skip_internal(
@@ -1247,7 +1276,7 @@ fn test_p0_p1_audit_regressions() {
             "version_id": "v9",
             "deleted_at": "2026-12-24 00:00:00",
             "original_meta": {
-                "name": "cyc_v9",
+                "dir": "cyc_v9",
                 "parents": ["v9"],
                 "branch": "main",
                 "title": "Cycle",
@@ -1287,7 +1316,7 @@ fn test_root_cause_audit_regressions_v2() {
         root,
         &index_mgr,
         CreateVersionArgs {
-            name: "base_v1".to_string(),
+            dir: "base_v1".to_string(),
             title: "Base".to_string(),
             summary: "".to_string(),
             parent: None,
@@ -1305,9 +1334,9 @@ fn test_root_cause_audit_regressions_v2() {
 
     // 1. checkout 拒绝悬空分支指针（避免后续 commit panic）
     let mut idx = index_mgr.read_index(root).unwrap();
-    idx.branches.insert("dangling".to_string(), "v999".to_string());
+    idx.branches.insert("dangling".to_string(), Some("v999".to_string()));
     index_mgr.write_index(root, &idx).unwrap();
-    let chk = BranchService::checkout(root, &index_mgr, "dangling");
+    let chk = BranchService::switch(root, &index_mgr, "dangling");
     assert!(matches!(chk, Err(VcsError::VersionNotFound(_))));
 
     // 2. resolve_readable_file 与 DiffEngine 统一拦截 .lock / .tmp_*（Windows 含大小写）
@@ -1380,11 +1409,11 @@ fn test_independent_audit_regressions_v3() {
 
     // 2. 删除被无自有提交分支指向的版本时，分支应回退至被删节点仍存在的父节点而非静默消失
     let index_mgr = IndexManager::new();
-    let v1 = VersionService::create_version_from_active(
+    let v1 = VersionService::create_empty_version(
         &good_ws,
         &index_mgr,
         CreateVersionArgs {
-            name: "alpha".to_string(),
+            dir: "alpha".to_string(),
             title: "Alpha".to_string(),
             summary: "".to_string(),
             parent: None,
@@ -1392,13 +1421,14 @@ fn test_independent_audit_regressions_v3() {
             is_empty: true,
             expect_head: None,
         },
+        false,
     )
     .unwrap();
-    let v2 = VersionService::create_version_from_active(
+    let v2 = VersionService::fork_version(
         &good_ws,
         &index_mgr,
         CreateVersionArgs {
-            name: "beta".to_string(),
+            dir: "beta".to_string(),
             title: "Beta".to_string(),
             summary: "".to_string(),
             parent: None,
@@ -1411,35 +1441,48 @@ fn test_independent_audit_regressions_v3() {
     BranchService::create_branch(&good_ws, &index_mgr, "exp", Some(&v2.id)).unwrap();
     VersionService::delete_version(&good_ws, &index_mgr, &v2.id).unwrap();
     let idx = index_mgr.read_index(&good_ws).unwrap();
-    assert_eq!(idx.branches.get("exp").map(String::as_str), Some(v1.id.as_str()));
+    assert_eq!(idx.branches.get("exp").and_then(|v| v.as_deref()), Some(v1.id.as_str()));
 
-    // 3. meta.name == "" 时更新为物理目录名 "v1" 不应误报重名或失败
+    // 3. meta.dir == "" 时更新为物理目录名 "v1"（同名 noop）不应误报重名或失败
     let mut idx_empty = index_mgr.read_index(&good_ws).unwrap();
-    idx_empty.versions.get_mut(&v1.id).unwrap().name = "".to_string();
+    idx_empty.versions.get_mut(&v1.id).unwrap().dir = "".to_string();
     fs::write(good_ws.join("cqvcs.yaml"), serde_yaml::to_string(&idx_empty).unwrap()).unwrap();
     let updated = VersionService::update_version_meta(
         &good_ws,
         &index_mgr,
         &v1.id,
         UpdateVersionArgs {
-            name: Some(v1.id.clone()),
+            dir: Some(v1.id.clone()),
+            branch: None,
             title: None,
             summary: None,
         },
     )
     .unwrap();
-    assert_eq!(updated.meta.name, v1.id);
+    assert_eq!(updated.meta.dir, v1.id);
 
     // 4. 索引内版本目录即使从磁盘消失，也拒绝创建同名版本
-    let v1_dir = good_ws.join(&v1.id);
-    if v1_dir.exists() {
-        fs::remove_dir_all(&v1_dir).unwrap();
+    VersionService::update_version_meta(
+        &good_ws,
+        &index_mgr,
+        &v1.id,
+        UpdateVersionArgs {
+            dir: Some("gone_dir".to_string()),
+            branch: None,
+            title: None,
+            summary: None,
+        },
+    )
+    .unwrap();
+    let gone_path = good_ws.join("gone_dir");
+    if gone_path.exists() {
+        fs::remove_dir_all(&gone_path).unwrap();
     }
-    let dup = VersionService::create_version_from_active(
+    let dup = VersionService::create_empty_version(
         &good_ws,
         &index_mgr,
         CreateVersionArgs {
-            name: v1.id.clone(),
+            dir: "gone_dir".to_string(),
             title: "Dup".to_string(),
             summary: "".to_string(),
             parent: None,
@@ -1447,6 +1490,7 @@ fn test_independent_audit_regressions_v3() {
             is_empty: true,
             expect_head: None,
         },
+        true,
     );
     assert!(matches!(dup, Err(VcsError::VersionAlreadyExists(_))));
 
@@ -1457,7 +1501,8 @@ fn test_independent_audit_regressions_v3() {
             &index_mgr,
             &v1.id,
             UpdateVersionArgs {
-                name: Some("   ".to_string()),
+                dir: Some("   ".to_string()),
+                branch: None,
                 title: None,
                 summary: None,
             },
@@ -1469,6 +1514,161 @@ fn test_independent_audit_regressions_v3() {
     let idx_rand = index_mgr.read_index(&good_ws).unwrap();
     let rname = file_ops::generate_unique_version_name(&good_ws, &idx_rand).unwrap();
     assert!(rname.contains('_') && rname.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+}
+
+#[test]
+fn test_update_version_branch_updates_pointers_and_guards() {
+    use carrotquant_vcs_lib::core::version_service::{
+        CreateVersionArgs, UpdateVersionArgs, VersionService,
+    };
+    use carrotquant_vcs_lib::core::workspace::WorkspaceManager;
+    use carrotquant_vcs_lib::errors::VcsError;
+
+    let _lock = TEST_CFG_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+    let dir = tempdir().unwrap();
+    let cfg_path = dir.path().join("branch_move_cfg.yaml");
+    let _env = ConfigEnvGuard::set(&cfg_path);
+    let ws = dir.path().join("ws");
+    let index_mgr = IndexManager::new();
+    let ws_mgr = WorkspaceManager::new();
+    ws_mgr.open_workspace(&ws).unwrap();
+
+    let v1 = VersionService::create_empty_version(
+        &ws,
+        &index_mgr,
+        CreateVersionArgs {
+            dir: "b_v1".to_string(),
+            title: "V1".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "main".to_string(),
+            is_empty: true,
+            expect_head: None,
+        },
+        true,
+    )
+    .unwrap();
+    let v2 = VersionService::fork_version(
+        &ws,
+        &index_mgr,
+        CreateVersionArgs {
+            dir: "b_v2".to_string(),
+            title: "V2".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "main".to_string(),
+            is_empty: false,
+            expect_head: None,
+        },
+    )
+    .unwrap();
+    // 创建空分支 exp 与另一分支 other（初始均无提交）
+    let mut seed_idx = index_mgr.read_index(&ws).unwrap();
+    seed_idx.branches.insert("exp".to_string(), None);
+    seed_idx.branches.insert("other".to_string(), None);
+    fs::write(ws.join("cqvcs.yaml"), serde_yaml::to_string(&seed_idx).unwrap()).unwrap();
+
+    // 1. 校验失败时（不存在分支 / 保留名）不应误重命名物理目录
+    let err_missing = VersionService::update_version_meta(
+        &ws,
+        &index_mgr,
+        &v2.id,
+        UpdateVersionArgs {
+            dir: Some("should_not_rename".to_string()),
+            branch: Some("missing_br".to_string()),
+            title: None,
+            summary: None,
+        },
+    );
+    assert!(matches!(err_missing, Err(VcsError::BranchNotFound(_))));
+    assert!(ws.join("b_v2").is_dir());
+    assert!(!ws.join("should_not_rename").exists());
+
+    let err_reserved = VersionService::update_version_meta(
+        &ws,
+        &index_mgr,
+        &v2.id,
+        UpdateVersionArgs {
+            dir: None,
+            branch: Some("HEAD".to_string()),
+            title: None,
+            summary: None,
+        },
+    );
+    assert!(matches!(err_reserved, Err(VcsError::InvalidOperation(_))));
+
+    // 2. 软锁拦截修改所属分支
+    lock_manager::lock_version(&ws.join("b_v2")).unwrap();
+    let err_locked = VersionService::update_version_meta(
+        &ws,
+        &index_mgr,
+        &v2.id,
+        UpdateVersionArgs {
+            dir: None,
+            branch: Some("exp".to_string()),
+            title: None,
+            summary: None,
+        },
+    );
+    assert!(matches!(err_locked, Err(VcsError::VersionLocked(_))));
+    lock_manager::unlock_version(&ws.join("b_v2")).unwrap();
+
+    // 3. 将活跃头 v2 从 main 迁往空分支 exp：main 回拨至 v1，exp 推进至 v2，active_branch 对齐为 exp
+    let moved = VersionService::update_version_meta(
+        &ws,
+        &index_mgr,
+        &v2.id,
+        UpdateVersionArgs {
+            dir: None,
+            branch: Some("exp".to_string()),
+            title: None,
+            summary: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(moved.meta.branch, "exp");
+    let idx = index_mgr.read_index(&ws).unwrap();
+    assert_eq!(idx.branches.get("main").and_then(|v| v.as_deref()), Some(v1.id.as_str()));
+    assert_eq!(idx.branches.get("exp").and_then(|v| v.as_deref()), Some(v2.id.as_str()));
+    assert_eq!(idx.active_branch, "exp");
+    assert_eq!(idx.active_version.as_deref(), Some(v2.id.as_str()));
+
+    // 4. 将低编号非活跃版本 v1 迁往已有头 v2 的 exp：exp 头指针保持 v2 不回退，main 置空保留分支名，active_branch 保持 exp
+    VersionService::update_version_meta(
+        &ws,
+        &index_mgr,
+        &v1.id,
+        UpdateVersionArgs {
+            dir: None,
+            branch: Some("exp".to_string()),
+            title: None,
+            summary: None,
+        },
+    )
+    .unwrap();
+    let idx2 = index_mgr.read_index(&ws).unwrap();
+    assert!(idx2.branches.contains_key("main"));
+    assert_eq!(idx2.branches.get("main").and_then(|v| v.as_deref()), None);
+    assert_eq!(idx2.branches.get("exp").and_then(|v| v.as_deref()), Some(v2.id.as_str()));
+    assert_eq!(idx2.active_branch, "exp");
+
+    // 5. 将 v2 再迁往空分支 other：exp 回拨至 v1，other 推进至 v2，active_branch 同步为 other
+    VersionService::update_version_meta(
+        &ws,
+        &index_mgr,
+        &v2.id,
+        UpdateVersionArgs {
+            dir: None,
+            branch: Some("other".to_string()),
+            title: None,
+            summary: None,
+        },
+    )
+    .unwrap();
+    let idx3 = index_mgr.read_index(&ws).unwrap();
+    assert_eq!(idx3.branches.get("exp").and_then(|v| v.as_deref()), Some(v1.id.as_str()));
+    assert_eq!(idx3.branches.get("other").and_then(|v| v.as_deref()), Some(v2.id.as_str()));
+    assert_eq!(idx3.active_branch, "other");
 }
 
 #[test]
@@ -1511,7 +1711,7 @@ fn test_metric_read_blocks_internal_files_and_normalizes_slashes() {
     fs::write(v1_dir.join(".tmp_secret.json"), r#"{"secret": 88}"#).unwrap();
 
     let meta = VersionMeta {
-        name: "alpha".to_string(),
+        dir: "alpha".to_string(),
         parents: vec![],
         branch: "main".to_string(),
         title: "Alpha".to_string(),
@@ -1519,7 +1719,7 @@ fn test_metric_read_blocks_internal_files_and_normalizes_slashes() {
         summary: "".to_string(),
     };
     index.versions.insert("v1".to_string(), meta.clone());
-    index.branches.insert("main".to_string(), "v1".to_string());
+    index.branches.insert("main".to_string(), Some("v1".to_string()));
     index.active_version = Some("v1".to_string());
 
     // 1. 即使手改 cqvcs.yaml 指向 .lock 或 .tmp_*，读取端也必须拦截

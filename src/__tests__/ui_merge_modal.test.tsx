@@ -11,7 +11,7 @@ const mockOverview = {
   workspace_path: '/fake',
   recent_workspaces: [],
   workspace: {
-    workspace_name: 'Test_WS',
+    name: 'Test_WS',
     active_version: 'v1',
     active_branch: 'main',
     next_version_id: 4,
@@ -49,7 +49,7 @@ describe('UI: Unified Version Creation & Multi-Parent Merge (EvolveModal)', () =
 
     // 应该自适应进入多父合并模式
     expect(screen.getByText('分支合并')).toBeInTheDocument();
-    expect(screen.getByText(/代码基础来源/i)).toBeInTheDocument();
+    expect(screen.getByText(/目录底本/i)).toBeInTheDocument();
   });
 
   it('validates and submits merge request in multi-parent mode', async () => {
@@ -63,10 +63,10 @@ describe('UI: Unified Version Creation & Multi-Parent Merge (EvolveModal)', () =
     const v3Btn = screen.getByRole('button', { name: /v3/i });
     fireEvent.click(v3Btn);
 
-    const nameInput = screen.getByPlaceholderText('策略名称');
+    const nameInput = screen.getByPlaceholderText('目录名');
     fireEvent.change(nameInput, { target: { value: 'combo_test' } });
 
-    const titleInput = screen.getByPlaceholderText('策略标题');
+    const titleInput = screen.getByPlaceholderText('标题');
     fireEvent.change(titleInput, { target: { value: '双均线+RSI合并模型' } });
 
     const submitBtn = screen.getByText('创建版本');
@@ -75,7 +75,7 @@ describe('UI: Unified Version Creation & Multi-Parent Merge (EvolveModal)', () =
     await waitFor(() => {
       expect(api.mergeVersions).toHaveBeenCalledWith(
         expect.objectContaining({
-          name: 'combo_test',
+          dir: 'combo_test',
           title: '双均线+RSI合并模型',
           parents: expect.arrayContaining(['v2', 'v3']),
         })
@@ -112,8 +112,8 @@ describe('UI: Unified Version Creation & Multi-Parent Merge (EvolveModal)', () =
     const removeChipBtn = screen.getByTitle('移除此父版本');
     fireEvent.click(removeChipBtn);
 
-    expect(screen.getByText(/初始版本（不继承前序代码）/)).toBeInTheDocument();
-    expect(screen.getByText('初始版本')).toBeInTheDocument();
+    expect(screen.getByText(/根节点（空目录，无父节点）/)).toBeInTheDocument();
+    expect(screen.getByText('根节点')).toBeInTheDocument();
   });
 
   it('resets isSubmitting when reopened after sessionEpoch changes mid-submit', async () => {
@@ -124,8 +124,8 @@ describe('UI: Unified Version Creation & Multi-Parent Merge (EvolveModal)', () =
 
     render(<EvolveModal />);
 
-    fireEvent.change(screen.getByPlaceholderText('策略名称'), { target: { value: 'epoch_test' } });
-    fireEvent.change(screen.getByPlaceholderText('策略标题'), { target: { value: 'Epoch Test' } });
+    fireEvent.change(screen.getByPlaceholderText('目录名'), { target: { value: 'epoch_test' } });
+    fireEvent.change(screen.getByPlaceholderText('标题'), { target: { value: 'Epoch Test' } });
     const submitBtn = screen.getByRole('button', { name: '创建版本' });
     fireEvent.click(submitBtn);
 

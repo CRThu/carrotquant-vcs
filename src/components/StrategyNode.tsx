@@ -44,7 +44,7 @@ export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
     const handleCopyPath = async (e: React.MouseEvent) => {
       e.stopPropagation();
       if (!version?.id) return;
-      const fullPath = formatVersionPath(overview?.workspace_path, meta?.name, version.id);
+      const fullPath = formatVersionPath(overview?.workspace_path, meta?.dir, version.id);
       try {
         if (!navigator.clipboard?.writeText) {
           throw new Error('剪贴板不可用');
@@ -97,9 +97,9 @@ export const StrategyNode: React.FC<NodeProps<Node<DagNodeData>>> = memo(
         <div className="bg-subtle px-2 py-1 border-b border-line-muted flex items-center justify-between gap-1.5">
           <div className="flex items-center space-x-1.5 truncate min-w-0">
             <span className="font-mono text-[11px] font-bold text-ink tabular-nums shrink-0">{version.id}</span>
-            {meta?.name && (
-              <span className="font-mono text-[10px] text-ink-muted truncate" title={meta.name}>
-                {meta.name}
+            {meta?.dir && (
+              <span className="font-mono text-[10px] text-ink-muted truncate" title={meta.dir}>
+                {meta.dir}
               </span>
             )}
           </div>

@@ -20,17 +20,17 @@ impl TrashManager {
         trash_root.join(format!("{}.meta.json", version_id))
     }
 
-    /// 将策略版本物理移入回收站（不覆写既有同名暂存项）
+    /// 将版本物理移入回收站（不覆写既有同名暂存项）
     pub fn move_to_trash(
         workspace_root: &Path,
         version_id: &str,
         meta: &VersionMeta,
     ) -> Result<(), VcsError> {
-        file_ops::validate_version_name(version_id)?;
+        file_ops::validate_safe_id(version_id)?;
         let src_dir = IndexManager::resolve_version_dir(workspace_root, version_id, meta)?;
         if !src_dir.is_dir() {
             return Err(VcsError::VersionNotFound(format!(
-                "策略目录不存在: {:?}",
+                "版本目录不存在: {:?}",
                 src_dir
             )));
         }
@@ -81,7 +81,7 @@ impl TrashManager {
         version_id: &str,
         meta: &VersionMeta,
     ) -> Result<(), VcsError> {
-        file_ops::validate_version_name(version_id)?;
+        file_ops::validate_safe_id(version_id)?;
         let trash_root = Self::safe_trash_root(workspace_root)?;
         let trash_dir = file_ops::resolve_safe_child(&trash_root, version_id)?;
         let src_dir = IndexManager::resolve_version_dir(workspace_root, version_id, meta)?;
@@ -144,7 +144,12 @@ impl TrashManager {
         version_id: &str,
         index: &mut WorkspaceIndex,
     ) -> Result<VersionMeta, VcsError> {
-        file_ops::validate_version_name(version_id)?;
+        file_ops::validate_safe_id(version_id)?;
+        if version_id.eq_ignore_ascii_case("HEAD") {
+            return Err(VcsError::InvalidVersionName(
+                "禁止从回收站还原保留引用名 'HEAD'".to_string(),
+            ));
+        }
 
         let trash_root = Self::safe_trash_root(workspace_root)?;
         let trash_dir = file_ops::resolve_safe_child(&trash_root, version_id)?;
@@ -173,8 +178,9 @@ impl TrashManager {
             None
         };
 
+        let has_sidecar = restored_meta.is_some();
         let meta = restored_meta.unwrap_or_else(|| VersionMeta {
-            name: version_id.to_string(),
+            dir: version_id.to_string(),
             parents: Vec::new(),
             branch: "main".to_string(),
             title: version_id.to_string(),
@@ -183,7 +189,11 @@ impl TrashManager {
         });
 
         let target_dir_name = IndexManager::version_dir_name(version_id, &meta);
-        file_ops::validate_version_name(target_dir_name)?;
+        if has_sidecar && target_dir_name != version_id {
+            file_ops::validate_version_dir(target_dir_name)?;
+        } else {
+            file_ops::validate_safe_id(target_dir_name)?;
+        }
         IndexManager::ensure_version_name_unique(index, target_dir_name, Some(version_id))?;
         if !meta.branch.is_empty() {
             BranchService::validate_branch_name(&meta.branch)?;
@@ -214,10 +224,12 @@ impl TrashManager {
             && index
                 .branches
                 .get(&meta.branch)
-                .map(|s| s.is_empty())
-                .unwrap_or(true)
+                .and_then(|s| s.as_deref())
+                .is_none()
         {
-            index.branches.insert(meta.branch.clone(), version_id.to_string());
+            index
+                .branches
+                .insert(meta.branch.clone(), Some(version_id.to_string()));
         }
 
         // 若当前工作区无激活版本，复用单点入口对齐 active_version 与 active_branch
@@ -244,7 +256,7 @@ impl TrashManager {
         version_id: &str,
         meta: &VersionMeta,
     ) -> Result<(), VcsError> {
-        file_ops::validate_version_name(version_id)?;
+        file_ops::validate_safe_id(version_id)?;
         let trash_root = Self::safe_trash_root(workspace_root)?;
         let target_dir = IndexManager::resolve_version_dir(workspace_root, version_id, meta)?;
         let trash_dir = file_ops::resolve_safe_child(&trash_root, version_id)?;
