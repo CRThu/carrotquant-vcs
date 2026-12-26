@@ -207,15 +207,37 @@ async fn test_api_workspace_and_branches_flow() {
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::CONFLICT);
 
-    // 5.3 修改版本所属分支 PATCH /api/v1/versions/v2（不存在分支返回 404；合法分支联动更新指针）
+    // 5.3 修改版本所属分支 PATCH /api/v1/versions/v2（非法分支名返回 400；新分支自动创建并联动指针；迁回后删空分支）
     let req = Request::builder()
         .uri("/api/v1/versions/v2")
         .method("PATCH")
         .header("Content-Type", "application/json")
-        .body(Body::from(json!({ "branch": "no_such_branch" }).to_string()))
+        .body(Body::from(json!({ "branch": "HEAD" }).to_string()))
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    // dir + 空白 title 必须在物理重命名前拦截返回 400 且不改动磁盘目录
+    let req_blank_title = Request::builder()
+        .uri("/api/v1/versions/v2")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "dir": "must_not_rename", "title": "   " }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_blank_title).await.unwrap().status(), StatusCode::BAD_REQUEST);
+    assert!(!tmp.path().join("must_not_rename").exists());
+
+    let req = Request::builder()
+        .uri("/api/v1/versions/v2")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "branch": "auto_created_br" }).to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let auto_br_ver: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(auto_br_ver["meta"]["branch"], "auto_created_br");
 
     let req = Request::builder()
         .uri("/api/v1/versions/v2")
@@ -239,8 +261,9 @@ async fn test_api_workspace_and_branches_flow() {
     let branches: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(branches["main"], "v4");
     assert!(branches["feature/rsi"].is_null());
+    assert!(branches["auto_created_br"].is_null());
 
-    // 迁回 feature/rsi，恢复原拓扑供后续用例使用
+    // 迁回 feature/rsi 并清理空分支 auto_created_br，恢复原拓扑供后续用例使用
     let req = Request::builder()
         .uri("/api/v1/versions/v2")
         .method("PATCH")
@@ -249,6 +272,49 @@ async fn test_api_workspace_and_branches_flow() {
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
+    let res_del_empty = app
+        .clone()
+        .oneshot(Request::builder().uri("/api/v1/branches/auto_created_br").method("DELETE").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res_del_empty.status(), StatusCode::OK);
+
+    // 5.4 原地修改 parents（自引用 -> 400；成环 -> 400；合法置空再还原）
+    let req = Request::builder()
+        .uri("/api/v1/versions/v2")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "parents": ["v2"] }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::BAD_REQUEST);
+
+    let req = Request::builder()
+        .uri("/api/v1/versions/v1")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "parents": ["v4"] }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::BAD_REQUEST);
+
+    let req = Request::builder()
+        .uri("/api/v1/versions/v2")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "parents": [] }).to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let root_v2: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(root_v2["meta"]["parents"], json!([]));
+
+    let req = Request::builder()
+        .uri("/api/v1/versions/v2")
+        .method("PATCH")
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({ "parents": ["v1"] }).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::OK);
 
     // 6. GET /api/v1/diff (写入真实文件，避免空目录弱断言假阳性；v1 已于步骤 5.1 重命名为 new_base)
     std::fs::create_dir_all(tmp.path().join("new_base/src")).unwrap();
@@ -426,7 +492,7 @@ async fn test_api_locks_and_trash_and_tags_lifecycle() {
     let tags: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(tags["live_production"], "v1");
 
-    // 标签防覆盖保护：新建第二版本后不传 force 必须返回 400，传 force: true 才允许覆盖
+    // 标签防覆盖保护：新建第二版本后不传 force 必须返回 409，传 force: true 才允许覆盖
     let req_v2 = Request::builder()
         .uri("/api/v1/versions")
         .method("POST")
@@ -1341,7 +1407,7 @@ async fn test_api_untested_routes_full_coverage() {
         .unwrap();
     assert_eq!(app.clone().oneshot(req_act).await.unwrap().status(), StatusCode::OK);
 
-    // 5. 分支全生命周期: POST -> GET -> 锁定拦截 PATCH (403) -> 解锁 -> PATCH -> DELETE
+    // 5. 分支全生命周期: POST (仅创建不自动切换) -> GET -> 锁定拦截 PATCH (403) -> 解锁 -> PATCH -> DELETE
     let req_br_create = Request::builder()
         .uri("/api/v1/branches")
         .method("POST")
@@ -1349,6 +1415,20 @@ async fn test_api_untested_routes_full_coverage() {
         .body(Body::from(json!({ "name": "exp/one", "base_version": "v1" }).to_string()))
         .unwrap();
     assert_eq!(app.clone().oneshot(req_br_create).await.unwrap().status(), StatusCode::OK);
+    let ws_after_br: Value = serde_json::from_slice(
+        &to_bytes(
+            app.clone()
+                .oneshot(Request::builder().uri("/api/v1/workspace").method("GET").body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+                .into_body(),
+            usize::MAX,
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(ws_after_br["workspace"]["active_branch"], "main");
 
     let req_br_dup = Request::builder()
         .uri("/api/v1/branches")
@@ -1407,9 +1487,9 @@ async fn test_api_untested_routes_full_coverage() {
         .unwrap();
     assert_eq!(app.clone().oneshot(req_br_rename).await.unwrap().status(), StatusCode::OK);
 
-    // POST /api/v1/branches 默认激活新分支，删除活跃分支被拦截 (400)；切回 main 后可正常删除 (200)
+    // POST /api/v1/branches 不自动切换：当前活跃分支仍为 main（删活跃分支返回 400，删非活跃空分支 exp/two 返回 200）
     let req_br_del_active = Request::builder()
-        .uri("/api/v1/branches/exp%2Ftwo")
+        .uri("/api/v1/branches/main")
         .method("DELETE")
         .body(Body::empty())
         .unwrap();
@@ -1417,13 +1497,6 @@ async fn test_api_untested_routes_full_coverage() {
         app.clone().oneshot(req_br_del_active).await.unwrap().status(),
         StatusCode::BAD_REQUEST
     );
-
-    let req_act_back = Request::builder()
-        .uri("/api/v1/versions/v1/activate")
-        .method("POST")
-        .body(Body::empty())
-        .unwrap();
-    assert_eq!(app.clone().oneshot(req_act_back).await.unwrap().status(), StatusCode::OK);
 
     let req_br_del = Request::builder()
         .uri("/api/v1/branches/exp%2Ftwo")
@@ -1745,7 +1818,7 @@ async fn test_api_security_and_validation_regressions() {
             .unwrap();
     assert!(cfg_norm["metric_display"].get("profiles").is_none());
 
-    // v2.0.0 拒绝已移除的旧字段（deny_unknown_fields -> 422，严禁静默忽略返回 200）
+    // 拒绝已移除的旧字段（deny_unknown_fields -> 422，严禁静默忽略返回 200）
     let req_legacy_ws_cfg = Request::builder()
         .uri("/api/v1/workspace/config")
         .method("PATCH")
@@ -2019,5 +2092,242 @@ async fn test_api_security_and_validation_regressions() {
     assert_eq!(cfg_norm_src["metric_display"]["source_file"], "report/report.json");
 
     drop(guard);
+}
+
+#[tokio::test]
+async fn test_api_v3_topology_list_meta_and_delete_head() {
+    let (app, tmp, _guard) = setup_test_app().await;
+    let ws_dir = tmp.path().to_path_buf();
+    let index_mgr = carrotquant_vcs_lib::core::index_manager::IndexManager::new();
+
+    // 预置空分支 b2/b3 以便通过 POST /versions 创建独立根节点 v1, v2, v3
+    let mut init_idx = index_mgr.read_index(&ws_dir).unwrap();
+    init_idx.branches.insert("b2".to_string(), None);
+    init_idx.branches.insert("b3".to_string(), None);
+    index_mgr.write_index(&ws_dir, &init_idx).unwrap();
+    for (dir, br) in [("d1", "main"), ("d2", "b2"), ("d3", "b3")] {
+        let req = Request::builder()
+            .uri("/api/v1/versions")
+            .method("POST")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                json!({ "dir": dir, "branch": br, "parent": "", "is_empty": true, "title": dir, "summary": dir }).to_string(),
+            ))
+            .unwrap();
+        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::OK);
+    }
+
+    // 1. 构造混搭链条 v1 -> v3 -> v2；GET /versions 返回拓扑逆序 [v2, v3, v1]，空白 ?branch= 返回 400
+    for (id, ps) in [("v3", json!(["v1"])), ("v2", json!(["v3"]))] {
+        let req = Request::builder()
+            .uri(format!("/api/v1/versions/{}", id))
+            .method("PATCH")
+            .header("Content-Type", "application/json")
+            .body(Body::from(json!({ "parents": ps }).to_string()))
+            .unwrap();
+        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::OK);
+    }
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri("/api/v1/versions").method("GET").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let list: Value = serde_json::from_slice(&to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let ids: Vec<&str> = list.as_array().unwrap().iter().map(|v| v["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, vec!["v2", "v3", "v1"]);
+
+    let res_blank_br = app
+        .clone()
+        .oneshot(Request::builder().uri("/api/v1/versions?branch=%20%20").method("GET").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res_blank_br.status(), StatusCode::BAD_REQUEST);
+
+    // 2. PATCH parents 去重、空元素 400、不存在父 404、锁 403、active_version 迁无关头 400
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/versions/v3")
+                .method("PATCH")
+                .header("Content-Type", "application/json")
+                .body(Body::from(json!({ "parents": ["v1", "v1"] }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let v3: Value = serde_json::from_slice(&to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(v3["meta"]["parents"], json!(["v1"]));
+
+    for (payload, expected_status) in [
+        (json!({ "parents": [""] }), StatusCode::BAD_REQUEST),
+        (json!({ "parents": ["v999"] }), StatusCode::NOT_FOUND),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/versions/v3")
+                    .method("PATCH")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), expected_status);
+    }
+
+    // 锁拦截 PATCH parents -> 403
+    let req_lock = Request::builder()
+        .uri("/api/v1/versions/v3/lock")
+        .method("POST")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_lock).await.unwrap().status(), StatusCode::OK);
+    let res_locked = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/versions/v3")
+                .method("PATCH")
+                .header("Content-Type", "application/json")
+                .body(Body::from(json!({ "parents": [] }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_locked.status(), StatusCode::FORBIDDEN);
+    let req_unlock = Request::builder()
+        .uri("/api/v1/versions/v3/lock")
+        .method("DELETE")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req_unlock).await.unwrap().status(), StatusCode::OK);
+
+    // 迁入当前 active_version (v3) 至头指针非其祖先的分支 b2 -> 400
+    assert_eq!(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/versions/v3/activate")
+                    .method("POST")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let res_bad_move = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/versions/v3")
+                .method("PATCH")
+                .header("Content-Type", "application/json")
+                .body(Body::from(json!({ "branch": "b2" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_bad_move.status(), StatusCode::BAD_REQUEST);
+
+    // 3. DELETE /api/v1/versions/{id}?head= 全量校验（空/无关/缺省多叶/错叶 -> 400，合法 -> 200）
+    let mut idx = index_mgr.read_index(&ws_dir).unwrap();
+    idx.versions.get_mut("v1").unwrap().branch = "main".to_string();
+    idx.versions.get_mut("v2").unwrap().branch = "main".to_string();
+    idx.versions.get_mut("v3").unwrap().branch = "main".to_string();
+    idx.versions.get_mut("v1").unwrap().parents = vec![];
+    idx.versions.get_mut("v2").unwrap().parents = vec![];
+    idx.versions.get_mut("v3").unwrap().parents = vec![];
+    idx.branches.insert("main".to_string(), Some("v3".to_string()));
+    index_mgr.write_index(&ws_dir, &idx).unwrap();
+
+    for (uri, expected_status) in [
+        ("/api/v1/versions/v3", StatusCode::BAD_REQUEST),
+        ("/api/v1/versions/v3?head=", StatusCode::BAD_REQUEST),
+        ("/api/v1/versions/v3?head=%20%20", StatusCode::BAD_REQUEST),
+        ("/api/v1/versions/v3?head=v999", StatusCode::NOT_FOUND),
+        ("/api/v1/versions/v1?head=v2", StatusCode::BAD_REQUEST),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(Request::builder().uri(uri).method("DELETE").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), expected_status, "DELETE {}", uri);
+    }
+
+    // 空白查询/参数拦截
+    let res_recent_blank = app
+        .clone()
+        .oneshot(Request::builder().uri("/api/v1/workspace/recent?path=%20%20").method("DELETE").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res_recent_blank.status(), StatusCode::BAD_REQUEST);
+    let res_ws_parent = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/versions")
+                .method("POST")
+                .header("Content-Type", "application/json")
+                .body(Body::from(json!({ "dir": "ws_p", "branch": "main", "parent": "   ", "is_empty": true, "title": "t", "summary": "s" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_ws_parent.status(), StatusCode::BAD_REQUEST);
+    let res_ws_br = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/branches")
+                .method("POST")
+                .header("Content-Type", "application/json")
+                .body(Body::from(json!({ "name": "ws_br", "base_version": "   " }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_ws_br.status(), StatusCode::BAD_REQUEST);
+
+    let res_ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/versions/v3?head=v1")
+                .method("DELETE")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_ok.status(), StatusCode::OK);
+    let br_res = app
+        .clone()
+        .oneshot(Request::builder().uri("/api/v1/branches").method("GET").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let branches: Value = serde_json::from_slice(&to_bytes(br_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(branches["main"], "v1");
+
+    // 4. GET /api/v1/versions 遇到环路返回 400 DAG_CYCLE_DETECTED
+    let mut cyc_idx = index_mgr.read_index(&ws_dir).unwrap();
+    cyc_idx.versions.get_mut("v1").unwrap().parents = vec!["v2".to_string()];
+    cyc_idx.versions.get_mut("v2").unwrap().parents = vec!["v1".to_string()];
+    index_mgr.write_index(&ws_dir, &cyc_idx).unwrap();
+    let res_cyc = app
+        .clone()
+        .oneshot(Request::builder().uri("/api/v1/versions").method("GET").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res_cyc.status(), StatusCode::BAD_REQUEST);
+    let cyc_body: Value = serde_json::from_slice(&to_bytes(res_cyc.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(cyc_body["code"], "DAG_CYCLE_DETECTED");
 }
 

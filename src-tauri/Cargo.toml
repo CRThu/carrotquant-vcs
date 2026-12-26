@@ -1,6 +1,6 @@
 [package]
 name = "carrotquant-vcs"
-version = "2.0.0"
+version = "2.1.0"
 description = "CarrotQuant Version Control System"
 authors = ["CarrotQuant Team"]
 license = "Apache-2.0"

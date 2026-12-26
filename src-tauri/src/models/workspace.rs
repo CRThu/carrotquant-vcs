@@ -43,7 +43,7 @@ pub struct WorkspaceIndex {
     #[serde(default)]
     pub tags: IndexMap<String, String>, // tag_name -> version_id (严格保持标签打标先后时序)
     #[serde(default, serialize_with = "serialize_sorted_versions")]
-    pub versions: HashMap<String, VersionMeta>, // version_id -> VersionMeta (按 v1..vN 自然数字大小升序)
+    pub versions: HashMap<String, VersionMeta>, // version_id -> VersionMeta (按 version_sort_key 升序，非 v{N} 置末)
 }
 
 fn default_branch() -> String {

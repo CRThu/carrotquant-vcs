@@ -79,8 +79,16 @@ impl BranchService {
             }
 
             let target_ver = match target_version {
-                Some(v) if !v.trim().is_empty() => Some(IndexManager::resolve_ref(index, v)?),
-                _ => index.active_version.clone(),
+                None | Some("") => index.active_version.clone(),
+                Some(v) => {
+                    let trimmed = v.trim();
+                    if trimmed.is_empty() {
+                        return Err(VcsError::InvalidOperation(
+                            "分支起点引用不能为空白字符串".to_string(),
+                        ));
+                    }
+                    Some(IndexManager::resolve_ref(index, trimmed)?)
+                }
             };
 
             index.branches.insert(trimmed_name.clone(), target_ver.clone());
@@ -155,7 +163,7 @@ impl BranchService {
         })
     }
 
-    /// 删除分支
+    /// 删除空分支（仍包含版本的分支须先迁移或删除版本，守住分支容器不变量）
     pub fn delete_branch(
         ws_path: &Path,
         index_manager: &IndexManager,
@@ -176,13 +184,19 @@ impl BranchService {
                     "不能删除当前正处于活跃状态的分支，请先切换到其他分支".to_string(),
                 ));
             }
+            if index.versions.values().any(|m| m.branch == trimmed_name) {
+                return Err(VcsError::InvalidOperation(format!(
+                    "分支 '{}' 仍包含版本，仅允许删除空分支（请先使用 'cqvcs meta -b' 迁移或删除该分支下的版本）",
+                    trimmed_name
+                )));
+            }
 
             index.branches.shift_remove(trimmed_name);
             Ok(())
         })
     }
 
-    /// 切换分支或版本指针（不动磁盘文件；返回切换后的 (active_branch, active_version)）
+    /// 切换非分支引用指针（HEAD / v{N} / 目录名 / 标签；不动磁盘文件，与 switch -b 物理隔离防撞名）
     pub fn switch(
         ws_path: &Path,
         index_manager: &IndexManager,
@@ -190,42 +204,61 @@ impl BranchService {
     ) -> Result<(String, Option<String>), VcsError> {
         let trimmed = target.trim();
         index_manager.mutate_index(ws_path, |index| {
-            // 1. 优先匹配分支名（空分支同步清空 active_version；拒绝悬空指针防止后续操作崩溃）
-            if let Some(target_ver) = index.branches.get(trimmed).cloned() {
-                if let Some(ver_id) = target_ver.as_deref() {
-                    if !index.versions.contains_key(ver_id) {
-                        return Err(VcsError::VersionNotFound(format!(
-                            "分支 '{}' 指向的版本 '{}' 不存在",
-                            trimmed, ver_id
-                        )));
-                    }
-                }
-                index.active_branch = trimmed.to_string();
-                index.active_version = target_ver;
-                return Ok((index.active_branch.clone(), index.active_version.clone()));
-            }
-
-            // 2. 其次通过单一权威 resolve_ref 匹配版本 ID、目录名或标签
-            let ver_id = IndexManager::resolve_ref(index, trimmed)?;
+            let ver_id = IndexManager::resolve_non_branch_ref(index, trimmed)?;
             let branch = IndexManager::set_active_version_in_index(index, &ver_id)?;
             Ok((branch, Some(ver_id)))
         })
     }
 
-    /// 创建并切换新分支（单次事务原子完成）
-    pub fn switch_new_branch(
+    /// 切换分支（存在则直接切换，不存在则新建并切换；对已存在分支显式拒绝额外 start_version）
+    pub fn switch_branch(
         ws_path: &Path,
         index_manager: &IndexManager,
-        new_branch_name: &str,
+        branch_name: &str,
         start_version: Option<&str>,
     ) -> Result<(String, Option<String>), VcsError> {
-        Self::create_branch_with_options(
-            ws_path,
-            index_manager,
-            new_branch_name,
-            start_version,
-            true,
-        )
+        Self::validate_branch_name(branch_name)?;
+        let trimmed_name = branch_name.trim().to_string();
+
+        index_manager.mutate_index(ws_path, |index| {
+            if let Some(target_ver) = index.branches.get(&trimmed_name).cloned() {
+                if let Some(raw_start) = start_version {
+                    return Err(VcsError::InvalidOperation(format!(
+                        "分支 '{}' 已存在，不能再指定起点 '{}'",
+                        trimmed_name,
+                        raw_start.trim()
+                    )));
+                }
+                if let Some(ver_id) = target_ver.as_deref() {
+                    if !index.versions.contains_key(ver_id) {
+                        return Err(VcsError::VersionNotFound(format!(
+                            "分支 '{}' 指向的版本 '{}' 不存在",
+                            trimmed_name, ver_id
+                        )));
+                    }
+                }
+                index.active_branch = trimmed_name;
+                index.active_version = target_ver;
+                return Ok((index.active_branch.clone(), index.active_version.clone()));
+            }
+
+            let target_ver = match start_version {
+                None | Some("") => index.active_version.clone(),
+                Some(v) => {
+                    let trimmed = v.trim();
+                    if trimmed.is_empty() {
+                        return Err(VcsError::InvalidOperation(
+                            "分支起点引用不能为空白字符串".to_string(),
+                        ));
+                    }
+                    Some(IndexManager::resolve_ref(index, trimmed)?)
+                }
+            };
+            index.branches.insert(trimmed_name.clone(), target_ver.clone());
+            index.active_branch = trimmed_name;
+            index.active_version = target_ver;
+            Ok((index.active_branch.clone(), index.active_version.clone()))
+        })
     }
 
     /// 设置业务标签（已存在且指向不同版本时默认拒绝，须显式传 force = true 覆盖）

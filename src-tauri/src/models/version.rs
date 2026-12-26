@@ -69,6 +69,7 @@ pub struct MergeVersionRequest {
 pub struct UpdateVersionRequest {
     pub dir: Option<String>,
     pub branch: Option<String>,
+    pub parents: Option<Vec<String>>,
     pub title: Option<String>,
     pub summary: Option<String>,
 }

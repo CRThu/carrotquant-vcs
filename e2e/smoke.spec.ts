@@ -14,7 +14,7 @@ test.describe('CarrotQuant VCS E2E smoke flow', () => {
     workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cqvcs-e2e-ws-'));
     execFileSync(cqvcsBin, ['init', workspaceDir, '-n', 'E2E_Smoke', '--metric-source', 'artifacts/metrics.yaml']);
     execFileSync(cqvcsBin, ['-C', workspaceDir, 'metric', 'add', 'sharpe', 'Sharpe']);
-    execFileSync(cqvcsBin, ['-C', workspaceDir, 'new', '-m', 'Initial baseline', '-d', 'alpha']);
+    execFileSync(cqvcsBin, ['-C', workspaceDir, 'new', '-s', 'Initial baseline', '-d', 'alpha']);
     const alphaDir = path.join(workspaceDir, 'alpha');
     fs.writeFileSync(path.join(alphaDir, 'strategy.py'), "def run():\n    return 'v1'\n", 'utf-8');
     fs.mkdirSync(path.join(alphaDir, 'artifacts'), { recursive: true });

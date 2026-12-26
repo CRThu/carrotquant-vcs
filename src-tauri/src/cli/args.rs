@@ -46,6 +46,18 @@ pub enum Commands {
     /// 查看当前工作区状态、HEAD版本与分支概况
     Status,
 
+    /// 查看或修改当前工作区配置 (省略 -n 时输出当前配置)
+    Config {
+        #[arg(short = 'n', long, help = "新的工作区名称")]
+        name: Option<String>,
+    },
+
+    /// 输出指定引用或当前版本的纯绝对路径（无标签、无色码，供脚本直接使用）
+    Path {
+        #[arg(value_name = "REF", help = "引用 (HEAD / v1 / 目录名 / 标签 / 分支)，省略时默认为 HEAD")]
+        target_version: Option<String>,
+    },
+
     /// 查看指定版本或当前版本的详细信息与回测指标
     Show {
         #[arg(value_name = "REF", help = "引用 (HEAD / v1 / 目录名 / 标签 / 分支)，省略时默认为 HEAD")]
@@ -55,22 +67,22 @@ pub enum Commands {
     /// 从父版本原子克隆派生新目录并推进分支指针（默认父版本为 HEAD；空工作区请改用 new）
     Fork {
         #[arg(
-            short = 'm',
+            short = 's',
             long,
-            required_unless_present = "message_file",
-            conflicts_with = "message_file",
-            help = "版本说明 (写入索引 summary；未指定 -t 时取首行作为 title)"
+            required_unless_present = "summary_file",
+            conflicts_with = "summary_file",
+            help = "版本说明 (写入索引 summary；未指定 -t 时取首条非空行作为 title)"
         )]
-        message: Option<String>,
+        summary: Option<String>,
 
         #[arg(
             short = 'F',
             long,
             value_name = "PATH",
-            conflicts_with = "message",
+            conflicts_with = "summary",
             help = "从文件读取版本说明 (传 '-' 从 stdin 读取)"
         )]
-        message_file: Option<PathBuf>,
+        summary_file: Option<PathBuf>,
 
         #[arg(short = 'd', long, help = "物理目录名 (可选，默认生成无数字随机英文名；禁 HEAD 与 v{N})")]
         dir: Option<String>,
@@ -91,22 +103,22 @@ pub enum Commands {
     /// 创建空目录版本（不克隆文件；默认继承 HEAD 血统，空工作区或 --root 时为根节点）
     New {
         #[arg(
-            short = 'm',
+            short = 's',
             long,
-            required_unless_present = "message_file",
-            conflicts_with = "message_file",
-            help = "版本说明 (写入索引 summary；未指定 -t 时取首行作为 title)"
+            required_unless_present = "summary_file",
+            conflicts_with = "summary_file",
+            help = "版本说明 (写入索引 summary；未指定 -t 时取首条非空行作为 title)"
         )]
-        message: Option<String>,
+        summary: Option<String>,
 
         #[arg(
             short = 'F',
             long,
             value_name = "PATH",
-            conflicts_with = "message",
+            conflicts_with = "summary",
             help = "从文件读取版本说明 (传 '-' 从 stdin 读取)"
         )]
-        message_file: Option<PathBuf>,
+        summary_file: Option<PathBuf>,
 
         #[arg(short = 'd', long, help = "物理目录名 (可选，默认生成无数字随机英文名；禁 HEAD 与 v{N})")]
         dir: Option<String>,
@@ -127,7 +139,7 @@ pub enum Commands {
         expect_head: Option<String>,
     },
 
-    /// 修改版本元数据或原子重命名物理目录（不修改文件内容；-m 仅更新 summary，不自动改 title）
+    /// 修改版本元数据、所属分支、父血统或原子重命名物理目录（不修改文件内容；-s 仅更新 summary，不自动改 title）
     Meta {
         #[arg(value_name = "REF", help = "目标版本引用 (HEAD / v1 / 目录名 / 标签 / 分支)")]
         target: String,
@@ -135,13 +147,25 @@ pub enum Commands {
         #[arg(short = 'd', long, help = "新的物理目录名 (禁 HEAD 与 v{N})")]
         dir: Option<String>,
 
-        #[arg(short = 'b', long, help = "新的所属分支 (须为已存在分支，联动更新相关分支头指针)")]
+        #[arg(short = 'b', long, help = "新的所属分支 (不存在则自动创建，按拓扑叶节点联动分支头指针)")]
         branch: Option<String>,
+
+        #[arg(
+            long,
+            value_delimiter = ',',
+            value_name = "REF,...",
+            conflicts_with = "root",
+            help = "新的父版本引用列表 (逗号分隔，保序去重；禁自引用与成环，不动文件与分支指针)"
+        )]
+        parents: Option<Vec<String>>,
+
+        #[arg(long, conflicts_with = "parents", help = "设为无父节点根节点 (parents: [])")]
+        root: bool,
 
         #[arg(short = 't', long, help = "新的版本标题")]
         title: Option<String>,
 
-        #[arg(short = 'm', long, conflicts_with = "message_file", help = "新的说明 summary (不自动改动 title)")]
+        #[arg(short = 's', long, conflicts_with = "summary_file", help = "新的说明 summary (不自动改动 title)")]
         summary: Option<String>,
 
         #[arg(
@@ -151,13 +175,16 @@ pub enum Commands {
             conflicts_with = "summary",
             help = "从文件读取说明 summary (传 '-' 从 stdin 读取)"
         )]
-        message_file: Option<PathBuf>,
+        summary_file: Option<PathBuf>,
     },
 
     /// 安全删除版本至回收站 (.trash/) 并自动桥接下游血统
     Delete {
         #[arg(value_name = "REF", help = "目标版本引用 (HEAD / v1 / 目录名 / 标签 / 分支)")]
         target: String,
+
+        #[arg(long, value_name = "REF", help = "删除分支头后若存在多个并行叶节点，显式指定新分支头指针")]
+        head: Option<String>,
     },
 
     /// 管理回收站 (.trash/)
@@ -168,14 +195,14 @@ pub enum Commands {
 
     /// 切换活跃分支或版本指针（不动磁盘文件，仅更新 cqvcs.yaml 指针）
     Switch {
-        #[arg(help = "目标分支名、版本号、目录名或标签 (如 main, v2)")]
+        #[arg(help = "目标引用 (无 -b 时按 HEAD/v{N}/目录名/标签 解析，不匹配分支；配 -b 时作为新建分支起点)")]
         target: Option<String>,
 
-        #[arg(short = 'b', help = "创建新分支并立即切换至该分支")]
+        #[arg(short = 'b', long = "branch", help = "切换至目标分支 (存在则切换，不存在则新建并切换；与 fork/new/merge/meta -b 语义统一)")]
         create_branch: Option<String>,
     },
 
-    /// 分支管理 (列出、创建、删除、重命名)
+    /// 分支管理 (列出、创建、删除空分支、重命名)
     Branch {
         #[arg(conflicts_with_all = ["delete", "rename"], help = "新分支名称 (省略时列出所有分支)")]
         name: Option<String>,
@@ -188,11 +215,11 @@ pub enum Commands {
         )]
         start_ref: Option<String>,
 
-        #[arg(short = 'd', long, conflicts_with_all = ["name", "rename"], help = "删除指定分支")]
+        #[arg(short = 'd', long, conflicts_with_all = ["name", "rename"], help = "删除指定空分支 (分支仍含版本时报错)")]
         delete: Option<String>,
 
         #[arg(
-            short = 'm',
+            short = 'r',
             long,
             num_args = 2,
             value_names = ["OLD", "NEW"],
@@ -208,25 +235,28 @@ pub enum Commands {
         target: String,
 
         #[arg(
-            short = 'm',
+            short = 's',
             long,
-            required_unless_present = "message_file",
-            conflicts_with = "message_file",
-            help = "合并说明"
+            required_unless_present = "summary_file",
+            conflicts_with = "summary_file",
+            help = "合并说明 (写入索引 summary；未指定 -t 时取首条非空行作为 title)"
         )]
-        message: Option<String>,
+        summary: Option<String>,
 
         #[arg(
             short = 'F',
             long,
             value_name = "PATH",
-            conflicts_with = "message",
+            conflicts_with = "summary",
             help = "从文件读取合并说明 (传 '-' 从 stdin 读取)"
         )]
-        message_file: Option<PathBuf>,
+        summary_file: Option<PathBuf>,
 
         #[arg(short = 'd', long, help = "合并后新物理目录名 (可选，默认生成无数字随机英文名；禁 HEAD 与 v{N})")]
         dir: Option<String>,
+
+        #[arg(short = 't', long, help = "合并版本标题 (可选)")]
+        title: Option<String>,
 
         #[arg(long, help = "指定作为目录底本克隆的父版本引用 (默认当前活跃版本 HEAD)")]
         base: Option<String>,

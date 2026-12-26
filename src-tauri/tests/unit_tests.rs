@@ -848,6 +848,7 @@ fn test_security_and_validation_regressions() {
         UpdateVersionArgs {
             dir: Some("Alpha".to_string()),
             branch: None,
+            parents: None,
             title: None,
             summary: None,
         },
@@ -961,7 +962,7 @@ fn test_security_and_validation_regressions() {
     .is_err());
 
     // restore_from_trash 遇到同名冲突时不丢失 .meta.json
-    VersionService::delete_version(root, &index_mgr, &v2.id).unwrap();
+    VersionService::delete_version(root, &index_mgr, &v2.id, None).unwrap();
     fs::create_dir_all(root.join("beta")).unwrap();
     assert!(VersionService::restore_version(root, &index_mgr, &v2.id).is_err());
     assert!(root.join(".trash/v2.meta.json").is_file());
@@ -979,7 +980,7 @@ fn test_security_and_validation_regressions() {
 
     // 切到空分支必须清空 active_version
     index_mgr.write_index(root, &empty_idx).unwrap();
-    let (br, ver) = BranchService::switch(root, &index_mgr, "main").unwrap();
+    let (br, ver) = BranchService::switch_branch(root, &index_mgr, "main", None).unwrap();
     assert_eq!(br, "main");
     assert_eq!(ver, None);
 
@@ -1172,7 +1173,7 @@ fn test_p0_p1_audit_regressions() {
     WorkspaceManager::reindex_dir(&index_mgr, root).unwrap();
 
     // 3. prune_version 回拨 active_version 优先使用当前 active_branch 分支头
-    BranchService::switch_new_branch(root, &index_mgr, "exp", Some("v1")).unwrap();
+    BranchService::switch_branch(root, &index_mgr, "exp", Some("v1")).unwrap();
     let v2 = VersionService::fork_version(
         root,
         &index_mgr,
@@ -1187,7 +1188,7 @@ fn test_p0_p1_audit_regressions() {
         },
     )
     .unwrap();
-    BranchService::switch(root, &index_mgr, "main").unwrap();
+    BranchService::switch_branch(root, &index_mgr, "main", None).unwrap();
     VersionService::fork_version(
         root,
         &index_mgr,
@@ -1202,7 +1203,7 @@ fn test_p0_p1_audit_regressions() {
         },
     )
     .unwrap();
-    BranchService::switch(root, &index_mgr, "exp").unwrap();
+    BranchService::switch_branch(root, &index_mgr, "exp", None).unwrap();
     let v4 = VersionService::fork_version(
         root,
         &index_mgr,
@@ -1217,23 +1218,38 @@ fn test_p0_p1_audit_regressions() {
         },
     )
     .unwrap();
-    VersionService::delete_version(root, &index_mgr, &v4.id).unwrap();
+    VersionService::delete_version(root, &index_mgr, &v4.id, None).unwrap();
     let idx_prune = index_mgr.read_index(root).unwrap();
     assert_eq!(idx_prune.active_branch, "exp");
     assert_eq!(idx_prune.active_version.as_deref(), Some(v2.id.as_str()));
 
-    // 4. delete_branch 后 checkout/activate 其历史版本不得复活已删分支
-    BranchService::switch(root, &index_mgr, "main").unwrap();
-    BranchService::delete_branch(root, &index_mgr, "exp").unwrap();
-    let (br_after_co, _) = BranchService::switch(root, &index_mgr, &v2.id).unwrap();
-    assert_ne!(br_after_co, "exp");
-    VersionService::activate_version(root, &index_mgr, &v2.id).unwrap();
-    assert_ne!(index_mgr.read_index(root).unwrap().active_branch, "exp");
+    // 4. delete_branch 仅允许删除空分支（仍包含 v2 的 exp 必须报错拒绝）
+    BranchService::switch_branch(root, &index_mgr, "main", None).unwrap();
+    assert!(matches!(
+        BranchService::delete_branch(root, &index_mgr, "exp"),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    // 已存在分支传 start_version 必须显式报错，无 -b switch 不得匹配分支名
+    assert!(matches!(
+        BranchService::switch_branch(root, &index_mgr, "exp", Some("v1")),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    assert!(matches!(
+        BranchService::switch(root, &index_mgr, "exp"),
+        Err(VcsError::VersionNotFound(_))
+    ));
+    // 空分支可正常删除
+    BranchService::create_branch(root, &index_mgr, "empty_del", Some("")).unwrap();
+    let mut ed_idx = index_mgr.read_index(root).unwrap();
+    ed_idx.branches.insert("empty_del".to_string(), None);
+    index_mgr.write_index(root, &ed_idx).unwrap();
+    BranchService::delete_branch(root, &index_mgr, "empty_del").unwrap();
+    assert!(!index_mgr.read_index(root).unwrap().branches.contains_key("empty_del"));
 
     // 5. 全库删空后再从回收站还原 main 版本，branches["main"] 须恢复非空指针
     let all_ids: Vec<String> = index_mgr.read_index(root).unwrap().versions.keys().cloned().collect();
     for vid in all_ids {
-        VersionService::delete_version(root, &index_mgr, &vid).unwrap();
+        VersionService::delete_version(root, &index_mgr, &vid, None).unwrap();
     }
     assert_eq!(index_mgr.read_index(root).unwrap().branches.get("main").and_then(|v| v.as_deref()), None);
     VersionService::restore_version(root, &index_mgr, "v1").unwrap();
@@ -1332,11 +1348,11 @@ fn test_root_cause_audit_regressions_v2() {
     fs::create_dir_all(v1_dir.join(".tmp_hidden")).unwrap();
     fs::write(v1_dir.join(".tmp_hidden/secret.py"), "secret").unwrap();
 
-    // 1. checkout 拒绝悬空分支指针（避免后续 commit panic）
+    // 1. switch_branch 拒绝悬空分支指针（避免后续 commit panic）
     let mut idx = index_mgr.read_index(root).unwrap();
     idx.branches.insert("dangling".to_string(), Some("v999".to_string()));
     index_mgr.write_index(root, &idx).unwrap();
-    let chk = BranchService::switch(root, &index_mgr, "dangling");
+    let chk = BranchService::switch_branch(root, &index_mgr, "dangling", None);
     assert!(matches!(chk, Err(VcsError::VersionNotFound(_))));
 
     // 2. resolve_readable_file 与 DiffEngine 统一拦截 .lock / .tmp_*（Windows 含大小写）
@@ -1439,7 +1455,7 @@ fn test_independent_audit_regressions_v3() {
     )
     .unwrap();
     BranchService::create_branch(&good_ws, &index_mgr, "exp", Some(&v2.id)).unwrap();
-    VersionService::delete_version(&good_ws, &index_mgr, &v2.id).unwrap();
+    VersionService::delete_version(&good_ws, &index_mgr, &v2.id, None).unwrap();
     let idx = index_mgr.read_index(&good_ws).unwrap();
     assert_eq!(idx.branches.get("exp").and_then(|v| v.as_deref()), Some(v1.id.as_str()));
 
@@ -1454,6 +1470,7 @@ fn test_independent_audit_regressions_v3() {
         UpdateVersionArgs {
             dir: Some(v1.id.clone()),
             branch: None,
+            parents: None,
             title: None,
             summary: None,
         },
@@ -1469,6 +1486,7 @@ fn test_independent_audit_regressions_v3() {
         UpdateVersionArgs {
             dir: Some("gone_dir".to_string()),
             branch: None,
+            parents: None,
             title: None,
             summary: None,
         },
@@ -1503,6 +1521,7 @@ fn test_independent_audit_regressions_v3() {
             UpdateVersionArgs {
                 dir: Some("   ".to_string()),
                 branch: None,
+                parents: None,
                 title: None,
                 summary: None,
             },
@@ -1568,21 +1587,37 @@ fn test_update_version_branch_updates_pointers_and_guards() {
     seed_idx.branches.insert("other".to_string(), None);
     fs::write(ws.join("cqvcs.yaml"), serde_yaml::to_string(&seed_idx).unwrap()).unwrap();
 
-    // 1. 校验失败时（不存在分支 / 保留名）不应误重命名物理目录
-    let err_missing = VersionService::update_version_meta(
+    // 1. 校验失败时（非法分支名 / 保留名 / 空白标题）不应误重命名物理目录；合法新分支名自动创建
+    let err_bad_br = VersionService::update_version_meta(
         &ws,
         &index_mgr,
         &v2.id,
         UpdateVersionArgs {
             dir: Some("should_not_rename".to_string()),
-            branch: Some("missing_br".to_string()),
+            branch: Some("HEAD".to_string()),
+            parents: None,
             title: None,
             summary: None,
         },
     );
-    assert!(matches!(err_missing, Err(VcsError::BranchNotFound(_))));
+    assert!(err_bad_br.is_err());
     assert!(ws.join("b_v2").is_dir());
     assert!(!ws.join("should_not_rename").exists());
+    let err_blank_title = VersionService::update_version_meta(
+        &ws,
+        &index_mgr,
+        &v2.id,
+        UpdateVersionArgs {
+            dir: Some("should_not_rename_title".to_string()),
+            branch: None,
+            parents: None,
+            title: Some("   ".to_string()),
+            summary: None,
+        },
+    );
+    assert!(matches!(err_blank_title, Err(VcsError::InvalidOperation(_))));
+    assert!(ws.join("b_v2").is_dir());
+    assert!(!ws.join("should_not_rename_title").exists());
 
     let err_reserved = VersionService::update_version_meta(
         &ws,
@@ -1591,6 +1626,7 @@ fn test_update_version_branch_updates_pointers_and_guards() {
         UpdateVersionArgs {
             dir: None,
             branch: Some("HEAD".to_string()),
+            parents: None,
             title: None,
             summary: None,
         },
@@ -1606,6 +1642,7 @@ fn test_update_version_branch_updates_pointers_and_guards() {
         UpdateVersionArgs {
             dir: None,
             branch: Some("exp".to_string()),
+            parents: None,
             title: None,
             summary: None,
         },
@@ -1621,6 +1658,7 @@ fn test_update_version_branch_updates_pointers_and_guards() {
         UpdateVersionArgs {
             dir: None,
             branch: Some("exp".to_string()),
+            parents: None,
             title: None,
             summary: None,
         },
@@ -1641,6 +1679,7 @@ fn test_update_version_branch_updates_pointers_and_guards() {
         UpdateVersionArgs {
             dir: None,
             branch: Some("exp".to_string()),
+            parents: None,
             title: None,
             summary: None,
         },
@@ -1660,6 +1699,7 @@ fn test_update_version_branch_updates_pointers_and_guards() {
         UpdateVersionArgs {
             dir: None,
             branch: Some("other".to_string()),
+            parents: None,
             title: None,
             summary: None,
         },
@@ -1669,6 +1709,298 @@ fn test_update_version_branch_updates_pointers_and_guards() {
     assert_eq!(idx3.branches.get("exp").and_then(|v| v.as_deref()), Some(v1.id.as_str()));
     assert_eq!(idx3.branches.get("other").and_then(|v| v.as_deref()), Some(v2.id.as_str()));
     assert_eq!(idx3.active_branch, "other");
+}
+
+#[test]
+fn test_v3_topology_parents_delete_head_and_trash_cleanup() {
+    use carrotquant_vcs_lib::core::version_service::{
+        CreateVersionArgs, UpdateVersionArgs, VersionService,
+    };
+    use carrotquant_vcs_lib::core::workspace::WorkspaceManager;
+    use carrotquant_vcs_lib::errors::VcsError;
+
+    let _lock = TEST_CFG_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+    let dir = tempdir().unwrap();
+    let cfg_path = dir.path().join("v3_topo_cfg.yaml");
+    let _env = ConfigEnvGuard::set(&cfg_path);
+    let ws = dir.path().join("ws");
+    let index_mgr = IndexManager::new();
+    let ws_mgr = WorkspaceManager::new();
+    ws_mgr.open_workspace(&ws).unwrap();
+
+    // 构建 v1, v2, v3 均为独立根（便于测逆序拓扑 v3 -> v2 -> v1）
+    let v1 = VersionService::create_empty_version(
+        &ws,
+        &index_mgr,
+        CreateVersionArgs {
+            dir: "n1".to_string(),
+            title: "N1".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "main".to_string(),
+            is_empty: true,
+            expect_head: None,
+        },
+        true,
+    )
+    .unwrap();
+    let v2 = VersionService::create_empty_version(
+        &ws,
+        &index_mgr,
+        CreateVersionArgs {
+            dir: "n2".to_string(),
+            title: "N2".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "b2".to_string(),
+            is_empty: true,
+            expect_head: None,
+        },
+        true,
+    )
+    .unwrap();
+    let v3 = VersionService::create_empty_version(
+        &ws,
+        &index_mgr,
+        CreateVersionArgs {
+            dir: "n3".to_string(),
+            title: "N3".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "b3".to_string(),
+            is_empty: true,
+            expect_head: None,
+        },
+        true,
+    )
+    .unwrap();
+
+    // 1. 原地改 parents 形成逆序链 v3 -> v2 -> v1；自引用与成环必须被拦截
+    VersionService::update_version_meta(
+        &ws,
+        &index_mgr,
+        &v2.id,
+        UpdateVersionArgs {
+            dir: None,
+            branch: None,
+            parents: Some(vec![v3.id.clone(), v3.id.clone()]),
+            title: None,
+            summary: None,
+        },
+    )
+    .unwrap();
+    VersionService::update_version_meta(
+        &ws,
+        &index_mgr,
+        &v1.id,
+        UpdateVersionArgs {
+            dir: None,
+            branch: None,
+            parents: Some(vec![v2.id.clone()]),
+            title: None,
+            summary: None,
+        },
+    )
+    .unwrap();
+    let idx_chain = index_mgr.read_index(&ws).unwrap();
+    assert_eq!(idx_chain.versions.get(&v2.id).unwrap().parents, vec![v3.id.clone()]);
+    assert_eq!(
+        DagEngine::topo_order_ids_desc(&idx_chain.versions),
+        vec![v1.id.clone(), v2.id.clone(), v3.id.clone()]
+    );
+    assert!(matches!(
+        VersionService::update_version_meta(
+            &ws,
+            &index_mgr,
+            &v3.id,
+            UpdateVersionArgs {
+                dir: None,
+                branch: None,
+                parents: Some(vec![v3.id.clone()]),
+                title: None,
+                summary: None,
+            },
+        ),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    assert!(matches!(
+        VersionService::update_version_meta(
+            &ws,
+            &index_mgr,
+            &v3.id,
+            UpdateVersionArgs {
+                dir: None,
+                branch: None,
+                parents: Some(vec![v1.id.clone()]),
+                title: None,
+                summary: None,
+            },
+        ),
+        Err(VcsError::CycleDetected(_))
+    ));
+
+    // 2. 零猜兜底：先切回 v1（main），再将非活跃的无关大号根节点 v4 迁入 main（头为 v1）不得抢走头指针
+    let v4 = VersionService::create_empty_version(
+        &ws,
+        &index_mgr,
+        CreateVersionArgs {
+            dir: "n4".to_string(),
+            title: "N4".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "b4".to_string(),
+            is_empty: true,
+            expect_head: None,
+        },
+        true,
+    )
+    .unwrap();
+    carrotquant_vcs_lib::core::branch_service::BranchService::switch(&ws, &index_mgr, &v1.id).unwrap();
+    VersionService::update_version_meta(
+        &ws,
+        &index_mgr,
+        &v4.id,
+        UpdateVersionArgs {
+            dir: None,
+            branch: Some("main".to_string()),
+            parents: None,
+            title: None,
+            summary: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        index_mgr.read_index(&ws).unwrap().branches.get("main").and_then(|v| v.as_deref()),
+        Some(v1.id.as_str())
+    );
+
+    // 3. 多并行叶节点删除分支头：不传 --head 拒绝且不动回收站；显式传 --head 成功回拨
+    let mut seed = index_mgr.read_index(&ws).unwrap();
+    seed.versions.get_mut(&v2.id).unwrap().branch = "main".to_string();
+    seed.versions.get_mut(&v3.id).unwrap().branch = "main".to_string();
+    seed.versions.get_mut(&v3.id).unwrap().parents = Vec::new();
+    seed.versions.get_mut(&v2.id).unwrap().parents = Vec::new();
+    seed.versions.get_mut(&v1.id).unwrap().parents = Vec::new();
+    seed.branches.insert("main".to_string(), Some(v1.id.clone()));
+    fs::write(ws.join("cqvcs.yaml"), serde_yaml::to_string(&seed).unwrap()).unwrap();
+
+    assert!(matches!(
+        VersionService::delete_version(&ws, &index_mgr, &v1.id, None),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    assert!(ws.join("n1").is_dir());
+    VersionService::delete_version(&ws, &index_mgr, &v1.id, Some(&v2.id)).unwrap();
+    assert_eq!(
+        index_mgr.read_index(&ws).unwrap().branches.get("main").and_then(|v| v.as_deref()),
+        Some(v2.id.as_str())
+    );
+
+    // 4. trash restore 自动清洗已失效的悬空父引用
+    VersionService::update_version_meta(
+        &ws,
+        &index_mgr,
+        &v2.id,
+        UpdateVersionArgs {
+            dir: None,
+            branch: None,
+            parents: Some(vec![v3.id.clone()]),
+            title: None,
+            summary: None,
+        },
+    )
+    .unwrap();
+    VersionService::delete_version(&ws, &index_mgr, &v2.id, Some(&v4.id)).unwrap();
+    VersionService::delete_version(&ws, &index_mgr, &v3.id, None).unwrap();
+    let restored_v2 = VersionService::restore_version(&ws, &index_mgr, &v2.id).unwrap();
+    assert!(restored_v2.parents.is_empty());
+
+    // 5. reindex scanned_count 不包含非法/保留名未纳管目录
+    fs::create_dir_all(ws.join("HEAD")).unwrap();
+    fs::create_dir_all(ws.join("valid_untracked")).unwrap();
+    let r = ws_mgr.reindex().unwrap();
+    assert_eq!(r.scanned_count, 3); // n2 + n4 + valid_untracked（跳过 HEAD）
+    assert!(index_mgr.read_index(&ws).unwrap().versions.values().all(|m| m.dir != "HEAD"));
+
+    // 6. P1 回归：--head 禁止指向非叶祖先，且借用分支多父候选禁止被无关版本劫持
+    let mut p1_idx = index_mgr.read_index(&ws).unwrap();
+    let v5_id = "v5".to_string();
+    let v6_id = "v6".to_string();
+    let v7_id = "v7".to_string();
+    p1_idx.versions.insert(
+        v5_id.clone(),
+        VersionMeta {
+            dir: "p5".to_string(),
+            parents: vec![],
+            branch: "b_p1".to_string(),
+            title: "P5".to_string(),
+            created_at: "".to_string(),
+            summary: "".to_string(),
+        },
+    );
+    p1_idx.versions.insert(
+        v6_id.clone(),
+        VersionMeta {
+            dir: "p6".to_string(),
+            parents: vec![v5_id.clone()],
+            branch: "b_p1".to_string(),
+            title: "P6".to_string(),
+            created_at: "".to_string(),
+            summary: "".to_string(),
+        },
+    );
+    p1_idx.versions.insert(
+        v7_id.clone(),
+        VersionMeta {
+            dir: "p7".to_string(),
+            parents: vec![],
+            branch: "b_p1".to_string(),
+            title: "P7".to_string(),
+            created_at: "".to_string(),
+            summary: "".to_string(),
+        },
+    );
+    p1_idx.versions.insert(
+        "v8".to_string(),
+        VersionMeta {
+            dir: "p8".to_string(),
+            parents: vec![],
+            branch: "b_p1".to_string(),
+            title: "P8".to_string(),
+            created_at: "".to_string(),
+            summary: "".to_string(),
+        },
+    );
+    p1_idx.branches.insert("b_p1".to_string(), Some("v8".to_string()));
+    // 非叶祖先 v5 必须被拒绝，叶节点 v6 通过
+    assert!(matches!(
+        DagEngine::prune_version_with_head(&mut p1_idx.clone(), "v8", Some("v5")),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    DagEngine::prune_version_with_head(&mut p1_idx.clone(), "v8", Some("v6")).unwrap();
+
+    // 借用分支多父候选禁止传入无关节点 v7 劫持
+    p1_idx.versions.insert(
+        "v9".to_string(),
+        VersionMeta {
+            dir: "p9".to_string(),
+            parents: vec![v5_id.clone(), v6_id.clone()],
+            branch: "owner".to_string(),
+            title: "P9".to_string(),
+            created_at: "".to_string(),
+            summary: "".to_string(),
+        },
+    );
+    p1_idx.branches.insert("owner".to_string(), Some("v9".to_string()));
+    p1_idx.branches.insert("borrower".to_string(), Some("v9".to_string()));
+    assert!(matches!(
+        DagEngine::prune_version_with_head(&mut p1_idx.clone(), "v9", Some("v7")),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    DagEngine::prune_version_with_head(&mut p1_idx, "v9", Some("v6")).unwrap();
+    assert_eq!(
+        p1_idx.branches.get("borrower").and_then(|v| v.as_deref()),
+        Some("v6")
+    );
 }
 
 #[test]
@@ -1747,6 +2079,725 @@ fn test_metric_read_blocks_internal_files_and_normalizes_slashes() {
     });
     let detail = index_mgr.get_version_detail(root, &index, "v1").unwrap();
     assert_eq!(detail.metrics.unwrap()["sharpe"], serde_json::json!(1.23));
+}
+
+#[test]
+fn test_v3_audit_strictness_and_non_vn_ordering() {
+    use carrotquant_vcs_lib::core::branch_service::BranchService;
+    use carrotquant_vcs_lib::core::version_service::{
+        CreateVersionArgs, MergeVersionsArgs, UpdateVersionArgs, VersionService,
+    };
+    use carrotquant_vcs_lib::errors::VcsError;
+
+    let _lock = TEST_CFG_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+    let tmp = tempdir().unwrap();
+    let cfg_path = tmp.path().join("v3_strict_cfg.yaml");
+    let _env = ConfigEnvGuard::set(&cfg_path);
+    let ws = tmp.path().join("ws_strict");
+    let ws_mgr = WorkspaceManager::new();
+    let index_mgr = IndexManager::new();
+    ws_mgr.open_workspace(&ws).unwrap();
+
+    // 1. 非 v{N} 与 v0 在 branch_leaves / topo_order_ids_desc（堆与环路补齐）口径一致
+    let mk_meta = |dir: &str, branch: &str, parents: Vec<&str>| VersionMeta {
+        dir: dir.to_string(),
+        parents: parents.into_iter().map(str::to_string).collect(),
+        branch: branch.to_string(),
+        title: dir.to_string(),
+        created_at: "2026-01-01 00:00:00".to_string(),
+        summary: "".to_string(),
+    };
+    let mut versions = HashMap::new();
+    for id in ["v0", "v1", "v10", "alpha", "beta"] {
+        versions.insert(id.to_string(), mk_meta(id, "main", vec![]));
+    }
+    let expected = vec![
+        "beta".to_string(),
+        "alpha".to_string(),
+        "v10".to_string(),
+        "v1".to_string(),
+        "v0".to_string(),
+    ];
+    assert_eq!(DagEngine::branch_leaves(&versions, "main"), expected);
+    assert_eq!(DagEngine::topo_order_ids_desc(&versions), expected);
+    // 环路补齐也必须保持完全相同的降序口径
+    let mut cyc = HashMap::new();
+    cyc.insert("v0".to_string(), mk_meta("v0", "main", vec!["alpha"]));
+    cyc.insert("alpha".to_string(), mk_meta("alpha", "main", vec!["beta"]));
+    cyc.insert("beta".to_string(), mk_meta("beta", "main", vec!["v10"]));
+    cyc.insert("v10".to_string(), mk_meta("v10", "main", vec!["v1"]));
+    cyc.insert("v1".to_string(), mk_meta("v1", "main", vec!["v0"]));
+    assert_eq!(DagEngine::topo_order_ids_desc(&cyc), expected);
+
+    // 2. prune_version_with_head 严格 --head 校验、前沿父去冗余与双分支删除
+    let mut idx = index_mgr.read_index(&ws).unwrap();
+    idx.versions.insert("v1".to_string(), mk_meta("d1", "main", vec![]));
+    idx.versions.insert("v2".to_string(), mk_meta("d2", "main", vec!["v1"]));
+    idx.versions.insert("v3".to_string(), mk_meta("d3", "other", vec![]));
+    idx.branches.insert("main".to_string(), Some("v2".to_string()));
+    idx.branches.insert("other".to_string(), Some("v3".to_string()));
+    idx.active_version = Some("v2".to_string());
+    // 非头节点传 --head 拒绝
+    assert!(matches!(
+        DagEngine::prune_version_with_head(&mut idx.clone(), "v1", Some("v2")),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    // 单叶分支传无关 --head 拒绝，传唯一叶通过
+    assert!(matches!(
+        DagEngine::prune_version_with_head(&mut idx.clone(), "v2", Some("v3")),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    let mut single_ok = idx.clone();
+    DagEngine::prune_version_with_head(&mut single_ok, "v2", Some("v1")).unwrap();
+    assert_eq!(single_ok.branches.get("main").and_then(|v| v.as_deref()), Some("v1"));
+
+    // 删光唯一分支版本时传无关 --head 拒绝
+    let mut solo = index_mgr.read_index(&ws).unwrap();
+    solo.versions.insert("v1".to_string(), mk_meta("d1", "main", vec![]));
+    solo.versions.insert("v2".to_string(), mk_meta("d2", "exp", vec![]));
+    solo.branches.insert("main".to_string(), Some("v1".to_string()));
+    solo.branches.insert("exp".to_string(), Some("v2".to_string()));
+    solo.active_version = Some("v1".to_string());
+    assert!(matches!(
+        DagEngine::prune_version_with_head(&mut solo.clone(), "v1", Some("v2")),
+        Err(VcsError::InvalidOperation(_))
+    ));
+
+    // 双分支同时存在多叶歧义时，--head 无法同时满足两分支必须拒绝
+    let mut dual = index_mgr.read_index(&ws).unwrap();
+    for (id, br) in [("v1", "main"), ("v2", "main"), ("v3", "main"), ("v4", "exp"), ("v5", "exp")] {
+        dual.versions.insert(id.to_string(), mk_meta(id, br, vec![]));
+    }
+    dual.branches.insert("main".to_string(), Some("v1".to_string()));
+    dual.branches.insert("exp".to_string(), Some("v1".to_string()));
+    assert!(matches!(
+        DagEngine::prune_version_with_head(&mut dual.clone(), "v1", Some("v2")),
+        Err(VcsError::InvalidOperation(_))
+    ));
+
+    // 借用分支父母含祖先关系时，自动裁剪为前沿父节点 v6（None 直接成功，Some("v5") 被拒）
+    let mut front = index_mgr.read_index(&ws).unwrap();
+    front.versions.insert("v5".to_string(), mk_meta("d5", "b1", vec![]));
+    front.versions.insert("v6".to_string(), mk_meta("d6", "b1", vec!["v5"]));
+    front.versions.insert("v9".to_string(), mk_meta("d9", "owner", vec!["v5", "v6"]));
+    front.branches.insert("b1".to_string(), Some("v6".to_string()));
+    front.branches.insert("owner".to_string(), Some("v9".to_string()));
+    front.branches.insert("borrower".to_string(), Some("v9".to_string()));
+    assert!(matches!(
+        DagEngine::prune_version_with_head(&mut front.clone(), "v9", Some("v5")),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    DagEngine::prune_version_with_head(&mut front, "v9", None).unwrap();
+    assert_eq!(front.branches.get("borrower").and_then(|v| v.as_deref()), Some("v6"));
+
+    // 删除 active_branch 唯一版本时优先回到存活父节点，而非跨分支跳至更大 v{N} 叶
+    let mut act_idx = index_mgr.read_index(&ws).unwrap();
+    act_idx.versions.insert("v1".to_string(), mk_meta("d1", "main", vec![]));
+    act_idx.versions.insert("v2".to_string(), mk_meta("d2", "exp", vec!["v1"]));
+    act_idx.versions.insert("v99".to_string(), mk_meta("d99", "other", vec![]));
+    act_idx.branches.insert("main".to_string(), Some("v1".to_string()));
+    act_idx.branches.insert("exp".to_string(), Some("v2".to_string()));
+    act_idx.branches.insert("other".to_string(), Some("v99".to_string()));
+    act_idx.active_branch = "exp".to_string();
+    act_idx.active_version = Some("v2".to_string());
+    DagEngine::prune_version_with_head(&mut act_idx, "v2", None).unwrap();
+    assert_eq!(act_idx.active_version.as_deref(), Some("v1"));
+    assert_eq!(act_idx.active_branch, "main");
+
+    // 3. VersionService 拒空白 --head / --expect-head / --base，meta -b 拒 HEAD 脱离及原父回拨
+    let v1 = VersionService::create_empty_version(
+        &ws,
+        &index_mgr,
+        CreateVersionArgs {
+            dir: "n_one".to_string(),
+            title: "One".to_string(),
+            summary: "s1".to_string(),
+            parent: None,
+            branch: "main".to_string(),
+            is_empty: true,
+            expect_head: None,
+        },
+        true,
+    )
+    .unwrap();
+    assert!(matches!(
+        VersionService::delete_version(&ws, &index_mgr, &v1.id, Some("   ")),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    assert!(matches!(
+        VersionService::fork_version(
+            &ws,
+            &index_mgr,
+            CreateVersionArgs {
+                dir: "n_bad_eh".to_string(),
+                title: "Bad".to_string(),
+                summary: "".to_string(),
+                parent: None,
+                branch: "main".to_string(),
+                is_empty: false,
+                expect_head: Some("   ".to_string()),
+            },
+        ),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    BranchService::create_branch(&ws, &index_mgr, "exp", None).unwrap();
+    let v2 = VersionService::create_empty_version(
+        &ws,
+        &index_mgr,
+        CreateVersionArgs {
+            dir: "n_two".to_string(),
+            title: "Two".to_string(),
+            summary: "s2".to_string(),
+            parent: Some(v1.id.clone()),
+            branch: "exp".to_string(),
+            is_empty: true,
+            expect_head: None,
+        },
+        false,
+    )
+    .unwrap();
+    assert!(matches!(
+        VersionService::merge_versions(
+            &ws,
+            &index_mgr,
+            MergeVersionsArgs {
+                dir: "n_bad_base".to_string(),
+                title: "M".to_string(),
+                summary: "m".to_string(),
+                parents: vec![v1.id.clone(), v2.id.clone()],
+                branch: "main".to_string(),
+                base_parent: Some("  ".to_string()),
+                expect_head: None,
+            },
+        ),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    // 当前 HEAD 在 v1（main），而 iso 头在无关节点 v3（非 v1 后代），拒绝把 active_version 迁往 iso
+    let mut iso_idx = index_mgr.read_index(&ws).unwrap();
+    iso_idx.branches.insert("iso".to_string(), None);
+    index_mgr.write_index(&ws, &iso_idx).unwrap();
+    let _v3 = VersionService::create_empty_version(
+        &ws,
+        &index_mgr,
+        CreateVersionArgs {
+            dir: "n_three".to_string(),
+            title: "Three".to_string(),
+            summary: "".to_string(),
+            parent: None,
+            branch: "iso".to_string(),
+            is_empty: true,
+            expect_head: None,
+        },
+        true,
+    )
+    .unwrap();
+    // 切回 v1 (main)，确保 v1 为当前 active_version，而 iso 头仍为无关节点 v3
+    BranchService::switch(&ws, &index_mgr, &v1.id).unwrap();
+    assert!(matches!(
+        VersionService::update_version_meta(
+            &ws,
+            &index_mgr,
+            &v1.id,
+            UpdateVersionArgs {
+                dir: None,
+                branch: Some("iso".to_string()),
+                parents: None,
+                title: None,
+                summary: None,
+            },
+        ),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    // title/summary trim 一致性
+    let trimmed = VersionService::update_version_meta(
+        &ws,
+        &index_mgr,
+        &v2.id,
+        UpdateVersionArgs {
+            dir: None,
+            branch: None,
+            parents: None,
+            title: Some("  Trimmed T  ".to_string()),
+            summary: Some("  Trimmed S  ".to_string()),
+        },
+    )
+    .unwrap();
+    assert_eq!(trimmed.meta.title, "Trimmed T");
+    assert_eq!(trimmed.meta.summary, "Trimmed S");
+
+    // 迁出 old_branch 时若多并行叶节点且原直接父不唯一，拒绝；若原直接父唯一命中，即使同时改 parents 也按原父回拨
+    let mut mb = index_mgr.read_index(&ws).unwrap();
+    mb.versions.insert("v10".to_string(), mk_meta("mb10", "oldb", vec![]));
+    mb.versions.insert("v11".to_string(), mk_meta("mb11", "oldb", vec![]));
+    mb.versions.insert("v12".to_string(), mk_meta("mb12", "oldb", vec!["v10"]));
+    mb.branches.insert("oldb".to_string(), Some("v12".to_string()));
+    mb.branches.insert("dstb".to_string(), None);
+    mb.active_branch = "main".to_string();
+    mb.active_version = Some(v1.id.clone());
+    fs::create_dir_all(ws.join("mb10")).unwrap();
+    fs::create_dir_all(ws.join("mb11")).unwrap();
+    fs::create_dir_all(ws.join("mb12")).unwrap();
+    index_mgr.write_index(&ws, &mb).unwrap();
+    VersionService::update_version_meta(
+        &ws,
+        &index_mgr,
+        "v12",
+        UpdateVersionArgs {
+            dir: None,
+            branch: Some("dstb".to_string()),
+            parents: Some(vec!["v11".to_string()]), // 同时改新父为 v11，原父仍为 v10
+            title: None,
+            summary: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        index_mgr.read_index(&ws).unwrap().branches.get("oldb").and_then(|v| v.as_deref()),
+        Some("v10")
+    );
+    // 准备一个无原父命中的多叶迁出场景 -> 拒绝
+    let mut mb_amb = index_mgr.read_index(&ws).unwrap();
+    mb_amb.versions.insert("v13".to_string(), mk_meta("mb13", "oldb2", vec![]));
+    mb_amb.versions.insert("v14".to_string(), mk_meta("mb14", "oldb2", vec![]));
+    mb_amb.versions.insert("v15".to_string(), mk_meta("mb15", "oldb2", vec![]));
+    mb_amb.branches.insert("oldb2".to_string(), Some("v15".to_string()));
+    mb_amb.branches.insert("dstb2".to_string(), None);
+    fs::create_dir_all(ws.join("mb13")).unwrap();
+    fs::create_dir_all(ws.join("mb14")).unwrap();
+    fs::create_dir_all(ws.join("mb15")).unwrap();
+    index_mgr.write_index(&ws, &mb_amb).unwrap();
+    assert!(matches!(
+        VersionService::update_version_meta(
+            &ws,
+            &index_mgr,
+            "v15",
+            UpdateVersionArgs {
+                dir: None,
+                branch: Some("dstb2".to_string()),
+                parents: None,
+                title: None,
+                summary: None,
+            },
+        ),
+        Err(VcsError::InvalidOperation(_))
+    ));
+
+    // 4. trash restore 拒绝空 branch、缺 sidecar 无有效 active_branch 拒绝、混合有效+悬空父只保留有效
+    let mut tr_idx = index_mgr.read_index(&ws).unwrap();
+    let trash_dir = ws.join(".trash/v80");
+    fs::create_dir_all(&trash_dir).unwrap();
+    fs::write(
+        ws.join(".trash/v80.meta.json"),
+        serde_json::json!({
+            "version_id": "v80",
+            "deleted_at": "2026-01-01 00:00:00",
+            "original_meta": {
+                "dir": "tr_empty_br",
+                "parents": [v1.id, "v999"],
+                "branch": "",
+                "title": "Bad",
+                "created_at": "2026-01-01 00:00:00",
+                "summary": ""
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert!(TrashManager::restore_from_trash(&ws, "v80", &mut tr_idx).is_err());
+    // 修复 branch 后，混合父 [v1, v999] 仅保留 v1
+    fs::write(
+        ws.join(".trash/v80.meta.json"),
+        serde_json::json!({
+            "version_id": "v80",
+            "deleted_at": "2026-01-01 00:00:00",
+            "original_meta": {
+                "dir": "tr_mixed_p",
+                "parents": [v1.id, "v999"],
+                "branch": "main",
+                "title": "Mixed",
+                "created_at": "2026-01-01 00:00:00",
+                "summary": ""
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let restored = TrashManager::restore_from_trash(&ws, "v80", &mut tr_idx).unwrap();
+    assert_eq!(restored.parents, vec![v1.id.clone()]);
+    // 缺 sidecar 且 active_branch 不存在于 branches 时拒绝伪造 main
+    let trash_no_meta = ws.join(".trash/v81");
+    fs::create_dir_all(&trash_no_meta).unwrap();
+    let mut bad_idx = tr_idx.clone();
+    bad_idx.active_branch = "ghost_branch".to_string();
+    assert!(matches!(
+        TrashManager::restore_from_trash(&ws, "v81", &mut bad_idx),
+        Err(VcsError::InvalidOperation(_))
+    ));
+
+    // 5. reindex 全悬空分支且无新目录时重置 main: None；cursor_head 不跨分支抢头
+    let ws2 = tmp.path().join("ws_reindex_empty");
+    ws_mgr.open_workspace(&ws2).unwrap();
+    let mut dangling_idx = index_mgr.read_index(&ws2).unwrap();
+    dangling_idx.branches.clear();
+    dangling_idx.branches.insert("ghost".to_string(), Some("v999".to_string()));
+    dangling_idx.active_branch = "ghost".to_string();
+    dangling_idx.active_version = Some("v999".to_string());
+    index_mgr.write_index(&ws2, &dangling_idx).unwrap();
+    ws_mgr.reindex().unwrap();
+    let healed = index_mgr.read_index(&ws2).unwrap();
+    assert_eq!(healed.active_branch, "main");
+    assert_eq!(healed.branches.get("main").and_then(|v| v.as_deref()), None);
+    assert!(healed.active_version.is_none());
+
+    let ws3 = tmp.path().join("ws_reindex_branch");
+    ws_mgr.open_workspace(&ws3).unwrap();
+    fs::create_dir_all(ws3.join("exp_only")).unwrap();
+    let mut b_idx = index_mgr.read_index(&ws3).unwrap();
+    b_idx.versions.insert("v1".to_string(), mk_meta("exp_only", "exp", vec![]));
+    b_idx.branches.insert("main".to_string(), None);
+    b_idx.branches.insert("exp".to_string(), Some("v1".to_string()));
+    b_idx.active_branch = "main".to_string();
+    b_idx.active_version = None;
+    index_mgr.write_index(&ws3, &b_idx).unwrap();
+    ws_mgr.reindex().unwrap();
+    let after_b = index_mgr.read_index(&ws3).unwrap();
+    assert_eq!(after_b.branches.get("main").and_then(|v| v.as_deref()), None);
+    assert!(after_b.active_version.is_none());
+}
+
+#[test]
+fn test_v3_round2_audit_regressions() {
+    use carrotquant_vcs_lib::core::branch_service::BranchService;
+    use carrotquant_vcs_lib::core::version_service::{
+        CreateVersionArgs, UpdateVersionArgs, VersionService,
+    };
+    use carrotquant_vcs_lib::errors::VcsError;
+
+    let _lock = TEST_CFG_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+    let tmp = tempdir().unwrap();
+    let cfg_path = tmp.path().join("v3_r2_cfg.yaml");
+    let _env = ConfigEnvGuard::set(&cfg_path);
+    let ws_mgr = WorkspaceManager::new();
+    let index_mgr = IndexManager::new();
+
+    let mk = |dir: &str, branch: &str, parents: Vec<&str>| VersionMeta {
+        dir: dir.to_string(),
+        parents: parents.into_iter().map(str::to_string).collect(),
+        branch: branch.to_string(),
+        title: dir.to_string(),
+        created_at: "2026-01-01 00:00:00".to_string(),
+        summary: "".to_string(),
+    };
+
+    // 1. 等数值键 "v01" vs "v1" vs "v0" 在 branch_leaves 与 topo_order_ids_desc 口径一致
+    let mut eq_versions = HashMap::new();
+    for id in ["v0", "v01", "v1"] {
+        eq_versions.insert(id.to_string(), mk(id, "main", vec![]));
+    }
+    let eq_expected = vec!["v1".to_string(), "v01".to_string(), "v0".to_string()];
+    assert_eq!(DagEngine::branch_leaves(&eq_versions, "main"), eq_expected);
+    assert_eq!(DagEngine::topo_order_ids_desc(&eq_versions), eq_expected);
+
+    // 2. 双分支 1叶+1叶拒绝无关/局部 --head；1叶+2叶允许命中歧义叶；环路分支拒绝删除；借用 active_branch 不漂移
+    let seed_ws = tmp.path().join("seed_idx");
+    fs::create_dir_all(&seed_ws).unwrap();
+    let seed_idx = index_mgr.init_index(&seed_ws, "Seed").unwrap();
+    let mut dual_11 = seed_idx.clone();
+    dual_11.branches.clear();
+    dual_11.versions.insert("v1".to_string(), mk("d1", "a", vec![]));
+    dual_11.versions.insert("v2".to_string(), mk("d2", "a", vec![]));
+    dual_11.versions.insert("v3".to_string(), mk("d3", "b", vec![]));
+    dual_11.branches.insert("a".to_string(), Some("v1".to_string()));
+    dual_11.branches.insert("b".to_string(), Some("v1".to_string()));
+    assert!(matches!(
+        DagEngine::prune_version_with_head(&mut dual_11.clone(), "v1", Some("v2")),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    let mut dual_12 = dual_11.clone();
+    dual_12.versions.insert("v4".to_string(), mk("d4", "b", vec![]));
+    DagEngine::prune_version_with_head(&mut dual_12, "v1", Some("v3")).unwrap();
+    assert_eq!(dual_12.branches.get("a").and_then(|v| v.as_deref()), Some("v2"));
+    assert_eq!(dual_12.branches.get("b").and_then(|v| v.as_deref()), Some("v3"));
+
+    let mut cyc_br = seed_idx.clone();
+    cyc_br.versions.insert("v1".to_string(), mk("d1", "main", vec!["v2"]));
+    cyc_br.versions.insert("v2".to_string(), mk("d2", "main", vec!["v1"]));
+    cyc_br.versions.insert("v3".to_string(), mk("d3", "main", vec![]));
+    cyc_br.branches.insert("main".to_string(), Some("v3".to_string()));
+    assert!(matches!(
+        DagEngine::prune_version_with_head(&mut cyc_br.clone(), "v3", None),
+        Err(VcsError::CycleDetected(_))
+    ));
+
+    let mut borrowed_act = seed_idx.clone();
+    borrowed_act.versions.insert("v1".to_string(), mk("d1", "main", vec![]));
+    borrowed_act.versions.insert("v2".to_string(), mk("d2", "main", vec!["v1"]));
+    borrowed_act.versions.insert("v3".to_string(), mk("d3", "exp", vec!["v1"]));
+    borrowed_act.branches.insert("main".to_string(), Some("v2".to_string()));
+    borrowed_act.branches.insert("exp".to_string(), Some("v3".to_string()));
+    borrowed_act.active_branch = "exp".to_string();
+    borrowed_act.active_version = Some("v3".to_string());
+    // 让 v3 变成借用节点（归属 main，但 exp 头指向 v3），删 v3 后 exp 仍存在并回拨到 v1，不应飘移回 main
+    borrowed_act.versions.get_mut("v3").unwrap().branch = "main".to_string();
+    DagEngine::prune_version_with_head(&mut borrowed_act, "v3", None).unwrap();
+    assert_eq!(borrowed_act.active_branch, "exp");
+    assert_eq!(borrowed_act.active_version.as_deref(), Some("v1"));
+
+    // 3. 空白引用防绕过 & 重复 old_parents 不误报多叶歧义
+    let ws = tmp.path().join("ws_r2_service");
+    ws_mgr.open_workspace(&ws).unwrap();
+    let v1 = VersionService::create_empty_version(
+        &ws,
+        &index_mgr,
+        CreateVersionArgs {
+            dir: "r1".to_string(),
+            title: "R1".to_string(),
+            summary: "s1".to_string(),
+            parent: None,
+            branch: "main".to_string(),
+            is_empty: true,
+            expect_head: None,
+        },
+        true,
+    )
+    .unwrap();
+    assert!(matches!(
+        VersionService::fork_version(
+            &ws,
+            &index_mgr,
+            CreateVersionArgs {
+                dir: "r_bad_f".to_string(),
+                title: "Bad".to_string(),
+                summary: "s".to_string(),
+                parent: Some("   ".to_string()),
+                branch: "main".to_string(),
+                is_empty: false,
+                expect_head: None,
+            },
+        ),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    assert!(matches!(
+        VersionService::create_empty_version(
+            &ws,
+            &index_mgr,
+            CreateVersionArgs {
+                dir: "r_bad_root".to_string(),
+                title: "Bad".to_string(),
+                summary: "s".to_string(),
+                parent: Some("   ".to_string()),
+                branch: "main".to_string(),
+                is_empty: true,
+                expect_head: None,
+            },
+            true,
+        ),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    assert!(matches!(
+        VersionService::create_version(
+            &ws,
+            &index_mgr,
+            CreateVersionArgs {
+                dir: "r_ws_parent".to_string(),
+                title: "Bad".to_string(),
+                summary: "s".to_string(),
+                parent: Some("   ".to_string()),
+                branch: "main".to_string(),
+                is_empty: true,
+                expect_head: None,
+            },
+        ),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    assert!(matches!(
+        BranchService::create_branch_with_options(&ws, &index_mgr, "ws_br", Some("   "), false),
+        Err(VcsError::InvalidOperation(_))
+    ));
+    BranchService::create_branch_with_options(&ws, &index_mgr, "empty_br", Some(""), false).unwrap();
+
+    // 重复 old_parents: ["v10", "v10"] 迁出多叶分支仍唯一命中 v10
+    let mut dup_idx = index_mgr.read_index(&ws).unwrap();
+    dup_idx.versions.insert("v10".to_string(), mk("du10", "olddup", vec![]));
+    dup_idx.versions.insert("v11".to_string(), mk("du11", "olddup", vec![]));
+    dup_idx.versions.insert("v12".to_string(), mk("du12", "olddup", vec!["v10", "v10"]));
+    dup_idx.branches.insert("olddup".to_string(), Some("v12".to_string()));
+    dup_idx.branches.insert("dstdup".to_string(), None);
+    for d in ["du10", "du11", "du12"] {
+        fs::create_dir_all(ws.join(d)).unwrap();
+    }
+    index_mgr.write_index(&ws, &dup_idx).unwrap();
+    VersionService::update_version_meta(
+        &ws,
+        &index_mgr,
+        "v12",
+        UpdateVersionArgs {
+            dir: None,
+            branch: Some("dstdup".to_string()),
+            parents: None,
+            title: None,
+            summary: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        index_mgr.read_index(&ws).unwrap().branches.get("olddup").and_then(|v| v.as_deref()),
+        Some("v10")
+    );
+
+    // 4. trash restore 重复父引用去重 + original_meta: null 失败时保留 .trash 目录
+    let mut tr_idx = index_mgr.read_index(&ws).unwrap();
+    fs::create_dir_all(ws.join(".trash/v90")).unwrap();
+    fs::write(
+        ws.join(".trash/v90.meta.json"),
+        serde_json::json!({
+            "version_id": "v90",
+            "deleted_at": "2026-01-01 00:00:00",
+            "original_meta": {
+                "dir": "tr_dup_p",
+                "parents": [v1.id, v1.id, "v999"],
+                "branch": "main",
+                "title": "Dup",
+                "created_at": "2026-01-01 00:00:00",
+                "summary": ""
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let r90 = TrashManager::restore_from_trash(&ws, "v90", &mut tr_idx).unwrap();
+    assert_eq!(r90.parents, vec![v1.id.clone()]);
+
+    fs::create_dir_all(ws.join(".trash/v91")).unwrap();
+    fs::write(
+        ws.join(".trash/v91.meta.json"),
+        r#"{"version_id":"v91","deleted_at":"2026-01-01 00:00:00","original_meta":null}"#,
+    )
+    .unwrap();
+    let mut bad_tr_idx = tr_idx.clone();
+    bad_tr_idx.active_branch = "ghost_br".to_string();
+    assert!(TrashManager::restore_from_trash(&ws, "v91", &mut bad_tr_idx).is_err());
+    assert!(ws.join(".trash/v91").is_dir());
+
+    // 5. reindex_dir: 悬空 active_branch + 新目录不产生悬空 meta.branch；不回拨既有分支头
+    let ws_d = tmp.path().join("ws_r2_dangling_new");
+    ws_mgr.open_workspace(&ws_d).unwrap();
+    fs::create_dir_all(ws_d.join("fresh_dir")).unwrap();
+    let mut d_idx = index_mgr.read_index(&ws_d).unwrap();
+    d_idx.branches.clear();
+    d_idx.branches.insert("ghost".to_string(), Some("v999".to_string()));
+    d_idx.active_branch = "ghost".to_string();
+    d_idx.active_version = Some("v999".to_string());
+    index_mgr.write_index(&ws_d, &d_idx).unwrap();
+    ws_mgr.reindex().unwrap();
+    let after_d = index_mgr.read_index(&ws_d).unwrap();
+    assert_eq!(after_d.active_branch, "main");
+    assert_eq!(after_d.versions.get("v1").unwrap().branch, "main");
+    assert_eq!(after_d.branches.get("main").and_then(|v| v.as_deref()), Some("v1"));
+
+    let ws_rw = tmp.path().join("ws_r2_no_rewind");
+    ws_mgr.open_workspace(&ws_rw).unwrap();
+    fs::create_dir_all(ws_rw.join("older_v1")).unwrap();
+    fs::create_dir_all(ws_rw.join("newer_v2")).unwrap();
+    let mut rw_idx = index_mgr.read_index(&ws_rw).unwrap();
+    rw_idx.versions.insert("v1".to_string(), mk("older_v1", "main", vec![]));
+    rw_idx.versions.insert("v2".to_string(), mk("newer_v2", "main", vec!["v1"]));
+    rw_idx.branches.insert("main".to_string(), Some("v2".to_string()));
+    rw_idx.active_branch = "main".to_string();
+    rw_idx.active_version = None;
+    index_mgr.write_index(&ws_rw, &rw_idx).unwrap();
+    ws_mgr.reindex().unwrap();
+    let after_rw = index_mgr.read_index(&ws_rw).unwrap();
+    assert_eq!(after_rw.branches.get("main").and_then(|v| v.as_deref()), Some("v2"));
+    assert_eq!(after_rw.active_version.as_deref(), Some("v2"));
+
+    // active_version = v1 但 branches[main] = v2 时新增目录应接在 v2 后而非从 v1 分叉
+    let mut fork_idx = index_mgr.read_index(&ws_rw).unwrap();
+    fork_idx.active_version = Some("v1".to_string());
+    index_mgr.write_index(&ws_rw, &fork_idx).unwrap();
+    fs::create_dir_all(ws_rw.join("added_v3")).unwrap();
+    ws_mgr.reindex().unwrap();
+    let after_fork = index_mgr.read_index(&ws_rw).unwrap();
+    assert_eq!(after_fork.versions.get("v3").unwrap().parents, vec!["v2".to_string()]);
+
+    // 6. resolve_safe_child 拒绝工作区内联接/符号链接，且 clone_version_dir 跳过内嵌联接目录
+    #[cfg(windows)]
+    {
+        let ws_sym = tmp.path().join("ws_r2_junc");
+        let target_dir = ws_sym.join("real_target");
+        let link_dir = ws_sym.join("junc_alias");
+        fs::create_dir_all(&target_dir).unwrap();
+        let st = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", link_dir.to_str().unwrap(), target_dir.to_str().unwrap()])
+            .status()
+            .unwrap();
+        assert!(st.success(), "mklink /J failed");
+        assert!(matches!(
+            file_ops::resolve_safe_child(&ws_sym, "junc_alias"),
+            Err(VcsError::PathTraversal(_))
+        ));
+
+        let src_clone = tmp.path().join("ws_r2_clone_src");
+        let dst_clone = tmp.path().join("ws_r2_clone_dst");
+        let ext_secret = tmp.path().join("ws_r2_ext_secret");
+        fs::create_dir_all(&src_clone).unwrap();
+        fs::create_dir_all(&ext_secret).unwrap();
+        fs::write(src_clone.join("ok.txt"), "ok").unwrap();
+        fs::write(ext_secret.join("secret.txt"), "secret").unwrap();
+        let inner_link = src_clone.join("nested_junc");
+        let st2 = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", inner_link.to_str().unwrap(), ext_secret.to_str().unwrap()])
+            .status()
+            .unwrap();
+        assert!(st2.success(), "nested mklink /J failed");
+        let matcher = file_ops::load_vcsignore(&src_clone);
+        file_ops::clone_version_dir(&src_clone, &dst_clone, &matcher).unwrap();
+        assert!(dst_clone.join("ok.txt").is_file());
+        assert!(!dst_clone.join("nested_junc").exists());
+    }
+
+    // 7. build_dag_graph 重复父边去重；update_version_meta 迁出环路旧分支报 CycleDetected；original_meta: null 有效分支可还原
+    let ws_g = tmp.path().join("ws_r2_graph_cyc");
+    ws_mgr.open_workspace(&ws_g).unwrap();
+    fs::create_dir_all(ws_g.join("g1")).unwrap();
+    fs::create_dir_all(ws_g.join("g2")).unwrap();
+    fs::create_dir_all(ws_g.join("g3")).unwrap();
+    let mut g_idx = index_mgr.read_index(&ws_g).unwrap();
+    g_idx.versions.insert("v1".to_string(), mk("g1", "main", vec![]));
+    g_idx.versions.insert("v2".to_string(), mk("g2", "main", vec!["v1", "v1"]));
+    g_idx.branches.insert("main".to_string(), Some("v2".to_string()));
+    g_idx.active_version = Some("v2".to_string());
+    let dag = DagEngine::build_dag_graph(&ws_g, &index_mgr, &g_idx).unwrap();
+    assert_eq!(dag.edges.len(), 1, "duplicate parent edges must be deduplicated");
+
+    g_idx.versions.insert("v3".to_string(), mk("g3", "cyc", vec!["v4"]));
+    g_idx.versions.insert("v4".to_string(), mk("g4", "cyc", vec!["v3"]));
+    g_idx.versions.insert("v5".to_string(), mk("g5", "cyc", vec![]));
+    fs::create_dir_all(ws_g.join("g4")).unwrap();
+    fs::create_dir_all(ws_g.join("g5")).unwrap();
+    g_idx.branches.insert("cyc".to_string(), Some("v5".to_string()));
+    index_mgr.write_index(&ws_g, &g_idx).unwrap();
+    assert!(matches!(
+        VersionService::update_version_meta(
+            &ws_g,
+            &index_mgr,
+            "v5",
+            UpdateVersionArgs {
+                dir: None,
+                branch: Some("dst_new".to_string()),
+                parents: None,
+                title: None,
+                summary: None,
+            },
+        ),
+        Err(VcsError::CycleDetected(_))
+    ));
+
+    let mut null_ok_idx = tr_idx.clone();
+    null_ok_idx.active_branch = "main".to_string();
+    let r91 = TrashManager::restore_from_trash(&ws, "v91", &mut null_ok_idx).unwrap();
+    assert_eq!(r91.branch, "main");
+    assert!(r91.parents.is_empty());
 }
 
 

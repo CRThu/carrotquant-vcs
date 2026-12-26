@@ -358,10 +358,12 @@ pub fn check_path_within(root: &Path, candidate: &Path) -> Result<PathBuf, VcsEr
     Ok(candidate.to_path_buf())
 }
 
-/// 安全解析根目录下的相对子路径（词法校验 + canonical 越界防御）
+/// 安全解析根目录下的相对子路径（词法校验 + 拒绝符号链接/Junction + canonical 越界防御）
 pub fn resolve_safe_child(root: &Path, rel_path: &str) -> Result<PathBuf, VcsError> {
     let clean_rel = sanitize_relative_path(rel_path)?;
     let candidate = root.join(&clean_rel);
+    // 在 canonicalize 前拦截工作区内符号链接/联接点，防止把 v1->v2 静默解析到目标目录
+    reject_symlink_or_reparse(&candidate, rel_path)?;
     check_path_within(root, &candidate)?;
     Ok(candidate)
 }
@@ -431,35 +433,49 @@ pub fn walk_version_entries<'a>(
     matcher: &'a Gitignore,
     skip_lock: bool,
 ) -> impl Iterator<Item = Result<(DirEntry, PathBuf), VcsError>> + 'a {
-    WalkDir::new(root)
-        .into_iter()
-        .filter_entry(move |entry| {
-            let Ok(rel) = entry.path().strip_prefix(root) else {
-                return true;
-            };
-            if rel.as_os_str().is_empty() {
-                return true;
+    // 显式驱动 WalkDir 迭代器：符号链接/联接点跳过下降；属性读取失败直接返回 Err，杜绝静默漏文件
+    let mut it = WalkDir::new(root).into_iter();
+    std::iter::from_fn(move || loop {
+        let entry = match it.next()? {
+            Ok(e) => e,
+            Err(e) => return Some(Err(VcsError::IoError(format!("遍历目录失败: {}", e)))),
+        };
+        let rel = match entry.path().strip_prefix(root) {
+            Ok(r) if r.as_os_str().is_empty() => continue,
+            Ok(r) => r.to_path_buf(),
+            Err(e) => return Some(Err(VcsError::IoError(e.to_string()))),
+        };
+        let is_dir = entry.file_type().is_dir();
+        if should_skip_internal(&rel, skip_lock) {
+            if is_dir {
+                it.skip_current_dir();
             }
-            if should_skip_internal(rel, skip_lock) {
-                return false;
+            continue;
+        }
+        // Windows NTFS Junction 的 file_type().is_symlink() 为 false，必须显式拦截 reparse point
+        match is_symlink_or_reparse(entry.path()) {
+            Ok(true) => {
+                if is_dir {
+                    it.skip_current_dir();
+                }
+                continue;
             }
-            // Windows NTFS Junction 的 file_type().is_symlink() 为 false，必须显式拦截 reparse point
-            if is_symlink_or_reparse(entry.path()).unwrap_or(true) {
-                return false;
+            Err(e) => {
+                if is_dir {
+                    it.skip_current_dir();
+                }
+                return Some(Err(e));
             }
-            !is_ignored(matcher, rel, entry.file_type().is_dir())
-        })
-        .filter_map(move |res| match res {
-            Ok(entry) => {
-                let rel = match entry.path().strip_prefix(root) {
-                    Ok(r) if r.as_os_str().is_empty() => return None,
-                    Ok(r) => r.to_path_buf(),
-                    Err(e) => return Some(Err(VcsError::IoError(e.to_string()))),
-                };
-                Some(Ok((entry, rel)))
+            Ok(false) => {}
+        }
+        if is_ignored(matcher, &rel, is_dir) {
+            if is_dir {
+                it.skip_current_dir();
             }
-            Err(e) => Some(Err(VcsError::IoError(format!("遍历目录失败: {}", e)))),
-        })
+            continue;
+        }
+        return Some(Ok((entry, rel)));
+    })
 }
 
 /// 创建空版本目录（不预置任何框架特定模板文件）

@@ -90,7 +90,9 @@ impl TrashManager {
         }
         let meta_path = Self::trash_meta_path(&trash_root, version_id);
         if meta_path.is_file() {
-            let _ = fs::remove_file(meta_path);
+            if let Err(e) = fs::remove_file(&meta_path) {
+                tracing::warn!("清理回收站元数据失败 {:?}: {}", meta_path, e);
+            }
         }
         Ok(())
     }
@@ -105,23 +107,41 @@ impl TrashManager {
         let mut items = Vec::new();
         for entry in fs::read_dir(&trash_root)? {
             let entry = entry?;
+            match file_ops::is_symlink_or_reparse(&entry.path()) {
+                Ok(true) => continue,
+                Err(e) => {
+                    tracing::warn!("跳过无法读取属性的回收站条目 {:?}: {}", entry.path(), e);
+                    continue;
+                }
+                Ok(false) => {}
+            }
             if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                 let ver_id = entry.file_name().to_string_lossy().to_string();
                 let meta_path = Self::trash_meta_path(&trash_root, &ver_id);
 
-                if meta_path.is_file() {
-                    match fs::read_to_string(&meta_path) {
-                        Ok(content) => match serde_json::from_str::<TrashItem>(&content) {
-                            Ok(item) => {
-                                items.push(item);
-                                continue;
+                match file_ops::is_symlink_or_reparse(&meta_path) {
+                    Ok(true) => {
+                        tracing::warn!("跳过符号链接或联接的回收站元数据 {:?}", meta_path);
+                    }
+                    Err(e) => {
+                        tracing::warn!("无法读取回收站元数据属性 {:?}: {}", meta_path, e);
+                    }
+                    Ok(false) => {
+                        if meta_path.is_file() {
+                            match fs::read_to_string(&meta_path) {
+                                Ok(content) => match serde_json::from_str::<TrashItem>(&content) {
+                                    Ok(item) => {
+                                        items.push(item);
+                                        continue;
+                                    }
+                                    Err(e) => {
+                                        tracing::warn!("解析回收站元数据失败 {:?}: {}", meta_path, e);
+                                    }
+                                },
+                                Err(e) => {
+                                    tracing::warn!("读取回收站元数据失败 {:?}: {}", meta_path, e);
+                                }
                             }
-                            Err(e) => {
-                                tracing::warn!("解析回收站元数据失败 {:?}: {}", meta_path, e);
-                            }
-                        },
-                        Err(e) => {
-                            tracing::warn!("读取回收站元数据失败 {:?}: {}", meta_path, e);
                         }
                     }
                 }
@@ -169,6 +189,7 @@ impl TrashManager {
 
         // 读取 sidecar 元数据，暂不删除（仅在 finalize_restore 中提交成功后清理）
         let meta_path = Self::trash_meta_path(&trash_root, version_id);
+        file_ops::reject_symlink_or_reparse(&meta_path, &format!(".trash/{}.meta.json", version_id))?;
         let restored_meta = if meta_path.is_file() {
             let content = fs::read_to_string(&meta_path)?;
             let item: TrashItem = serde_json::from_str(&content)
@@ -179,13 +200,33 @@ impl TrashManager {
         };
 
         let has_sidecar = restored_meta.is_some();
-        let meta = restored_meta.unwrap_or_else(|| VersionMeta {
-            dir: version_id.to_string(),
-            parents: Vec::new(),
-            branch: "main".to_string(),
-            title: version_id.to_string(),
-            created_at: file_ops::format_now(),
-            summary: "从回收站还原".to_string(),
+        let mut meta = match restored_meta {
+            Some(m) => m,
+            None => {
+                if !index.branches.contains_key(&index.active_branch) {
+                    return Err(VcsError::InvalidOperation(
+                        "回收站元数据缺失且当前无有效目标分支，无法自动还原".to_string(),
+                    ));
+                }
+                tracing::warn!(
+                    "回收站版本 '{}' 缺少有效 original_meta，将按当前活跃分支 '{}' 构建兜底元数据",
+                    version_id,
+                    index.active_branch
+                );
+                VersionMeta {
+                    dir: version_id.to_string(),
+                    parents: Vec::new(),
+                    branch: index.active_branch.clone(),
+                    title: version_id.to_string(),
+                    created_at: file_ops::format_now(),
+                    summary: "从回收站还原".to_string(),
+                }
+            }
+        };
+        // 清洗已不存在的悬空父引用并保序去重（保留自引用以便下方 detect_cycle 显式拦截损坏环路元数据）
+        let mut seen_parents = std::collections::HashSet::new();
+        meta.parents.retain(|p| {
+            (p == version_id || index.versions.contains_key(p)) && seen_parents.insert(p.clone())
         });
 
         let target_dir_name = IndexManager::version_dir_name(version_id, &meta);
@@ -195,9 +236,7 @@ impl TrashManager {
             file_ops::validate_safe_id(target_dir_name)?;
         }
         IndexManager::ensure_version_name_unique(index, target_dir_name, Some(version_id))?;
-        if !meta.branch.is_empty() {
-            BranchService::validate_branch_name(&meta.branch)?;
-        }
+        BranchService::validate_branch_name(&meta.branch)?;
         let target_dir = file_ops::resolve_safe_child(workspace_root, target_dir_name)?;
 
         if target_dir.exists() {
@@ -214,38 +253,54 @@ impl TrashManager {
 
         fs::create_dir_all(workspace_root)?;
 
-        // 移回物理目录
-        file_ops::move_dir_atomic(&trash_dir, &target_dir)?;
-
-        index.versions.insert(version_id.to_string(), meta.clone());
+        // 在暂存副本上先完成索引状态更新，避免后续校验失败导致已移回目录与原索引失步
+        let mut next_index = index.clone();
+        next_index.versions.insert(version_id.to_string(), meta.clone());
 
         // 若目标分支不存在或为空指针则恢复分支指针
         if !meta.branch.is_empty()
-            && index
+            && next_index
                 .branches
                 .get(&meta.branch)
                 .and_then(|s| s.as_deref())
                 .is_none()
         {
-            index
+            next_index
                 .branches
                 .insert(meta.branch.clone(), Some(version_id.to_string()));
         }
 
-        // 若当前工作区无激活版本，复用单点入口对齐 active_version 与 active_branch
-        if index.active_version.is_none() {
-            let _ = IndexManager::set_active_version_in_index(index, version_id);
+        // 移回物理目录；若活跃指针更新失败立即回滚目录移动
+        file_ops::move_dir_atomic(&trash_dir, &target_dir)?;
+        if next_index.active_version.is_none() {
+            if let Err(e) = IndexManager::set_active_version_in_index(&mut next_index, version_id) {
+                if let Err(rb_err) = file_ops::move_dir_atomic(&target_dir, &trash_dir) {
+                    tracing::error!(
+                        "回收站还原更新活跃指针失败且目录回滚失败 ({:?} -> {:?}): {}",
+                        target_dir, trash_dir, rb_err
+                    );
+                }
+                return Err(e);
+            }
         }
+        *index = next_index;
 
         Ok(meta)
     }
 
     /// 回收站还原索引落盘成功后清理 sidecar 元数据
     pub fn finalize_restore(workspace_root: &Path, version_id: &str) {
-        if let Ok(trash_root) = Self::safe_trash_root(workspace_root) {
-            let meta_path = Self::trash_meta_path(&trash_root, version_id);
-            if meta_path.is_file() {
-                let _ = fs::remove_file(meta_path);
+        let trash_root = match Self::safe_trash_root(workspace_root) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!("清理回收站元数据失败（无法解析 .trash）: {}", e);
+                return;
+            }
+        };
+        let meta_path = Self::trash_meta_path(&trash_root, version_id);
+        if let Err(e) = fs::remove_file(&meta_path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!("清理回收站元数据失败 {:?}: {}", meta_path, e);
             }
         }
     }

@@ -59,13 +59,13 @@ fn test_cli_fork_new_and_log() {
     run_vcs(&["init", &tmp_path]);
 
     // 0. 空工作区执行 fork 必须显式报错并提示使用 new（不隐式建空目录）
-    let (ok_empty_fork, _, err_empty_fork) = run_vcs(&["-C", &tmp_path, "fork", "-m", "should fail"]);
+    let (ok_empty_fork, _, err_empty_fork) = run_vcs(&["-C", &tmp_path, "fork", "-s", "should fail"]);
     assert!(!ok_empty_fork);
     assert!(err_empty_fork.contains("new"), "unexpected stderr: {}", err_empty_fork);
 
     // 1. 初始空版本 (v1，通过 new 创建空目录，cqvcs.yaml 使用新字段)
     let (ok, stdout, stderr) = run_vcs(&[
-        "-C", &tmp_path, "new", "-m", "初始基准", "-d", "v1_baseline",
+        "-C", &tmp_path, "new", "-s", "初始基准", "-d", "v1_baseline",
     ]);
     assert!(ok, "new v1 failed: {}", stderr);
     assert!(stdout.contains("v1"));
@@ -79,7 +79,7 @@ fn test_cli_fork_new_and_log() {
 
     // 2. fork 派生 (v2，默认从活跃版本 v1 克隆)
     let (ok, stdout, stderr) = run_vcs(&[
-        "-C", &tmp_path, "fork", "-m", "加入 RSI 过滤", "-d", "v2_rsi",
+        "-C", &tmp_path, "fork", "-s", "加入 RSI 过滤", "-d", "v2_rsi",
     ]);
     assert!(ok, "fork v2 failed: {}", stderr);
     assert!(stdout.contains("v2"));
@@ -88,7 +88,7 @@ fn test_cli_fork_new_and_log() {
 
     // 2.1 new 在非空工作区默认建空目录且保留 HEAD 血统 (parents: ["v2"])
     let (ok, stdout, stderr) = run_vcs(&[
-        "-C", &tmp_path, "new", "-m", "空目录但保留血统", "-d", "v3_empty_child",
+        "-C", &tmp_path, "new", "-s", "空目录但保留血统", "-d", "v3_empty_child",
     ]);
     assert!(ok, "new empty child failed: {}", stderr);
     assert!(stdout.contains("v3"));
@@ -99,12 +99,12 @@ fn test_cli_fork_new_and_log() {
 
     // 2.2 new --root 在非空分支上必须被拒绝；配新中文分支则创建 parents: [] 根节点
     let (ok_root_same, _, err_root_same) = run_vcs(&[
-        "-C", &tmp_path, "new", "-m", "bad root", "-d", "bad_root", "--root",
+        "-C", &tmp_path, "new", "-s", "bad root", "-d", "bad_root", "--root",
     ]);
     assert!(!ok_root_same);
     assert!(err_root_same.contains("INVALID_OPERATION"));
     let (ok_root_new, _, err_root_new) = run_vcs(&[
-        "-C", &tmp_path, "new", "-m", "独立课题A", "-d", "topic_a", "--root", "-b", "研究/课题A",
+        "-C", &tmp_path, "new", "-s", "独立课题A", "-d", "topic_a", "--root", "-b", "研究/课题A",
     ]);
     assert!(ok_root_new, "new --root on Chinese branch failed: {}", err_root_new);
     let (ok, show_v4, _) = run_vcs(&["-C", &tmp_path, "show", "v4"]);
@@ -112,7 +112,7 @@ fn test_cli_fork_new_and_log() {
     assert!(show_v4.contains("父级节点: []"));
     assert!(show_v4.contains("所属分支: 研究/课题A"));
 
-    // 3. 查看历史拓扑 log（按 ID 降序且包含路径）
+    // 3. 查看历史拓扑 log（按拓扑逆序且包含路径）
     let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "log"]);
     assert!(ok);
     let pos_v2 = stdout.find("v2").expect("v2 missing in log");
@@ -139,7 +139,7 @@ fn test_cli_branch_and_switch() {
     assert!(init_doc.get("workspace_name").is_none());
     assert!(init_doc["branches"]["main"].is_null());
 
-    run_vcs(&["-C", &tmp_path, "new", "-m", "Init"]);
+    run_vcs(&["-C", &tmp_path, "new", "-s", "Init"]);
 
     // 1. 创建分支（含中文分支）
     let (ok, _, stderr) = run_vcs(&["-C", &tmp_path, "branch", "feature/momentum"]);
@@ -147,32 +147,47 @@ fn test_cli_branch_and_switch() {
     let (ok, _, stderr) = run_vcs(&["-C", &tmp_path, "branch", "实验/动量"]);
     assert!(ok, "Chinese branch create failed: {}", stderr);
 
-    // 2. 切换分支（switch）
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "switch", "feature/momentum"]);
+    // 2. 切换分支（switch -b 存在即切，无 -b 不匹配分支名；分支与标签同名时彻底零冲突）
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "switch", "-b", "feature/momentum"]);
     assert!(ok);
     assert!(stdout.contains("feature/momentum"));
-    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "switch", "实验/动量"]);
+    assert!(!run_vcs(&["-C", &tmp_path, "switch", "feature/momentum"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "switch", "-b", "feature/momentum", "v1"]).0);
+    let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "switch", "-b", "实验/动量"]);
     assert!(ok);
     assert!(stdout.contains("实验/动量"));
 
-    // 3. 创建并切换新分支
+    // 3. 不存在则自动新建并切换，创建版本后非空分支禁止 branch -d
     let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "switch", "-b", "dev/exp"]);
     assert!(ok);
     assert!(stdout.contains("dev/exp"));
+    assert!(run_vcs(&["-C", &tmp_path, "new", "-s", "exp_base", "-d", "exp_base"]).0);
 
     // 4. 重命名分支
-    let (ok, _, _) = run_vcs(&["-C", &tmp_path, "branch", "-m", "feature/momentum", "feature/trend"]);
+    let (ok, _, _) = run_vcs(&["-C", &tmp_path, "branch", "-r", "feature/momentum", "feature/trend"]);
     assert!(ok);
 
-    // 5. 切换回 main 并删除 feature/trend
-    let (ok, _, _) = run_vcs(&["-C", &tmp_path, "switch", "main"]);
+    // 5. 切换回 main 并删除空分支 feature/trend；非空 dev/exp 禁止 branch -d
+    let (ok, _, _) = run_vcs(&["-C", &tmp_path, "switch", "-b", "main"]);
     assert!(ok);
     let (ok, _, _) = run_vcs(&["-C", &tmp_path, "branch", "-d", "feature/trend"]);
     assert!(ok);
+    assert!(!run_vcs(&["-C", &tmp_path, "branch", "-d", "dev/exp"]).0);
+
+    // 同名分支与标签隔离验证：分支 same_name -> v1(main)，标签 same_name -> v2(dev/exp)
+    assert!(run_vcs(&["-C", &tmp_path, "branch", "same_name", "v1"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "tag", "same_name", "v2"]).0);
+    let (ok, sw_tag, err_tag) = run_vcs(&["-C", &tmp_path, "switch", "same_name"]);
+    assert!(ok, "switch tag failed: {}", err_tag);
+    assert!(sw_tag.contains("dev/exp") && sw_tag.contains("v2"), "expected tag v2 on dev/exp, got: {}", sw_tag);
+    let (ok, sw_br, err_br) = run_vcs(&["-C", &tmp_path, "switch", "-b", "same_name"]);
+    assert!(ok, "switch -b branch failed: {}", err_br);
+    assert!(sw_br.contains("same_name") && sw_br.contains("v1"), "expected branch same_name at v1, got: {}", sw_br);
+    assert!(run_vcs(&["-C", &tmp_path, "switch", "-b", "main"]).0);
 
     // 6. 保留引用名 HEAD / v{N} 拦截（dir / branch / tag）
-    assert!(!run_vcs(&["-C", &tmp_path, "fork", "-m", "bad", "-d", "v1"]).0);
-    assert!(!run_vcs(&["-C", &tmp_path, "fork", "-m", "bad", "-d", "HEAD"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "fork", "-s", "bad", "-d", "v1"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "fork", "-s", "bad", "-d", "HEAD"]).0);
     assert!(!run_vcs(&["-C", &tmp_path, "branch", "v1"]).0);
     assert!(!run_vcs(&["-C", &tmp_path, "branch", "HEAD"]).0);
     assert!(!run_vcs(&["-C", &tmp_path, "tag", "v1", "v1"]).0);
@@ -186,30 +201,30 @@ fn test_cli_merge_flow() {
     run_vcs(&["init", &tmp_path]);
 
     // v1: base
-    run_vcs(&["-C", &tmp_path, "new", "-m", "Base", "-d", "base"]);
+    run_vcs(&["-C", &tmp_path, "new", "-s", "Base", "-d", "base"]);
     fs::write(tmp.path().join("base/strategy.py"), "print('base')\n").unwrap();
 
     // branch A -> fork v2 (写入独立标记)
     run_vcs(&["-C", &tmp_path, "switch", "-b", "branch_a"]);
-    run_vcs(&["-C", &tmp_path, "fork", "-m", "Feature A", "-d", "feat_a"]);
+    run_vcs(&["-C", &tmp_path, "fork", "-s", "Feature A", "-d", "feat_a"]);
     fs::write(tmp.path().join("feat_a/strategy.py"), "print('feat_a')\n").unwrap();
 
     // branch B -> fork v3 (写入不同标记)
-    run_vcs(&["-C", &tmp_path, "switch", "main"]);
+    run_vcs(&["-C", &tmp_path, "switch", "-b", "main"]);
     run_vcs(&["-C", &tmp_path, "switch", "-b", "branch_b"]);
-    run_vcs(&["-C", &tmp_path, "fork", "-m", "Feature B", "-d", "feat_b"]);
+    run_vcs(&["-C", &tmp_path, "fork", "-s", "Feature B", "-d", "feat_b"]);
     fs::write(tmp.path().join("feat_b/strategy.py"), "print('feat_b')\n").unwrap();
 
     // 非法目录名必须在前置校验直接失败
     let (ok_bad_name, _, stderr_bad_name) = run_vcs(&[
-        "-C", &tmp_path, "merge", "branch_a", "-m", "Bad name", "-d", "bad/name",
+        "-C", &tmp_path, "merge", "branch_a", "-s", "Bad name", "-d", "bad/name",
     ]);
     assert!(!ok_bad_name, "invalid merge dir should fail");
     assert!(stderr_bad_name.contains("[INVALID_VERSION_NAME]"));
 
     // 非法 --base（虽是有效引用 v1，但不在合并 parents [v3, v2] 中）必须显式失败
     let (ok_bad, _, stderr_bad) = run_vcs(&[
-        "-C", &tmp_path, "merge", "branch_a", "-m", "Bad base", "-d", "combo_bad", "--base", "v1",
+        "-C", &tmp_path, "merge", "branch_a", "-s", "Bad base", "-d", "combo_bad", "--base", "v1",
     ]);
     assert!(!ok_bad, "invalid base should fail");
     assert!(stderr_bad.contains("[INVALID_OPERATION]"));
@@ -217,7 +232,7 @@ fn test_cli_merge_flow() {
 
     // Merge branch_a (v2) into branch_b (v3)，显式指定 --base v2 克隆 branch_a 目录底本
     let (ok, stdout, stderr) = run_vcs(&[
-        "-C", &tmp_path, "merge", "branch_a", "-m", "Merge branch A into B", "-d", "combo_ab", "--base", "v2",
+        "-C", &tmp_path, "merge", "branch_a", "-s", "Merge branch A into B", "-d", "combo_ab", "--base", "v2",
     ]);
     assert!(ok, "merge failed: {}", stderr);
     assert!(stdout.contains("v4"));
@@ -233,7 +248,7 @@ fn test_cli_lock_and_show() {
     let tmp = tempdir().unwrap();
     let tmp_path = tmp.path().to_string_lossy().to_string();
     run_vcs(&["init", &tmp_path, "--metric-source", "artifacts/metrics.yaml"]);
-    run_vcs(&["-C", &tmp_path, "new", "-m", "Baseline", "-d", "baseline"]);
+    run_vcs(&["-C", &tmp_path, "new", "-s", "Baseline", "-d", "baseline"]);
 
     // 1. 软锁锁定 v1
     let (ok, _, stderr) = run_vcs(&["-C", &tmp_path, "lock", "v1"]);
@@ -264,12 +279,12 @@ fn test_cli_diff_and_stat() {
     let tmp_path = tmp.path().to_string_lossy().to_string();
     run_vcs(&["init", &tmp_path]);
 
-    run_vcs(&["-C", &tmp_path, "new", "-m", "v1", "-d", "dir_a"]);
+    run_vcs(&["-C", &tmp_path, "new", "-s", "v1", "-d", "dir_a"]);
     let v1_src = tmp.path().join("dir_a/src");
     fs::create_dir_all(&v1_src).unwrap();
     fs::write(v1_src.join("strategy.py"), "# Baseline strategy\n").unwrap();
     fs::write(v1_src.join("unchanged.py"), "# Same\n").unwrap();
-    run_vcs(&["-C", &tmp_path, "fork", "-m", "v2", "-d", "dir_b"]);
+    run_vcs(&["-C", &tmp_path, "fork", "-s", "v2", "-d", "dir_b"]);
 
     // 修改 v2 中的 strategy.py
     let strategy_file = tmp.path().join("dir_b/src/strategy.py");
@@ -317,12 +332,14 @@ fn test_cli_help_and_all_subcommands() {
     assert!(ok);
     assert!(!stdout.contains("\n  gui"), "cqvcs CLI must not expose gui subcommand");
     assert!(!stdout.contains("--json"), "cqvcs CLI must not expose --json");
-    assert!(!stdout.contains("  commit"), "commit alias must not exist in v2.0.0");
-    assert!(!stdout.contains("  checkout"), "checkout alias must not exist in v2.0.0");
-    assert!(!stdout.contains("  update"), "update alias must not exist in v2.0.0");
+    assert!(!stdout.contains("  commit"), "commit alias must not exist");
+    assert!(!stdout.contains("  checkout"), "checkout alias must not exist");
+    assert!(!stdout.contains("  update"), "update alias must not exist");
     assert!(stdout.contains("server"));
     assert!(stdout.contains("init"));
     assert!(stdout.contains("status"));
+    assert!(stdout.contains("path"));
+    assert!(stdout.contains("config"));
     assert!(stdout.contains("fork"));
     assert!(stdout.contains("new"));
     assert!(stdout.contains("switch"));
@@ -555,7 +572,7 @@ fn test_cli_tags_lifecycle() {
     let tmp = tempdir().unwrap();
     let tmp_path = tmp.path().to_string_lossy().to_string();
     run_vcs(&["init", &tmp_path]);
-    run_vcs(&["-C", &tmp_path, "new", "-m", "Base", "-d", "base"]);
+    run_vcs(&["-C", &tmp_path, "new", "-s", "Base", "-d", "base"]);
 
     // 1. 打标
     let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "tag", "prod-v1.0", "v1"]);
@@ -595,7 +612,7 @@ fn test_cli_agent_commands_end_to_end() {
 
     // 1. new 输出路径，支持 --expect-head
     let (ok, stdout, stderr) = run_vcs(&[
-        "-C", &tmp_path, "new", "-m", "base", "-d", "alpha",
+        "-C", &tmp_path, "new", "-s", "base", "-d", "alpha",
     ]);
     assert!(ok, "new v1 failed: {}", stderr);
     assert!(stdout.contains("/alpha"));
@@ -606,13 +623,13 @@ fn test_cli_agent_commands_end_to_end() {
     fs::write(v1_dir.join("artifacts/metrics.yaml"), "sharpe: 1.5\nmax_dd: 0.12\n").unwrap();
 
     let (ok_bad_head, _, err_head) = run_vcs(&[
-        "-C", &tmp_path, "fork", "-m", "bad", "--expect-head", "v99",
+        "-C", &tmp_path, "fork", "-s", "bad", "--expect-head", "v99",
     ]);
     assert!(!ok_bad_head);
     assert!(err_head.contains("[VERSION_NOT_FOUND]"));
 
     let (ok, stdout, stderr) = run_vcs(&[
-        "-C", &tmp_path, "fork", "-m", "iter2", "-d", "beta", "--expect-head", "alpha",
+        "-C", &tmp_path, "fork", "-s", "iter2", "-d", "beta", "--expect-head", "alpha",
     ]);
     assert!(ok, "fork v2 failed: {}", stderr);
     assert!(stdout.contains("v2"));
@@ -621,7 +638,7 @@ fn test_cli_agent_commands_end_to_end() {
 
     // 错误 expect-head 拦截并发踩踏
     let (ok_stale, _, err_stale) = run_vcs(&[
-        "-C", &tmp_path, "fork", "-m", "stale", "--expect-head", "v1",
+        "-C", &tmp_path, "fork", "-s", "stale", "--expect-head", "v1",
     ]);
     assert!(!ok_stale);
     assert!(err_stale.contains("[HEAD_CONFLICT]"));
@@ -670,32 +687,72 @@ fn test_cli_agent_commands_end_to_end() {
 
     // 6. meta 重命名与修改标题/说明
     let (ok, stdout, stderr) = run_vcs(&[
-        "-C", &tmp_path, "meta", "beta", "-d", "beta_v2", "-t", "Beta Title", "-m", "Beta Sum",
+        "-C", &tmp_path, "meta", "beta", "-d", "beta_v2", "-t", "Beta Title", "-s", "Beta Sum",
     ]);
     assert!(ok, "meta failed: {}", stderr);
     assert!(stdout.contains("beta_v2"));
     assert!(stdout.contains("Beta Title"));
     assert!(stdout.contains("/beta_v2"));
-    // 仅传 -m 不应覆盖已有 title
-    let (ok, _, _) = run_vcs(&["-C", &tmp_path, "meta", "beta_v2", "-m", "Only Summary"]);
+    // 仅传 -s 不应覆盖已有 title
+    let (ok, _, _) = run_vcs(&["-C", &tmp_path, "meta", "beta_v2", "-s", "Only Summary"]);
     assert!(ok);
     let (ok, show_meta, _) = run_vcs(&["-C", &tmp_path, "show", "beta_v2"]);
     assert!(ok);
     assert!(show_meta.contains("Beta Title"));
     assert!(show_meta.contains("Only Summary"));
-    // meta -b 迁移所属分支（拒绝不存在分支；支持中文分支并输出新所属分支）
+    // meta -b 迁移所属分支（拒绝非法分支名；支持不存在的中文分支自动创建并输出新所属分支）
     let (ok_bad_br, _, err_bad_br) =
-        run_vcs(&["-C", &tmp_path, "meta", "beta_v2", "-b", "no_such_branch"]);
+        run_vcs(&["-C", &tmp_path, "meta", "beta_v2", "-b", "HEAD"]);
     assert!(!ok_bad_br);
-    assert!(err_bad_br.contains("[BRANCH_NOT_FOUND]"));
-    let (ok, _, stderr) = run_vcs(&["-C", &tmp_path, "branch", "研究/重归属"]);
-    assert!(ok, "create branch failed: {}", stderr);
+    assert!(err_bad_br.contains("[INVALID_OPERATION]"));
     let (ok, out_br, stderr) = run_vcs(&["-C", &tmp_path, "meta", "beta_v2", "-b", "研究/重归属"]);
-    assert!(ok, "meta -b failed: {}", stderr);
+    assert!(ok, "meta -b auto-create failed: {}", stderr);
     assert!(out_br.contains("[研究/重归属]"));
     let (ok, show_br, _) = run_vcs(&["-C", &tmp_path, "show", "beta_v2"]);
     assert!(ok);
     assert!(show_br.contains("所属分支: 研究/重归属"));
+
+    // path 输出纯绝对路径；config 查看与修改工作区名称
+    let (ok, path_out, _) = run_vcs(&["-C", &tmp_path, "path", "beta_v2"]);
+    assert!(ok);
+    assert!(path_out.trim().ends_with("/beta_v2"));
+    assert!(!path_out.contains("路径:"));
+
+    let (ok, cfg_out, _) = run_vcs(&["-C", &tmp_path, "config", "-n", "RenamedWS"]);
+    assert!(ok);
+    assert!(cfg_out.contains("RenamedWS"));
+    let (ok, cfg_show, _) = run_vcs(&["-C", &tmp_path, "config"]);
+    assert!(ok);
+    assert!(cfg_show.contains("RenamedWS"));
+
+    // meta --parents 与 --root 改写父血统
+    let (ok, _, stderr) = run_vcs(&["-C", &tmp_path, "meta", "beta_v2", "--root"]);
+    assert!(ok, "meta --root failed: {}", stderr);
+    let (ok, show_root, _) = run_vcs(&["-C", &tmp_path, "show", "beta_v2"]);
+    assert!(ok);
+    assert!(show_root.contains("父级节点: []"));
+    let (ok, _, stderr) = run_vcs(&["-C", &tmp_path, "meta", "beta_v2", "--parents", "v1"]);
+    assert!(ok, "meta --parents failed: {}", stderr);
+    let (ok, show_reparent, _) = run_vcs(&["-C", &tmp_path, "show", "beta_v2"]);
+    assert!(ok);
+    assert!(show_reparent.contains("父级节点: [\"v1\"]"));
+
+    // switch --branch 与 merge -t 对称参数验证
+    let (ok, _, stderr) = run_vcs(&["-C", &tmp_path, "switch", "--branch", "exp/long-flag", "v1"]);
+    assert!(ok, "switch --branch failed: {}", stderr);
+    let (ok, _, stderr) = run_vcs(&["-C", &tmp_path, "fork", "-s", "child", "-d", "long_child"]);
+    assert!(ok, "fork on exp/long-flag failed: {}", stderr);
+    let (ok, merged_out, stderr) = run_vcs(&[
+        "-C", &tmp_path, "merge", "beta_v2", "-s", "merge sum", "-t", "Custom Merge Title", "-d", "merged_title_dir",
+    ]);
+    assert!(ok, "merge -t failed: {}", stderr);
+    assert!(merged_out.contains("Custom Merge Title"));
+
+    // 还原到健康拓扑供后续用例运行（删除 exp/long-flag 仅有的两个自有版本后该分支自动移除）
+    assert!(run_vcs(&["-C", &tmp_path, "delete", "merged_title_dir"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "delete", "long_child"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "switch", "-b", "main"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "meta", "beta_v2", "--parents", "v1"]).0);
 
     // 7. lock/unlock 支持目录名引用
     assert!(run_vcs(&["-C", &tmp_path, "lock", "beta_v2"]).0);
@@ -730,9 +787,9 @@ fn test_cli_switch_refs_fork_from_trash_purge_and_doctor_faults() {
     let tmp = tempdir().unwrap();
     let tmp_path = tmp.path().to_string_lossy().to_string();
     assert!(run_vcs(&["init", &tmp_path]).0);
-    assert!(run_vcs(&["-C", &tmp_path, "new", "-m", "v1", "-d", "alpha"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "new", "-s", "v1", "-d", "alpha"]).0);
     assert!(run_vcs(&["-C", &tmp_path, "tag", "stable", "v1"]).0);
-    assert!(run_vcs(&["-C", &tmp_path, "fork", "-m", "v2", "-d", "beta"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "fork", "-s", "v2", "-d", "beta"]).0);
 
     // 1. switch 支持版本 ID 与 tag；fork --from 支持从指定引用克隆派生
     assert!(run_vcs(&["-C", &tmp_path, "switch", "stable"]).0);
@@ -742,7 +799,7 @@ fn test_cli_switch_refs_fork_from_trash_purge_and_doctor_faults() {
 
     assert!(run_vcs(&["-C", &tmp_path, "switch", "v2"]).0);
     let (ok_from, _, from_err) = run_vcs(&[
-        "-C", &tmp_path, "fork", "-m", "from-v1", "-d", "gamma", "--from", "stable", "-b", "exp/from",
+        "-C", &tmp_path, "fork", "-s", "from-v1", "-d", "gamma", "--from", "stable", "-b", "exp/from",
     ]);
     assert!(ok_from, "fork --from failed: {}", from_err);
     let (ok_show, show_out, _) = run_vcs(&["-C", &tmp_path, "show", "gamma"]);
@@ -772,11 +829,11 @@ fn test_cli_switch_refs_fork_from_trash_purge_and_doctor_faults() {
 
     let (ok_doc, _, doc_err) = run_vcs(&["-C", &tmp_path, "doctor"]);
     assert!(!ok_doc);
-    assert!(doc_err.contains("ignore"), "missing ignore issue in: {}", doc_err);
-    assert!(doc_err.contains("branch"), "missing branch issue in: {}", doc_err);
-    assert!(doc_err.contains("tag"), "missing tag issue in: {}", doc_err);
-    assert!(doc_err.contains("duplicate"), "missing duplicate issue in: {}", doc_err);
-    assert!(doc_err.contains("cycle"), "missing cycle issue in: {}", doc_err);
+    assert!(doc_err.contains("[invalid_vcsignore]"), "missing ignore issue in: {}", doc_err);
+    assert!(doc_err.contains("[dangling_branch]"), "missing branch issue in: {}", doc_err);
+    assert!(doc_err.contains("[dangling_tag]"), "missing tag issue in: {}", doc_err);
+    assert!(doc_err.contains("[duplicate_dir_name]"), "missing duplicate issue in: {}", doc_err);
+    assert!(doc_err.contains("[dag_cycle]"), "missing cycle issue in: {}", doc_err);
 }
 
 #[test]
@@ -829,15 +886,15 @@ fn test_cli_reindex_mode_b_preserves_multibranch_topology() {
     run_vcs(&["init", &tmp_path]);
 
     // 1. 在 main 分支上创建 v1 (初始空目录)
-    run_vcs(&["-C", &tmp_path, "new", "-m", "v1 base", "-d", "v1_base"]);
+    run_vcs(&["-C", &tmp_path, "new", "-s", "v1 base", "-d", "v1_base"]);
 
     // 2. 切到 dev 分支并 fork v2 (parents: ["v1"])
     run_vcs(&["-C", &tmp_path, "switch", "-b", "dev"]);
-    run_vcs(&["-C", &tmp_path, "fork", "-m", "v2 dev", "-d", "v2_dev"]);
+    run_vcs(&["-C", &tmp_path, "fork", "-s", "v2 dev", "-d", "v2_dev"]);
 
     // 3. 切回 main 分支并 fork v3 (parents: ["v1"])
-    run_vcs(&["-C", &tmp_path, "switch", "main"]);
-    run_vcs(&["-C", &tmp_path, "fork", "-m", "v3 main", "-d", "v3_main"]);
+    run_vcs(&["-C", &tmp_path, "switch", "-b", "main"]);
+    run_vcs(&["-C", &tmp_path, "fork", "-s", "v3 main", "-d", "v3_main"]);
 
     // 验证此时分支与 HEAD：v1 分叉出 v2 (dev) 与 v3 (main)，当前 HEAD 是 v3
     let (ok, stdout, _) = run_vcs(&["-C", &tmp_path, "status"]);
@@ -926,16 +983,16 @@ fn test_cli_ergonomics_conflicts_exit_codes_and_no_ansi() {
     assert!(st_out.contains("exp/from-v1->v1"));
 
     // 4. log --branch 过滤
-    assert!(run_vcs(&["-C", &tmp_path, "switch", "exp/from-v1"]).0);
-    assert!(run_vcs(&["-C", &tmp_path, "fork", "-m", "exp fork", "-d", "exp_v3"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "switch", "-b", "exp/from-v1"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "fork", "-s", "exp fork", "-d", "exp_v3"]).0);
     let (ok, log_out, _) = run_vcs(&["-C", &tmp_path, "log", "--branch", "exp/from-v1"]);
     assert!(ok);
     assert!(log_out.contains("v3"));
     assert!(!log_out.contains("v2"));
 
-    // 5. 参数互斥防呆 (conflicts_with) 与空白 -m 拦截
-    assert!(!run_vcs(&["-C", &tmp_path, "new", "-m", "   "]).0);
-    assert!(!run_vcs(&["-C", &tmp_path, "new", "-m", "x", "--root", "--from", "v1"]).0);
+    // 5. 参数互斥防呆 (conflicts_with) 与空白 -s 拦截
+    assert!(!run_vcs(&["-C", &tmp_path, "new", "-s", "   "]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "new", "-s", "x", "--root", "--from", "v1"]).0);
     assert!(!run_vcs(&["-C", &tmp_path, "branch", "foo", "-d", "main"]).0);
     assert!(!run_vcs(&["-C", &tmp_path, "tag", "foo", "v1", "-d", "foo"]).0);
     assert!(!run_vcs(&["-C", &tmp_path, "diff", "v1", "v2", "-p", "a.py", "--stat"]).0);
@@ -1006,7 +1063,7 @@ fn test_cli_metric_config_lifecycle() {
     assert!(ok);
     assert!(clear_none_out.contains("未配置指标来源"));
 
-    let (ok, _, _) = run_vcs(&["-C", &tmp_path, "new", "-m", "base", "-d", "v1_dir"]);
+    let (ok, _, _) = run_vcs(&["-C", &tmp_path, "new", "-s", "base", "-d", "v1_dir"]);
     assert!(ok);
     let legacy_metric = tmp.path().join("v1_dir/artifacts/metrics.yaml");
     fs::create_dir_all(legacy_metric.parent().unwrap()).unwrap();
@@ -1059,7 +1116,7 @@ fn test_cli_metric_config_lifecycle() {
     assert!(run_vcs(&["-C", &tmp_path, "metric", "source", "out/metrics.json"]).0);
 
     // 验证 metric compare 默认按匹配分组与 label 原值展示，--all 全量扁平展开
-    let (ok, _, stderr) = run_vcs(&["-C", &tmp_path, "fork", "-m", "v2", "-d", "v2_dir"]);
+    let (ok, _, stderr) = run_vcs(&["-C", &tmp_path, "fork", "-s", "v2", "-d", "v2_dir"]);
     assert!(ok, "fork v2 failed: {}", stderr);
     let m1 = tmp.path().join("v1_dir/out/metrics.json");
     let m2 = tmp.path().join("v2_dir/out/metrics.json");
@@ -1081,8 +1138,8 @@ fn test_cli_metric_config_lifecycle() {
     let lines: Vec<&str> = cmp_cfg_out.lines().collect();
     assert_eq!(lines.len(), 3, "应包含表头 + 2 行版本数据: {}", cmp_cfg_out);
     assert!(lines[0].contains("IC") && lines[0].contains("夏普胜率") && lines[0].contains("SR") && lines[0].contains("PnL"));
-    assert!(lines[1].starts_with("v1") && lines[1].contains("0.0321") && lines[1].contains("0.615"));
-    assert!(lines[2].starts_with("v2") && lines[2].contains("2.345") && lines[2].contains("12345.678"));
+    assert!(lines[1].starts_with("v2") && lines[1].contains("2.345") && lines[1].contains("12345.678"));
+    assert!(lines[2].starts_with("v1") && lines[2].contains("0.0321") && lines[2].contains("0.615"));
     assert!(!cmp_cfg_out.contains("hidden_a"), "默认模式不应输出未配置字段: {}", cmp_cfg_out);
     assert!(!cmp_cfg_out.contains("hidden_b"), "默认模式不应输出未配置字段: {}", cmp_cfg_out);
     // 验证中文宽字符表头与数据行显示宽度一致
@@ -1154,4 +1211,168 @@ fn test_cli_metric_config_lifecycle() {
     let (ok, list_out, _) = run_vcs(&["-C", &tmp_path, "metric"]);
     assert!(ok);
     assert!(list_out.contains("未配置"));
+}
+
+#[test]
+fn test_cli_v3_strict_contracts_doctor_and_mixed_log() {
+    let tmp = tempdir().unwrap();
+    let tmp_path = tmp.path().to_string_lossy().to_string();
+    let bin = get_vcs_bin();
+    assert!(run_vcs(&["init", &tmp_path, "--metric-source", "metrics.json"]).0);
+
+    // 1. path 在空 HEAD 时返回退出码 2；config --name 长参数及空白拒绝
+    let path_empty = Command::new(&bin).args(&["-C", &tmp_path, "path"]).output().unwrap();
+    assert_eq!(path_empty.status.code(), Some(2));
+    assert!(!run_vcs(&["-C", &tmp_path, "config", "-n", ""]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "config", "-n", "   "]).0);
+    let (ok, cfg_out, _) = run_vcs(&["-C", &tmp_path, "config", "--name", "StrictWS"]);
+    assert!(ok);
+    assert!(cfg_out.contains("StrictWS"));
+
+    // 2. 创建 v1, v2, v3（用于逆序/混搭拓扑测试）及长参数验证
+    assert!(run_vcs(&["-C", &tmp_path, "new", "--summary", "s1", "-d", "d_one"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "new", "--summary", "s2", "-d", "d_two", "--root", "-b", "br2"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "new", "--summary", "s3", "-d", "d_three", "--root", "-b", "br3"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "branch", "--rename", "br3", "br3_new"]).0);
+    // 写指标文件验证 metric compare 默认顺序
+    fs::write(tmp.path().join("d_one/metrics.json"), r#"{"sr": 1.0}"#).unwrap();
+    fs::write(tmp.path().join("d_two/metrics.json"), r#"{"sr": 2.0}"#).unwrap();
+    fs::write(tmp.path().join("d_three/metrics.json"), r#"{"sr": 3.0}"#).unwrap();
+
+    // 构造混搭链条 v1 -> v3 -> v2（子在父前：v2, v3, v1）
+    assert!(run_vcs(&["-C", &tmp_path, "meta", "v3", "--parents", "v1"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "meta", "v2", "--parents", "v3"]).0);
+    let (ok, log_out, err) = run_vcs(&["-C", &tmp_path, "log", "--oneline"]);
+    assert!(ok, "log failed: {}", err);
+    let lines: Vec<&str> = log_out.lines().collect();
+    assert!(lines[0].starts_with("v2"), "expected v2 first, got: {:?}", lines);
+    assert!(lines[1].starts_with("v3"), "expected v3 second, got: {:?}", lines);
+    assert!(lines[2].starts_with("v1"), "expected v1 third, got: {:?}", lines);
+
+    // metric compare 省略引用时与 log 一致按拓扑逆序
+    let (ok, mc_out, err) = run_vcs(&["-C", &tmp_path, "metric", "compare"]);
+    assert!(ok, "metric compare failed: {}", err);
+    let pos_v2 = mc_out.find("v2").unwrap();
+    let pos_v3 = mc_out.find("v3").unwrap();
+    let pos_v1 = mc_out.find("v1").unwrap();
+    assert!(pos_v2 < pos_v3 && pos_v3 < pos_v1, "metric compare not topo order: {}", mc_out);
+
+    // 逆序链条 v3 -> v2 -> v1
+    assert!(run_vcs(&["-C", &tmp_path, "meta", "v3", "--root"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "meta", "v2", "--parents", "v3"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "meta", "v1", "--parents", "v2"]).0);
+    let (ok, rev_log, _) = run_vcs(&["-C", &tmp_path, "log", "--oneline"]);
+    assert!(ok);
+    let rev_lines: Vec<&str> = rev_log.lines().collect();
+    assert!(rev_lines[0].starts_with("v1"));
+    assert!(rev_lines[1].starts_with("v2"));
+    assert!(rev_lines[2].starts_with("v3"));
+
+    // 空白 log --branch 拒绝
+    assert!(!run_vcs(&["-C", &tmp_path, "log", "--branch", "   "]).0);
+
+    // 3. meta --parents 多父、空元素、冲突、自引用/成环、-F 与 -s ""
+    let sum_file = tmp.path().join("meta_sum.txt");
+    fs::write(&sum_file, "来自文件的新说明\n").unwrap();
+    let sum_file_s = sum_file.to_string_lossy().to_string();
+    assert!(run_vcs(&["-C", &tmp_path, "meta", "v1", "--root"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "meta", "v2", "--root"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "meta", "v3", "--parents", "v1,v2"]).0);
+    let (ok, show_v3, _) = run_vcs(&["-C", &tmp_path, "show", "v3"]);
+    assert!(ok);
+    assert!(show_v3.contains(r#"["v1", "v2"]"#));
+    assert!(!run_vcs(&["-C", &tmp_path, "meta", "v3", "--parents", "v1,"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "meta", "v3", "--parents", "v1", "--root"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "meta", "v3", "--parents", "v3"]).0);
+    assert!(!run_vcs(&["-C", &tmp_path, "meta", "v1", "--parents", "v3"]).0);
+    assert!(run_vcs(&["-C", &tmp_path, "meta", "v3", "-F", &sum_file_s]).0);
+    let (ok, show_f, _) = run_vcs(&["-C", &tmp_path, "show", "v3"]);
+    assert!(ok && show_f.contains("来自文件的新说明"));
+    assert!(run_vcs(&["-C", &tmp_path, "meta", "v3", "-s", ""]).0);
+    let (ok, show_cleared, _) = run_vcs(&["-C", &tmp_path, "show", "v3"]);
+    assert!(ok && !show_cleared.contains("来自文件的新说明"));
+
+    // merge -F 与 --title 长参数
+    let merge_file = tmp.path().join("merge_sum.txt");
+    fs::write(&merge_file, "合并文件说明\n").unwrap();
+    let merge_file_s = merge_file.to_string_lossy().to_string();
+    assert!(run_vcs(&["-C", &tmp_path, "switch", "-b", "main"]).0);
+    let (ok, m_out, m_err) = run_vcs(&[
+        "-C", &tmp_path, "merge", "v2", "-F", &merge_file_s, "--title", "Long Merge Title", "-d", "m_long",
+    ]);
+    assert!(ok, "merge -F failed: {}", m_err);
+    assert!(m_out.contains("Long Merge Title"));
+
+    // 4. path 默认 HEAD / 逻辑 ID / 缺失 ref / 已删物理目录
+    let (ok, p_head, _) = run_vcs(&["-C", &tmp_path, "path"]);
+    assert!(ok && p_head.trim().ends_with("/m_long"));
+    let (ok, p_id, _) = run_vcs(&["-C", &tmp_path, "path", "v1"]);
+    assert!(ok && p_id.trim().ends_with("/d_one"));
+    let p_missing = Command::new(&bin).args(&["-C", &tmp_path, "path", "v999"]).output().unwrap();
+    assert_eq!(p_missing.status.code(), Some(3));
+    fs::remove_dir_all(tmp.path().join("m_long")).unwrap();
+    let p_deleted = Command::new(&bin).args(&["-C", &tmp_path, "path", "v4"]).output().unwrap();
+    assert_eq!(p_deleted.status.code(), Some(3));
+    fs::create_dir_all(tmp.path().join("m_long")).unwrap();
+
+    // 5. delete --head 严格校验（多并行叶节点拒无 --head / 拒空 / 拒无关 / 合法通过）
+    let idx_path = tmp.path().join("cqvcs.yaml");
+    let mut doc: serde_yaml::Value = serde_yaml::from_str(&fs::read_to_string(&idx_path).unwrap()).unwrap();
+    doc["versions"]["v1"]["branch"] = serde_yaml::Value::String("main".to_string());
+    doc["versions"]["v2"]["branch"] = serde_yaml::Value::String("main".to_string());
+    doc["versions"]["v3"]["branch"] = serde_yaml::Value::String("main".to_string());
+    doc["versions"]["v3"]["parents"] = serde_yaml::Value::Sequence(vec![]);
+    doc["versions"]["v4"]["branch"] = serde_yaml::Value::String("main".to_string());
+    doc["versions"]["v4"]["parents"] = serde_yaml::Value::Sequence(vec![]);
+    doc["branches"]["main"] = serde_yaml::Value::String("v4".to_string());
+    fs::write(&idx_path, serde_yaml::to_string(&doc).unwrap()).unwrap();
+
+    assert_eq!(Command::new(&bin).args(&["-C", &tmp_path, "delete", "v4"]).output().unwrap().status.code(), Some(2));
+    assert_eq!(Command::new(&bin).args(&["-C", &tmp_path, "delete", "v4", "--head", ""]).output().unwrap().status.code(), Some(2));
+    assert_eq!(Command::new(&bin).args(&["-C", &tmp_path, "delete", "v1", "--head", "v2"]).output().unwrap().status.code(), Some(2));
+    // 空白 -d / -b / -t / --from 拦截
+    assert_eq!(Command::new(&bin).args(&["-C", &tmp_path, "new", "-s", "x", "-d", "   "]).output().unwrap().status.code(), Some(2));
+    assert_eq!(Command::new(&bin).args(&["-C", &tmp_path, "new", "-s", "x", "-b", "   "]).output().unwrap().status.code(), Some(2));
+    assert_eq!(Command::new(&bin).args(&["-C", &tmp_path, "new", "-s", "x", "-t", "   "]).output().unwrap().status.code(), Some(2));
+    assert_eq!(Command::new(&bin).args(&["-C", &tmp_path, "fork", "-s", "x", "--from", "   "]).output().unwrap().status.code(), Some(2));
+    assert!(run_vcs(&["-C", &tmp_path, "delete", "v4", "--head", "v2"]).0);
+    let (ok, st_after, _) = run_vcs(&["-C", &tmp_path, "status"]);
+    assert!(ok && st_after.contains("main->v2"));
+
+    // 6. doctor 校验 dangling_parent、dangling_meta_branch、dangling_active_branch、invalid_meta_dir（含保留名与退出码 1 / 空 stdout）
+    let mut doc_err: serde_yaml::Value = serde_yaml::from_str(&fs::read_to_string(&idx_path).unwrap()).unwrap();
+    doc_err["versions"]["v1"]["parents"] = serde_yaml::Value::Sequence(vec![serde_yaml::Value::String("v777".to_string())]);
+    doc_err["versions"]["v1"]["branch"] = serde_yaml::Value::String("ghost_meta_br".to_string());
+    doc_err["versions"]["v2"]["dir"] = serde_yaml::Value::String("../escape".to_string());
+    doc_err["versions"]["v3"]["dir"] = serde_yaml::Value::String("HEAD".to_string());
+    doc_err["active_branch"] = serde_yaml::Value::String("ghost_act_br".to_string());
+    fs::write(&idx_path, serde_yaml::to_string(&doc_err).unwrap()).unwrap();
+    let out_doc = Command::new(&bin).args(&["-C", &tmp_path, "doctor"]).output().unwrap();
+    let stdout_doc = String::from_utf8_lossy(&out_doc.stdout);
+    let stderr_doc = String::from_utf8_lossy(&out_doc.stderr);
+    assert_eq!(out_doc.status.code(), Some(1), "stderr: {}", stderr_doc);
+    assert!(stdout_doc.trim().is_empty(), "doctor stdout must be empty on failure: {}", stdout_doc);
+    assert!(stderr_doc.contains("dangling_parent"), "stderr: {}", stderr_doc);
+    assert!(stderr_doc.contains("dangling_meta_branch"), "stderr: {}", stderr_doc);
+    assert!(stderr_doc.contains("dangling_active_branch"), "stderr: {}", stderr_doc);
+    assert!(stderr_doc.contains("invalid_meta_dir"), "stderr: {}", stderr_doc);
+    assert!(stderr_doc.contains("HEAD"), "stderr: {}", stderr_doc);
+
+    #[cfg(windows)]
+    {
+        let mut doc_j = serde_yaml::from_str::<serde_yaml::Value>(&fs::read_to_string(&idx_path).unwrap()).unwrap();
+        let j_link = tmp.path().join("junc_ver");
+        let j_target = tmp.path().join("d_one");
+        let st = Command::new("cmd")
+            .args(["/C", "mklink", "/J", j_link.to_str().unwrap(), j_target.to_str().unwrap()])
+            .status()
+            .unwrap();
+        assert!(st.success(), "mklink /J failed");
+        doc_j["versions"]["v3"]["dir"] = serde_yaml::Value::String("junc_ver".to_string());
+        fs::write(&idx_path, serde_yaml::to_string(&doc_j).unwrap()).unwrap();
+        let out_j = Command::new(&bin).args(&["-C", &tmp_path, "doctor"]).output().unwrap();
+        let stderr_j = String::from_utf8_lossy(&out_j.stderr);
+        assert_eq!(out_j.status.code(), Some(1));
+        assert!(stderr_j.contains("symlink_version_dir"), "stderr: {}", stderr_j);
+    }
 }

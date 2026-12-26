@@ -35,11 +35,12 @@ pub struct MergeVersionsArgs {
     pub expect_head: Option<String>,
 }
 
-/// 更新版本元数据或重命名目录的参数
+/// 更新版本元数据、所属分支、父血统或重命名目录的参数
 #[derive(Debug, Clone)]
 pub struct UpdateVersionArgs {
     pub dir: Option<String>,
     pub branch: Option<String>,
+    pub parents: Option<Vec<String>>,
     pub title: Option<String>,
     pub summary: Option<String>,
 }
@@ -144,30 +145,6 @@ impl VersionService {
         index_manager.get_version_detail(ws_path, index, &new_ver_id)
     }
 
-    /// 判断 target 是否等于或为任一 start 节点的 DAG 祖先
-    fn is_branch_head_reachable(
-        index: &WorkspaceIndex,
-        branch_head: &str,
-        starts: &[String],
-    ) -> bool {
-        let mut stack: Vec<&str> = starts.iter().map(String::as_str).collect();
-        let mut visited: HashSet<&str> = HashSet::new();
-        while let Some(curr) = stack.pop() {
-            if curr == branch_head {
-                return true;
-            }
-            if !visited.insert(curr) {
-                continue;
-            }
-            if let Some(meta) = index.versions.get(curr) {
-                for p in &meta.parents {
-                    stack.push(p.as_str());
-                }
-            }
-        }
-        false
-    }
-
     /// 锁内分支防回拨校验：若目标分支已存在且指向非空节点，新版本须继承该节点（直接父节点或祖先，兼容菱形合并）
     fn verify_branch_head(
         index: &WorkspaceIndex,
@@ -175,7 +152,7 @@ impl VersionService {
         parents: &[String],
     ) -> Result<(), VcsError> {
         if let Some(Some(branch_head)) = index.branches.get(target_branch) {
-            if !Self::is_branch_head_reachable(index, branch_head, parents) {
+            if !DagEngine::is_ancestor_or_self(&index.versions, branch_head, parents) {
                 return Err(VcsError::InvalidOperation(format!(
                     "父版本未包含分支 '{}' 的最新节点 ('{}')，直接创建会回拨分支指针；请指定新分支 (-b/--branch) 或切回 '{}'",
                     target_branch, branch_head, branch_head
@@ -185,12 +162,27 @@ impl VersionService {
         Ok(())
     }
 
+    /// 显式可选引用校验：未传返回 Ok(None)，传空白字符串直接报错，杜绝静默吞参数
+    fn non_empty_opt<'a>(raw: Option<&'a str>, field: &str) -> Result<Option<&'a str>, VcsError> {
+        match raw {
+            None => Ok(None),
+            Some(s) => {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    return Err(VcsError::InvalidOperation(format!("{} 不能为空", field)));
+                }
+                Ok(Some(trimmed))
+            }
+        }
+    }
+
     /// 锁内乐观并发校验：若指定 expect_head，必须与当前 active_version 一致
     fn verify_expect_head(
         index: &WorkspaceIndex,
         expect_head: Option<&str>,
     ) -> Result<(), VcsError> {
-        let Some(raw_expected) = expect_head.map(str::trim).filter(|s| !s.is_empty()) else {
+        let Some(raw_expected) = Self::non_empty_opt(expect_head, "--expect-head / expect_head")?
+        else {
             return Ok(());
         };
         let expected_id = IndexManager::resolve_ref(index, raw_expected)?;
@@ -218,20 +210,23 @@ impl VersionService {
 
         let (parents, force_empty) = match parent_mode {
             ParentMode::ExplicitOrRoot => {
-                let p = match &args.parent {
-                    Some(p_ref) if !p_ref.trim().is_empty() => {
-                        vec![IndexManager::resolve_ref(&index, p_ref)?]
+                // REST 允许传精确 "" 表示根节点，但拒绝纯空白串 "   "
+                let p = match args.parent.as_deref() {
+                    None | Some("") => Vec::new(),
+                    Some(p_ref) => {
+                        let trimmed = p_ref.trim();
+                        if trimmed.is_empty() {
+                            return Err(VcsError::InvalidOperation("parent 不能为空白字符串".to_string()));
+                        }
+                        vec![IndexManager::resolve_ref(&index, trimmed)?]
                     }
-                    _ => Vec::new(),
                 };
                 (p, args.is_empty)
             }
             ParentMode::ForkFromActive => {
-                let p = match &args.parent {
-                    Some(p_ref) if !p_ref.trim().is_empty() => {
-                        vec![IndexManager::resolve_ref(&index, p_ref)?]
-                    }
-                    _ => index.active_version.clone().into_iter().collect(),
+                let p = match Self::non_empty_opt(args.parent.as_deref(), "--from")? {
+                    Some(p_ref) => vec![IndexManager::resolve_ref(&index, p_ref)?],
+                    None => index.active_version.clone().into_iter().collect(),
                 };
                 if p.is_empty() {
                     let msg = if index.versions.is_empty() {
@@ -244,7 +239,7 @@ impl VersionService {
                 (p, false)
             }
             ParentMode::NewEmpty { is_root } => {
-                if is_root && args.parent.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                if is_root && args.parent.is_some() {
                     return Err(VcsError::InvalidOperation(
                         "--root 与 --from 互斥，不能同时指定".to_string(),
                     ));
@@ -252,11 +247,9 @@ impl VersionService {
                 let p = if is_root {
                     Vec::new()
                 } else {
-                    match &args.parent {
-                        Some(p_ref) if !p_ref.trim().is_empty() => {
-                            vec![IndexManager::resolve_ref(&index, p_ref)?]
-                        }
-                        _ => index.active_version.clone().into_iter().collect(),
+                    match Self::non_empty_opt(args.parent.as_deref(), "--from")? {
+                        Some(p_ref) => vec![IndexManager::resolve_ref(&index, p_ref)?],
+                        None => index.active_version.clone().into_iter().collect(),
                     }
                 };
                 (p, true)
@@ -364,7 +357,7 @@ impl VersionService {
                 ));
             }
 
-            let base_id = match args.base_parent.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let base_id = match Self::non_empty_opt(args.base_parent.as_deref(), "--base / base_parent")? {
                 Some(raw_base) => IndexManager::resolve_ref(&index, raw_base)?,
                 None => deduped_parents[0].clone(),
             };
@@ -489,7 +482,7 @@ impl VersionService {
         args: UpdateVersionArgs,
     ) -> Result<VersionDetail, VcsError> {
         index_manager.with_workspace_lock(ws_path, || {
-            let mut index = index_manager.read_index(ws_path)?;
+            let index = index_manager.read_index(ws_path)?;
             let version_id = IndexManager::resolve_ref(&index, target_ref)?;
 
             let (old_dir_name, old_dir, old_branch) = {
@@ -508,17 +501,142 @@ impl VersionService {
                 return Err(VcsError::VersionLocked(version_id.clone()));
             }
 
-            // 在执行任何磁盘目录重命名前校验目标分支，避免半程失败
+            // 在执行任何磁盘目录重命名前完成分支、父血统、标题与说明全量校验，杜绝磁盘/索引脑裂
+            let updated_title = match args.title {
+                Some(t) => {
+                    let trimmed_t = t.trim();
+                    if trimmed_t.is_empty() {
+                        return Err(VcsError::InvalidOperation(
+                            "版本标题不能为空".to_string(),
+                        ));
+                    }
+                    Some(trimmed_t.to_string())
+                }
+                None => None,
+            };
+            let updated_summary = args.summary.map(|s| s.trim().to_string());
+
             let updated_branch = if let Some(raw_branch) = args.branch {
                 let new_branch = raw_branch.trim().to_string();
                 BranchService::validate_branch_name(&new_branch)?;
-                if !index.branches.contains_key(&new_branch) {
-                    return Err(VcsError::BranchNotFound(new_branch));
-                }
                 (new_branch != old_branch).then_some(new_branch)
             } else {
                 None
             };
+
+            let updated_parents = if let Some(raw_parents) = args.parents {
+                let mut resolved_parents: Vec<String> = Vec::with_capacity(raw_parents.len());
+                let mut seen: HashSet<String> = HashSet::new();
+                for raw in raw_parents {
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty() {
+                        return Err(VcsError::InvalidOperation(
+                            "父版本引用不能为空".to_string(),
+                        ));
+                    }
+                    let pid = IndexManager::resolve_ref(&index, trimmed)?;
+                    if pid == version_id {
+                        return Err(VcsError::InvalidOperation(format!(
+                            "版本 '{}' 不能将自身设为父节点",
+                            version_id
+                        )));
+                    }
+                    if seen.insert(pid.clone()) {
+                        resolved_parents.push(pid);
+                    }
+                }
+                Some(resolved_parents)
+            } else {
+                None
+            };
+
+            // 预演更新后的索引拓扑（不落盘、不动磁盘目录），拦截成环与旧分支多并行叶节点歧义
+            let mut next_index = index.clone();
+            let old_parents = {
+                let meta = next_index
+                    .versions
+                    .get_mut(&version_id)
+                    .ok_or_else(|| VcsError::VersionNotFound(version_id.clone()))?;
+                let prev_parents = meta.parents.clone();
+                if let Some(ref b) = updated_branch {
+                    meta.branch = b.clone();
+                }
+                if let Some(ref ps) = updated_parents {
+                    meta.parents = ps.clone();
+                }
+                prev_parents
+            };
+
+            if updated_parents.is_some() {
+                DagEngine::detect_cycle(&next_index.versions)?;
+            }
+
+            if let Some(ref new_branch) = updated_branch {
+                // 旧分支头若指向该版本，严格按原父血统与拓扑叶节点回拨（多并行叶节点时仅当原直接父唯一命中才选，否则拒绝静默猜测）
+                if next_index.branches.get(&old_branch).and_then(|v| v.as_deref())
+                    == Some(version_id.as_str())
+                {
+                    let leaves = DagEngine::branch_leaves(&next_index.versions, &old_branch);
+                    let fallback = if leaves.is_empty() {
+                        if next_index.versions.values().any(|m| m.branch == old_branch) {
+                            return Err(VcsError::CycleDetected(format!(
+                                "原分支 '{}' 存在环路依赖，无法安全回拨分支头指针",
+                                old_branch
+                            )));
+                        }
+                        None
+                    } else if leaves.len() == 1 {
+                        Some(leaves[0].clone())
+                    } else {
+                        let mut seen_old_p: HashSet<&str> = HashSet::new();
+                        let parent_leaves: Vec<&String> = old_parents
+                            .iter()
+                            .filter(|p| seen_old_p.insert(p.as_str()) && leaves.contains(*p))
+                            .collect();
+                        if parent_leaves.len() == 1 {
+                            Some(parent_leaves[0].clone())
+                        } else {
+                            return Err(VcsError::InvalidOperation(format!(
+                                "迁出 '{}' 后原分支 '{}' 存在多个并行叶节点 {:?}，无法自动回拨分支头",
+                                version_id, old_branch, leaves
+                            )));
+                        }
+                    };
+                    next_index.branches.insert(old_branch.clone(), fallback);
+                }
+
+                // 新分支为空或迁入版本为原头指针后代时才推进；无关并行节点不动原分支头
+                let current_new_head = next_index
+                    .branches
+                    .get(new_branch)
+                    .and_then(|v| v.as_deref())
+                    .map(str::to_string);
+                let should_advance = match current_new_head.as_deref() {
+                    None => true,
+                    Some(head_id) => DagEngine::is_ancestor_or_self(
+                        &next_index.versions,
+                        head_id,
+                        std::slice::from_ref(&version_id),
+                    ),
+                };
+                let is_active = next_index.active_version.as_deref() == Some(version_id.as_str());
+                if is_active && !should_advance {
+                    return Err(VcsError::InvalidOperation(format!(
+                        "无法将当前活跃版本 '{}' 迁入分支 '{}'（目标分支头 '{}' 非其祖先）；请先切换活跃分支或版本后再迁移",
+                        version_id,
+                        new_branch,
+                        current_new_head.as_deref().unwrap_or("(空)")
+                    )));
+                }
+                if should_advance {
+                    next_index
+                        .branches
+                        .insert(new_branch.clone(), Some(version_id.clone()));
+                }
+                if is_active {
+                    next_index.active_branch = new_branch.clone();
+                }
+            }
 
             // 跟踪物理重命名状态以便写索引失败时逆向回滚
             let mut renamed_from_to: Option<(std::path::PathBuf, std::path::PathBuf)> = None;
@@ -560,58 +678,21 @@ impl VersionService {
                 }
             }
 
-            let meta = index
+            let meta = next_index
                 .versions
                 .get_mut(&version_id)
                 .ok_or_else(|| VcsError::VersionNotFound(version_id.clone()))?;
             if let Some(d) = updated_dir {
                 meta.dir = d;
             }
-            if let Some(ref b) = updated_branch {
-                meta.branch = b.clone();
-            }
-            if let Some(t) = args.title {
+            if let Some(t) = updated_title {
                 meta.title = t;
             }
-            if let Some(s) = args.summary {
+            if let Some(s) = updated_summary {
                 meta.summary = s;
             }
 
-            if let Some(new_branch) = updated_branch {
-                let ver_num = IndexManager::extract_version_number(&version_id).unwrap_or(0);
-
-                // 旧分支头若指向该版本，回拨至旧分支剩余的最大 v{N}（无剩余则置空保留分支名）
-                if index.branches.get(&old_branch).and_then(|v| v.as_deref())
-                    == Some(version_id.as_str())
-                {
-                    let fallback = index
-                        .versions
-                        .iter()
-                        .filter(|(_, m)| m.branch == old_branch)
-                        .max_by_key(|(id, _)| IndexManager::extract_version_number(id).unwrap_or(0))
-                        .map(|(id, _)| id.clone());
-                    index.branches.insert(old_branch, fallback);
-                }
-
-                // 目标分支为空或头指针编号更小时推进，并在移动当前活跃版本时对齐 active_branch
-                let should_advance =
-                    match index.branches.get(&new_branch).and_then(|v| v.as_deref()) {
-                        None => true,
-                        Some(head_id) => {
-                            IndexManager::extract_version_number(head_id).unwrap_or(0) < ver_num
-                        }
-                    };
-                if should_advance {
-                    index
-                        .branches
-                        .insert(new_branch.clone(), Some(version_id.clone()));
-                }
-                if index.active_version.as_deref() == Some(version_id.as_str()) {
-                    index.active_branch = new_branch;
-                }
-            }
-
-            if let Err(e) = index_manager.write_index_atomic(ws_path, &index) {
+            if let Err(e) = index_manager.write_index_atomic(ws_path, &next_index) {
                 if let Some((orig, curr)) = renamed_from_to {
                     if let Err(rb_err) = Self::rename_dir_case_safe(ws_path, &curr, &orig, "rollback") {
                         tracing::error!(
@@ -627,19 +708,24 @@ impl VersionService {
                 return Err(e);
             }
 
-            index_manager.get_version_detail(ws_path, &index, &version_id)
+            index_manager.get_version_detail(ws_path, &next_index, &version_id)
         })
     }
 
-    /// 安全删除策略版本（锁内解析引用、锁定检查、移入回收站、祖父血统桥接，失败完整回滚）
+    /// 安全删除策略版本（锁内先校验拓扑与 --head，再移入回收站，失败完整回滚）
     pub fn delete_version(
         ws_path: &Path,
         index_manager: &IndexManager,
         target_ref: &str,
+        explicit_head: Option<&str>,
     ) -> Result<String, VcsError> {
         index_manager.with_workspace_lock(ws_path, || {
-            let mut index = index_manager.read_index(ws_path)?;
+            let index = index_manager.read_index(ws_path)?;
             let version_id = IndexManager::resolve_ref(&index, target_ref)?;
+            let resolved_head = match Self::non_empty_opt(explicit_head, "--head / head")? {
+                Some(h) => Some(IndexManager::resolve_ref(&index, h)?),
+                None => None,
+            };
 
             let meta = index
                 .versions
@@ -655,13 +741,18 @@ impl VersionService {
                 )));
             }
 
-            // 1. 物理移入回收站（支持失败回滚与后续恢复）
+            // 1. 先在内存副本预演剪枝与多并行叶节点检查，避免拒绝删除时污染回收站
+            let mut next_index = index.clone();
+            DagEngine::prune_version_with_head(
+                &mut next_index,
+                &version_id,
+                resolved_head.as_deref(),
+            )?;
+
+            // 2. 物理移入回收站（支持失败回滚与后续恢复）
             TrashManager::move_to_trash(ws_path, &version_id, &meta)?;
 
-            // 2. 依赖自动清洗与祖父血统平滑桥接
-            DagEngine::prune_version(&mut index, &version_id);
-
-            if let Err(e) = index_manager.write_index_atomic(ws_path, &index) {
+            if let Err(e) = index_manager.write_index_atomic(ws_path, &next_index) {
                 if let Err(rb_err) = TrashManager::rollback_move_to_trash(ws_path, &version_id, &meta) {
                     tracing::error!("删除版本写索引失败且回滚回收站失败 ({}): {}", version_id, rb_err);
                     return Err(VcsError::IoError(format!(

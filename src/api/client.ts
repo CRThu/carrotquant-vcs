@@ -140,7 +140,7 @@ export const reindexWorkspace = () => post<ReindexResponse>('/workspace/reindex'
 export const getRecentWorkspaces = () => get<string[]>('/workspace/recent');
 export const removeRecentWorkspace = (path?: string, cleanInvalid?: boolean) => {
   const params: Record<string, any> = {};
-  if (path) params.path = path;
+  if (path !== undefined) params.path = path;
   if (cleanInvalid) params.clean_invalid = true;
   return del<string[]>('/workspace/recent', params);
 };
@@ -180,7 +180,8 @@ export const mergeVersions = (payload: {
   title: string;
   summary?: string;
 }) => post<VersionDetail>('/versions/merge', payload);
-export const deleteVersion = (id: string) => del(`/versions/${enc(id)}`);
+export const deleteVersion = (id: string, head?: string) =>
+  del(`/versions/${enc(id)}`, head !== undefined ? { head } : undefined);
 export const activateVersion = (id: string) => post(`/versions/${enc(id)}/activate`);
 
 // ---------------- 4. 业务标签管理 ----------------

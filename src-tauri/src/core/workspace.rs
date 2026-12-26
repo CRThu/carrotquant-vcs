@@ -5,8 +5,8 @@ use std::sync::{Arc, RwLock};
 
 use crate::errors::VcsError;
 use crate::models::{
-    GlobalConfig, MetricDisplayConfig, MetricFieldConfig, ReindexResponse, VersionMeta,
-    WorkspaceIndex, WorkspaceOverview,
+    version_sort_key, GlobalConfig, MetricDisplayConfig, MetricFieldConfig, ReindexResponse,
+    VersionMeta, WorkspaceIndex, WorkspaceOverview,
 };
 use super::dag_engine::DagEngine;
 use super::file_ops;
@@ -479,7 +479,9 @@ impl WorkspaceManager {
         })?;
 
         let path_str = file_ops::normalize_path_str(&path_buf);
-        let _ = Self::add_recent_workspace(&path_str);
+        if let Err(e) = Self::add_recent_workspace(&path_str) {
+            tracing::warn!("写入最近工作区列表失败 ({}): {}", path_str, e);
+        }
         let recent_workspaces = match Self::load_global_config() {
             Ok(cfg) => cfg.recent_workspaces,
             Err(e) => {
@@ -584,7 +586,26 @@ impl WorkspaceManager {
                 let entry = entry?;
                 let dir_name = entry.file_name().to_string_lossy().to_string();
                 let dir_key = file_ops::normalize_name_key(&dir_name);
-                let is_real_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                let is_real_dir = match entry.file_type() {
+                    Ok(t) => t.is_dir(),
+                    Err(e) => {
+                        if tracked_names.contains(&dir_key) {
+                            tracing::warn!(
+                                "reindex 无法读取已纳管目录 '{}' 文件类型，已跳过裁剪: {}",
+                                dir_name,
+                                e
+                            );
+                            unreadable_existing_dirs.insert(dir_key);
+                        } else {
+                            tracing::warn!(
+                                "reindex 无法读取未纳管条目 '{}' 文件类型，已跳过: {}",
+                                dir_name,
+                                e
+                            );
+                        }
+                        continue;
+                    }
+                };
                 if !is_real_dir {
                     continue;
                 }
@@ -598,6 +619,12 @@ impl WorkspaceManager {
                                 e
                             );
                             unreadable_existing_dirs.insert(dir_key);
+                        } else {
+                            tracing::warn!(
+                                "reindex 无法读取未纳管目录 '{}' 属性，已跳过: {}",
+                                dir_name,
+                                e
+                            );
                         }
                         continue;
                     }
@@ -612,14 +639,28 @@ impl WorkspaceManager {
                     {
                         continue;
                     }
+                    // 跳过非法或保留名未纳管目录后再计数，确保 scanned_count 仅统计有效目录
+                    if !is_tracked {
+                        if let Err(e) = file_ops::validate_version_dir(&dir_name) {
+                            tracing::warn!("reindex 跳过非法目录名 '{}': {}", dir_name, e);
+                            continue;
+                        }
+                    }
 
                     scanned_count += 1;
                     existing_physical_dirs.insert(dir_key);
 
-                    let mtime = entry
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                    let mtime = match entry.metadata().and_then(|m| m.modified()) {
+                        Ok(t) => t,
+                        Err(e) => {
+                            tracing::warn!(
+                                "reindex 无法读取目录 '{}' 修改时间，回退 UNIX_EPOCH: {}",
+                                dir_name,
+                                e
+                            );
+                            std::time::SystemTime::UNIX_EPOCH
+                        }
+                    };
                     dir_entries.push((dir_name, mtime));
                 }
             }
@@ -628,11 +669,83 @@ impl WorkspaceManager {
                 time_a.cmp(time_b).then_with(|| name_a.cmp(name_b))
             });
 
-            let mut cursor_head = index
+            // 2. 先清洗物理缺失节点与悬空引用，确保 active_branch 合法后再纳入未登记目录
+            let mut broken_versions = Vec::new();
+            for (ver_id, meta) in &index.versions {
+                let physical_name = IndexManager::version_dir_name(ver_id, meta);
+                let key = file_ops::normalize_name_key(physical_name);
+                if !existing_physical_dirs.contains(&key) && !unreadable_existing_dirs.contains(&key)
+                {
+                    broken_versions.push(ver_id.clone());
+                }
+            }
+
+            // 按 version_sort_key 稳定排序后再裁剪，消除 HashMap 遍历顺序不确定性
+            broken_versions.sort_by(|a, b| version_sort_key(a).cmp(&version_sort_key(b)));
+            for dead_ver in &broken_versions {
+                DagEngine::prune_version(&mut index, dead_ver);
+                fixed_nodes += 1;
+            }
+
+            // 2.1 清洗悬空 tags / branches / active_version（指向不存在版本 ID 的残余引用）
+            let tag_before = index.tags.len();
+            index.tags.retain(|_, ver| index.versions.contains_key(ver.as_str()));
+            fixed_nodes += tag_before.saturating_sub(index.tags.len());
+
+            let branch_before = index.branches.len();
+            index.branches.retain(|_, ver| {
+                ver.as_deref()
+                    .is_none_or(|id| index.versions.contains_key(id))
+            });
+            fixed_nodes += branch_before.saturating_sub(index.branches.len());
+
+            if index
                 .active_version
                 .as_deref()
+                .is_some_and(|v| !index.versions.contains_key(v))
+            {
+                index.active_version = None;
+                fixed_nodes += 1;
+            }
+
+            // 全部分支悬空被清空时恢复 main -> None，避免写出悬空 active_branch 或悬空 meta.branch
+            if index.branches.is_empty() {
+                index.branches.insert("main".to_string(), None);
+                index.active_branch = "main".to_string();
+                fixed_nodes += 1;
+            } else if !index.branches.contains_key(&index.active_branch) {
+                let aligned = index
+                    .active_version
+                    .as_deref()
+                    .and_then(|v| index.versions.get(v))
+                    .map(|m| m.branch.clone())
+                    .filter(|b| index.branches.contains_key(b))
+                    .or_else(|| index.branches.keys().next().cloned());
+                if let Some(target_branch) = aligned {
+                    index.active_branch = target_branch;
+                    fixed_nodes += 1;
+                }
+            }
+
+            // 优先以当前活跃分支头初始化 cursor_head，防止从更旧目录/非活跃分支分叉或回拨分支头
+            let branch_head = index
+                .branches
+                .get(&index.active_branch)
+                .and_then(|v| v.as_deref())
                 .filter(|v| index.versions.contains_key(*v))
                 .map(str::to_string);
+            let mut cursor_head = branch_head.clone().or_else(|| {
+                index
+                    .active_version
+                    .as_deref()
+                    .filter(|v| {
+                        index
+                            .versions
+                            .get(*v)
+                            .is_some_and(|m| m.branch == index.active_branch)
+                    })
+                    .map(str::to_string)
+            });
             let mut newly_added_versions = Vec::new();
 
             for (dir_name, mtime) in dir_entries {
@@ -659,22 +772,19 @@ impl WorkspaceManager {
                     });
 
                 if let Some(vid) = matched_ver_id {
+                    let mut same_branch = false;
                     if let Some(meta) = index.versions.get_mut(&vid) {
                         if meta.dir.is_empty() || meta.dir != dir_name {
                             meta.dir = dir_name.clone();
                             fixed_nodes += 1;
                         }
+                        same_branch = meta.branch == index.active_branch;
                     }
-                    if cursor_head.is_none() {
+                    // 仅在活跃分支无既有头指针时才用同分支目录初始化，避免回拨 branches[active_branch]
+                    if cursor_head.is_none() && branch_head.is_none() && same_branch {
                         cursor_head = Some(vid);
                     }
                 } else {
-                    // 校验新目录名合法性（含保留引用名 HEAD / v{N} 拦截），避免纳入非法名称导致引用遮蔽
-                    if let Err(e) = file_ops::validate_version_dir(&dir_name) {
-                        tracing::warn!("reindex 跳过非法目录名 '{}': {}", dir_name, e);
-                        continue;
-                    }
-
                     let next_id = index_manager.allocate_next_version_id(ws_path, &mut index);
                     let new_ver_id = format!("v{}", next_id);
 
@@ -705,55 +815,24 @@ impl WorkspaceManager {
                 }
             }
 
-            // 2. 清洗 cqvcs.yaml 中存在但物理文件夹已被删除的悬空节点（已纳管且读取属性失败的不误删）
-            let mut broken_versions = Vec::new();
-            for (ver_id, meta) in &index.versions {
-                let physical_name = IndexManager::version_dir_name(ver_id, meta);
-                let key = file_ops::normalize_name_key(physical_name);
-                if !existing_physical_dirs.contains(&key) && !unreadable_existing_dirs.contains(&key)
-                {
-                    broken_versions.push(ver_id.clone());
-                }
-            }
-
-            for dead_ver in &broken_versions {
-                DagEngine::prune_version(&mut index, dead_ver);
-                fixed_nodes += 1;
-            }
-
-            // 2.1 清洗悬空 tags / branches / active_version（指向不存在版本 ID 的残余引用）
-            let tag_before = index.tags.len();
-            index.tags.retain(|_, ver| index.versions.contains_key(ver.as_str()));
-            fixed_nodes += tag_before.saturating_sub(index.tags.len());
-
-            let branch_before = index.branches.len();
-            index.branches.retain(|_, ver| {
-                ver.as_deref()
-                    .is_none_or(|id| index.versions.contains_key(id))
-            });
-            fixed_nodes += branch_before.saturating_sub(index.branches.len());
-
-            if index
-                .active_version
-                .as_deref()
-                .is_some_and(|v| !index.versions.contains_key(v))
-            {
-                index.active_version = None;
-                fixed_nodes += 1;
-            }
-
             // 3. 重新同步 next_version_id（仅对齐 max_id + 1）
             index.next_version_id = index_manager.compute_next_version_id(ws_path, &index);
 
-            // 4. 指针与活跃版本推进
+            // 4. 指针与活跃版本推进（严禁覆盖既有非空分支头为更旧目录）
             if let Some(latest_added) = newly_added_versions.last() {
                 index.active_version = Some(latest_added.clone());
                 index
                     .branches
                     .insert(index.active_branch.clone(), Some(latest_added.clone()));
             } else if index.active_version.is_none() {
-                if let Some(c) = cursor_head {
-                    if index.versions.contains_key(&c) {
+                if let Some(head) = branch_head {
+                    index.active_version = Some(head);
+                } else if let Some(c) = cursor_head {
+                    let is_same_branch = index
+                        .versions
+                        .get(&c)
+                        .is_some_and(|m| m.branch == index.active_branch);
+                    if is_same_branch {
                         index.active_version = Some(c.clone());
                         index
                             .branches

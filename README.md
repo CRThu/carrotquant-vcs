@@ -67,9 +67,9 @@ cqvcs server --insecure
 # 3. CLI 快速工作流（先 new/fork 建目录，再编辑新目录）
 cqvcs init ./my_ws -n my_ws
 cd my_ws
-cqvcs new -m "baseline" -d sma_baseline
+cqvcs new -s "baseline" -d sma_baseline
 cqvcs switch -b exp/rsi
-cqvcs fork -m "add rsi filter" -d rsi_filter
+cqvcs fork -s "add rsi filter" -d rsi_filter
 cqvcs diff v1 v2 --stat
 cqvcs lock v2
 ```

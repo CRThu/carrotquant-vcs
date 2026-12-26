@@ -18,12 +18,12 @@ use crate::core::version_service::{
 };
 use crate::core::workspace::WorkspaceManager;
 use crate::errors::VcsError;
-use crate::models::{version_sort_key, FileChangeStatus, WorkspaceIndex};
+use crate::models::{FileChangeStatus, WorkspaceIndex};
 use doctor::run_doctor;
 use output::{normalize_abs_path, paint, paint_err, print_metric_comparison, version_abs_path};
 
-/// 读取 -m / -F 说明输入（-F '-' 从 stdin 读取；自动去除末尾单个换行符，统一校验非空）
-fn read_message_input(
+/// 读取 -s / -F 说明输入（-F '-' 从 stdin 读取；自动去除末尾单个换行符，统一校验非空）
+fn read_summary_input(
     inline: Option<&str>,
     file: Option<&Path>,
     required: bool,
@@ -58,9 +58,23 @@ fn read_message_input(
         return Ok(Some(trimmed));
     }
     if required {
-        return Err(VcsError::InvalidOperation("请通过 -m 或 -F 提供说明内容".to_string()));
+        return Err(VcsError::InvalidOperation("请通过 -s/--summary 或 -F/--summary-file 提供说明内容".to_string()));
     }
     Ok(None)
+}
+
+/// 校验 CLI 显式传入的可选参数不得为空白（省略返回 Ok(None)）
+fn reject_blank_cli_opt(raw: Option<&str>, flag: &str) -> Result<Option<String>, VcsError> {
+    match raw {
+        None => Ok(None),
+        Some(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return Err(VcsError::InvalidOperation(format!("{} 不能为空", flag)));
+            }
+            Ok(Some(trimmed.to_string()))
+        }
+    }
 }
 
 /// 从多行说明中提取首条非空行作为默认标题，避免换行破坏卡片与 --oneline 展示
@@ -202,6 +216,51 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             Ok(ExitCode::SUCCESS)
         }
 
+        Commands::Config { name } => {
+            let ws_path = open_ws(cli)?;
+            if let Some(raw_name) = name {
+                let trimmed = raw_name.trim();
+                if trimmed.is_empty() {
+                    return Err(VcsError::InvalidOperation("工作区名称不能为空".to_string()));
+                }
+                let new_name = trimmed.to_string();
+                index_mgr.mutate_index(&ws_path, |index| {
+                    index.name = new_name.clone();
+                    Ok(())
+                })?;
+                println!("已更新工作区名称: {}", new_name);
+            } else {
+                let index = index_mgr.read_index(&ws_path)?;
+                println!("工作区名称: {}", index.name);
+                println!("当前分支:   {}", index.active_branch);
+                println!(
+                    "当前版本:   {}",
+                    index.active_version.as_deref().unwrap_or("(空)")
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+
+        Commands::Path { target_version } => {
+            let (ws_path, index) = open_ws_index(cli, &index_mgr)?;
+            let target_id =
+                IndexManager::resolve_ref(&index, target_version.as_deref().unwrap_or("HEAD"))?;
+            let meta = index
+                .versions
+                .get(&target_id)
+                .ok_or_else(|| VcsError::VersionNotFound(target_id.clone()))?;
+            let abs_dir = IndexManager::resolve_version_dir(&ws_path, &target_id, meta)?;
+            if !abs_dir.is_dir() {
+                return Err(VcsError::VersionNotFound(format!(
+                    "版本 '{}' 对应的物理目录不存在: {}",
+                    target_id,
+                    normalize_abs_path(&abs_dir)
+                )));
+            }
+            println!("{}", normalize_abs_path(&abs_dir));
+            Ok(ExitCode::SUCCESS)
+        }
+
         Commands::Show { target_version } => {
             let (ws_path, index) = open_ws_index(cli, &index_mgr)?;
             let target_id =
@@ -237,8 +296,8 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
         }
 
         Commands::Fork {
-            message,
-            message_file,
+            summary,
+            summary_file,
             dir,
             title,
             from,
@@ -246,19 +305,21 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             expect_head,
         } => {
             let ws_path = open_ws(cli)?;
-            let final_msg = read_message_input(message.as_deref(), message_file.as_deref(), true)?
-                .unwrap_or_default();
+            let final_msg = read_summary_input(summary.as_deref(), summary_file.as_deref(), true)?
+                .ok_or_else(|| VcsError::InvalidOperation("请通过 -s/--summary 或 -F/--summary-file 提供说明内容".to_string()))?;
+            let opt_dir = reject_blank_cli_opt(dir.as_deref(), "-d/--dir")?;
+            let opt_branch = reject_blank_cli_opt(branch.as_deref(), "-b/--branch")?;
+            let opt_title = reject_blank_cli_opt(title.as_deref(), "-t/--title")?;
             let detail = VersionService::fork_version(
                 &ws_path,
                 &index_mgr,
                 CreateVersionArgs {
-                    dir: dir.clone().unwrap_or_default(),
-                    title: title
-                        .clone()
+                    dir: opt_dir.unwrap_or_default(),
+                    title: opt_title
                         .unwrap_or_else(|| default_title_from_message(&final_msg)),
                     summary: final_msg,
                     parent: from.clone(),
-                    branch: branch.clone().unwrap_or_default(),
+                    branch: opt_branch.unwrap_or_default(),
                     is_empty: false,
                     expect_head: expect_head.clone(),
                 },
@@ -275,8 +336,8 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
         }
 
         Commands::New {
-            message,
-            message_file,
+            summary,
+            summary_file,
             dir,
             title,
             from,
@@ -285,19 +346,21 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             expect_head,
         } => {
             let ws_path = open_ws(cli)?;
-            let final_msg = read_message_input(message.as_deref(), message_file.as_deref(), true)?
-                .unwrap_or_default();
+            let final_msg = read_summary_input(summary.as_deref(), summary_file.as_deref(), true)?
+                .ok_or_else(|| VcsError::InvalidOperation("请通过 -s/--summary 或 -F/--summary-file 提供说明内容".to_string()))?;
+            let opt_dir = reject_blank_cli_opt(dir.as_deref(), "-d/--dir")?;
+            let opt_branch = reject_blank_cli_opt(branch.as_deref(), "-b/--branch")?;
+            let opt_title = reject_blank_cli_opt(title.as_deref(), "-t/--title")?;
             let detail = VersionService::create_empty_version(
                 &ws_path,
                 &index_mgr,
                 CreateVersionArgs {
-                    dir: dir.clone().unwrap_or_default(),
-                    title: title
-                        .clone()
+                    dir: opt_dir.unwrap_or_default(),
+                    title: opt_title
                         .unwrap_or_else(|| default_title_from_message(&final_msg)),
                     summary: final_msg,
                     parent: from.clone(),
-                    branch: branch.clone().unwrap_or_default(),
+                    branch: opt_branch.unwrap_or_default(),
                     is_empty: true,
                     expect_head: expect_head.clone(),
                 },
@@ -318,12 +381,14 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             target,
             dir,
             branch,
+            parents,
+            root,
             title,
             summary,
-            message_file,
+            summary_file,
         } => {
             let final_summary =
-                read_message_input(summary.as_deref(), message_file.as_deref(), false)?;
+                read_summary_input(summary.as_deref(), summary_file.as_deref(), false)?;
             if let Some(d) = dir.as_deref() {
                 if d.trim().is_empty() {
                     return Err(VcsError::InvalidOperation(
@@ -331,9 +396,19 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                     ));
                 }
             }
-            if dir.is_none() && branch.is_none() && title.is_none() && final_summary.is_none() {
+            let final_parents = if *root {
+                Some(Vec::new())
+            } else {
+                parents.clone()
+            };
+            if dir.is_none()
+                && branch.is_none()
+                && final_parents.is_none()
+                && title.is_none()
+                && final_summary.is_none()
+            {
                 return Err(VcsError::InvalidOperation(
-                    "请至少指定一项更新字段: --dir / --branch / --title / --summary (-m) / -F"
+                    "请至少指定一项更新字段: --dir / --branch / --parents / --root / --title / --summary (-s) / -F"
                         .to_string(),
                 ));
             }
@@ -346,6 +421,7 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                 UpdateVersionArgs {
                     dir: dir.clone(),
                     branch: branch.clone(),
+                    parents: final_parents,
                     title: title.clone(),
                     summary: final_summary,
                 },
@@ -361,9 +437,10 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             Ok(ExitCode::SUCCESS)
         }
 
-        Commands::Delete { target } => {
+        Commands::Delete { target, head } => {
             let ws_path = open_ws(cli)?;
-            let ver_id = VersionService::delete_version(&ws_path, &index_mgr, target)?;
+            let ver_id =
+                VersionService::delete_version(&ws_path, &index_mgr, target, head.as_deref())?;
             println!("已将版本 {} 移入回收站 (.trash/)", ver_id);
             Ok(ExitCode::SUCCESS)
         }
@@ -417,17 +494,17 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             create_branch,
         } => {
             let ws_path = open_ws(cli)?;
-            let (act_br, act_ver) = if let Some(new_br) = create_branch {
-                BranchService::switch_new_branch(
+            let (act_br, act_ver) = if let Some(br_name) = create_branch {
+                BranchService::switch_branch(
                     &ws_path,
                     &index_mgr,
-                    new_br,
+                    br_name,
                     target.as_deref(),
                 )?
             } else {
                 let tgt = target.as_deref().ok_or_else(|| {
                     VcsError::InvalidOperation(
-                        "请指定要切换的分支名或版本引用 (或使用 -b 创建新分支)".to_string(),
+                        "请指定版本引用 (HEAD / v{N} / 目录名 / 标签) 或使用 -b <BRANCH> 切换分支".to_string(),
                     )
                 })?;
                 BranchService::switch(&ws_path, &index_mgr, tgt)?
@@ -480,26 +557,31 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
 
         Commands::Merge {
             target,
-            message,
-            message_file,
+            summary,
+            summary_file,
             dir,
+            title,
             base,
             branch,
             expect_head,
         } => {
             let ws_path = open_ws(cli)?;
-            let final_msg = read_message_input(message.as_deref(), message_file.as_deref(), true)?
-                .unwrap_or_default();
+            let final_msg = read_summary_input(summary.as_deref(), summary_file.as_deref(), true)?
+                .ok_or_else(|| VcsError::InvalidOperation("请通过 -s/--summary 或 -F/--summary-file 提供说明内容".to_string()))?;
+            let opt_dir = reject_blank_cli_opt(dir.as_deref(), "-d/--dir")?;
+            let opt_branch = reject_blank_cli_opt(branch.as_deref(), "-b/--branch")?;
+            let opt_title = reject_blank_cli_opt(title.as_deref(), "-t/--title")?;
 
             let detail = VersionService::merge_versions(
                 &ws_path,
                 &index_mgr,
                 MergeVersionsArgs {
-                    dir: dir.clone().unwrap_or_default(),
-                    title: default_title_from_message(&final_msg),
+                    dir: opt_dir.unwrap_or_default(),
+                    title: opt_title
+                        .unwrap_or_else(|| default_title_from_message(&final_msg)),
                     summary: final_msg,
                     parents: vec!["HEAD".to_string(), target.clone()],
-                    branch: branch.clone().unwrap_or_default(),
+                    branch: opt_branch.unwrap_or_default(),
                     base_parent: base.clone(),
                     expect_head: expect_head.clone(),
                 },
@@ -601,21 +683,33 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
             oneline,
         } => {
             let (ws_path, index) = open_ws_index(cli, &index_mgr)?;
-            let dag = DagEngine::build_dag_graph(&ws_path, &index_mgr, &index)?;
-
-            let mut nodes = dag.nodes;
-            if let Some(br) = branch.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                nodes.retain(|n| n.data.version.meta.branch == br);
+            DagEngine::detect_cycle(&index.versions)?;
+            let branch_filter = match branch.as_deref() {
+                Some(raw_br) => {
+                    let br = raw_br.trim();
+                    if br.is_empty() {
+                        return Err(VcsError::InvalidOperation("分支名 (--branch) 不能为空".to_string()));
+                    }
+                    Some(br)
+                }
+                None => None,
+            };
+            // 先按拓扑排序并应用 --branch / --limit，避免读取无关版本的 .lock 与指标文件
+            let mut ids = DagEngine::topo_order_ids_desc(&index.versions);
+            if let Some(br) = branch_filter {
+                ids.retain(|id| index.versions.get(id).is_some_and(|m| m.branch == br));
             }
-            nodes.sort_by(|a, b| version_sort_key(&b.id).cmp(&version_sort_key(&a.id)));
             if let Some(l) = limit {
-                nodes.truncate(*l);
+                ids.truncate(*l);
+            }
+            let mut details = Vec::with_capacity(ids.len());
+            for id in &ids {
+                details.push(index_mgr.get_version_detail(&ws_path, &index, id)?);
             }
 
-            for node in &nodes {
-                let v = &node.data.version;
+            for v in &details {
                 let lock_str = if v.is_locked { " [锁]" } else { "" };
-                let act_str = if index.active_version.as_deref() == Some(&node.id) {
+                let act_str = if index.active_version.as_deref() == Some(&v.id) {
                     format!(" {}", paint("(HEAD)", "1;32"))
                 } else {
                     String::new()
@@ -623,7 +717,7 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                 if *oneline {
                     println!(
                         "{}{} [{}] {} ({}){}",
-                        paint(&node.id, "1;36"),
+                        paint(&v.id, "1;36"),
                         act_str,
                         v.meta.branch,
                         v.meta.title,
@@ -633,7 +727,7 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                 } else {
                     println!(
                         "版本: {}{} [{}] ({}){}",
-                        paint(&node.id, "1;36"),
+                        paint(&v.id, "1;36"),
                         act_str,
                         v.meta.branch,
                         v.meta.dir,
@@ -790,9 +884,8 @@ pub fn run_cli_command(cli: &Cli, cmd: &Commands) -> Result<ExitCode, VcsError> 
                 Some(MetricCommands::Compare { versions, all }) => {
                     let index = index_mgr.read_index(&ws_path)?;
                     let target_ids: Vec<String> = if versions.is_empty() {
-                        let mut ids: Vec<String> = index.versions.keys().cloned().collect();
-                        ids.sort_by(|a, b| version_sort_key(a).cmp(&version_sort_key(b)));
-                        ids
+                        DagEngine::detect_cycle(&index.versions)?;
+                        DagEngine::topo_order_ids_desc(&index.versions)
                     } else {
                         versions
                             .iter()

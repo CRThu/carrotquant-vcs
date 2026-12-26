@@ -97,6 +97,13 @@ describe('API Client: Full Coverage Test Suite', () => {
 
     await client.deleteVersion('v1');
     expect(deleteSpy).toHaveBeenCalledWith('/versions/v1');
+    await client.deleteVersion('v1', '');
+    expect(deleteSpy).toHaveBeenCalledWith('/versions/v1', { params: { head: '' } });
+    await client.deleteVersion('v1', 'v2');
+    expect(deleteSpy).toHaveBeenCalledWith('/versions/v1', { params: { head: 'v2' } });
+
+    await client.removeRecentWorkspace('');
+    expect(deleteSpy).toHaveBeenCalledWith('/workspace/recent', { params: { path: '' } });
 
     await client.activateVersion('v1');
     expect(postSpy).toHaveBeenCalledWith('/versions/v1/activate');

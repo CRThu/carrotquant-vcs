@@ -22,6 +22,7 @@ export interface VersionMeta {
 export interface UpdateVersionRequest {
   dir?: string;
   branch?: string;
+  parents?: string[];
   title?: string;
   summary?: string;
 }

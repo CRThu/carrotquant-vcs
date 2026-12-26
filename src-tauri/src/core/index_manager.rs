@@ -157,6 +157,19 @@ impl IndexManager {
 
     /// 单点权威引用解析：依次支持 HEAD、逻辑 ID (v{N})、唯一物理目录名、tag、非空 branch
     pub fn resolve_ref(index: &WorkspaceIndex, input: &str) -> Result<String, VcsError> {
+        Self::resolve_ref_inner(index, input, true)
+    }
+
+    /// 非分支引用解析：仅支持 HEAD、逻辑 ID (v{N})、唯一物理目录名与 tag（供 switch 无 -b 消除分支/标签同名冲突）
+    pub fn resolve_non_branch_ref(index: &WorkspaceIndex, input: &str) -> Result<String, VcsError> {
+        Self::resolve_ref_inner(index, input, false)
+    }
+
+    fn resolve_ref_inner(
+        index: &WorkspaceIndex,
+        input: &str,
+        allow_branch: bool,
+    ) -> Result<String, VcsError> {
         let trimmed = input.trim();
         if trimmed.is_empty() {
             return Err(VcsError::InvalidOperation("版本引用不能为空".to_string()));
@@ -203,26 +216,32 @@ impl IndexManager {
             )));
         }
 
-        // 5. 匹配分支指针（空指针分支显式报错）
-        if let Some(branch_ver) = index.branches.get(trimmed) {
-            let Some(ver_id) = branch_ver.as_deref() else {
-                return Err(VcsError::InvalidOperation(format!(
-                    "分支 '{}' 尚未包含任何版本",
-                    trimmed
+        // 5. 匹配分支指针（仅 allow_branch 时启用；空指针分支显式报错）
+        if allow_branch {
+            if let Some(branch_ver) = index.branches.get(trimmed) {
+                let Some(ver_id) = branch_ver.as_deref() else {
+                    return Err(VcsError::InvalidOperation(format!(
+                        "分支 '{}' 尚未包含任何版本",
+                        trimmed
+                    )));
+                };
+                if index.versions.contains_key(ver_id) {
+                    return Ok(ver_id.to_string());
+                }
+                return Err(VcsError::VersionNotFound(format!(
+                    "分支 '{}' 指向的版本 '{}' 不存在",
+                    trimmed, ver_id
                 )));
-            };
-            if index.versions.contains_key(ver_id) {
-                return Ok(ver_id.to_string());
             }
             return Err(VcsError::VersionNotFound(format!(
-                "分支 '{}' 指向的版本 '{}' 不存在",
-                trimmed, ver_id
+                "未找到版本、目录名、标签或分支: '{}'",
+                trimmed
             )));
         }
 
         Err(VcsError::VersionNotFound(format!(
-            "未找到版本、目录名、标签或分支: '{}'",
-            trimmed
+            "未找到版本、目录名或标签: '{}'（如需切换分支请使用 'cqvcs switch -b {}'）",
+            trimmed, trimmed
         )))
     }
 

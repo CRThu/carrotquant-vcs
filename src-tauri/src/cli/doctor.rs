@@ -6,6 +6,7 @@ use std::path::Path;
 use crate::core::dag_engine::DagEngine;
 use crate::core::file_ops;
 use crate::core::index_manager::IndexManager;
+use crate::core::lock_manager;
 use crate::errors::VcsError;
 
 /// 只读工作区健康体检：单次解析 .vcsignore，检测环路、悬空引用、重复目录名、孤儿锁与未纳管目录
@@ -27,14 +28,103 @@ pub(super) fn run_doctor(
         let dir_key = file_ops::normalize_name_key(&dir_name);
         name_map.entry(dir_key.clone()).or_default().push(ver_id.clone());
         registered_dirs.insert(dir_key);
-        if !ws_path.join(&dir_name).is_dir() {
+        let name_check = if ver_id.eq_ignore_ascii_case("HEAD") {
+            Err(VcsError::InvalidVersionName(
+                "逻辑版本 ID 不能为保留引用名 'HEAD'".to_string(),
+            ))
+        } else if !meta.dir.is_empty() {
+            if meta.dir.eq_ignore_ascii_case("HEAD") {
+                Err(VcsError::InvalidVersionName(
+                    "版本目录名不能为保留引用名 'HEAD'".to_string(),
+                ))
+            } else if meta.dir == *ver_id {
+                file_ops::validate_safe_id(&meta.dir)
+            } else {
+                file_ops::validate_version_dir(&meta.dir)
+            }
+        } else {
+            file_ops::validate_safe_id(ver_id)
+        };
+        match file_ops::sanitize_relative_path(&dir_name).and_then(|p| {
+            name_check?;
+            Ok(p)
+        }) {
+            Err(e) => {
+                issues.push(json!({
+                    "kind": "invalid_meta_dir",
+                    "version_id": ver_id,
+                    "dir_name": dir_name,
+                    "message": format!("版本 '{}' 的目录配置 '{}' 非法或越界: {}", ver_id, dir_name, e),
+                }));
+            }
+            Ok(clean_rel) => {
+                // 先于 resolve_version_dir / canonicalize 检测原始路径，避免工作区内 symlink 被解引用漏报
+                let raw_abs = ws_path.join(&clean_rel);
+                match file_ops::is_symlink_or_reparse(&raw_abs) {
+                    Ok(true) => {
+                        issues.push(json!({
+                            "kind": "symlink_version_dir",
+                            "version_id": ver_id,
+                            "dir_name": dir_name,
+                            "message": format!("版本 '{}' 的物理目录 '{}' 为符号链接或重解析点", ver_id, dir_name),
+                        }));
+                    }
+                    Err(e) => {
+                        issues.push(json!({
+                            "kind": "unreadable_version_dir",
+                            "version_id": ver_id,
+                            "dir_name": dir_name,
+                            "message": format!("无法读取版本 '{}' 的物理目录 '{}' 属性: {}", ver_id, dir_name, e),
+                        }));
+                    }
+                    Ok(false) => match IndexManager::resolve_version_dir(ws_path, ver_id, meta) {
+                        Err(e) => {
+                            issues.push(json!({
+                                "kind": "invalid_meta_dir",
+                                "version_id": ver_id,
+                                "dir_name": dir_name,
+                                "message": format!("版本 '{}' 的目录配置 '{}' 非法或越界: {}", ver_id, dir_name, e),
+                            }));
+                        }
+                        Ok(abs_dir) => {
+                            if !abs_dir.is_dir() {
+                                issues.push(json!({
+                                    "kind": "missing_version_dir",
+                                    "version_id": ver_id,
+                                    "dir_name": dir_name,
+                                    "message": format!("索引登记版本 '{}' 对应的物理目录 '{}' 不存在", ver_id, dir_name),
+                                }));
+                            }
+                        }
+                    },
+                }
+            }
+        }
+        for parent_id in &meta.parents {
+            if !index.versions.contains_key(parent_id) {
+                issues.push(json!({
+                    "kind": "dangling_parent",
+                    "version_id": ver_id,
+                    "target": parent_id,
+                    "message": format!("版本 '{}' 的父引用 '{}' 不存在于 versions 中", ver_id, parent_id),
+                }));
+            }
+        }
+        if !index.branches.contains_key(&meta.branch) {
             issues.push(json!({
-                "kind": "missing_version_dir",
+                "kind": "dangling_meta_branch",
                 "version_id": ver_id,
-                "dir_name": dir_name,
-                "message": format!("索引登记版本 '{}' 对应的物理目录 '{}' 不存在", ver_id, dir_name),
+                "branch": meta.branch,
+                "message": format!("版本 '{}' 的所属分支 '{}' 不存在于 branches 中", ver_id, meta.branch),
             }));
         }
+    }
+    if !index.branches.contains_key(&index.active_branch) {
+        issues.push(json!({
+            "kind": "dangling_active_branch",
+            "branch": index.active_branch,
+            "message": format!("active_branch '{}' 不存在于 branches 中", index.active_branch),
+        }));
     }
     for (name, vids) in name_map {
         if vids.len() > 1 {
@@ -89,14 +179,37 @@ pub(super) fn run_doctor(
 
     for entry in fs::read_dir(ws_path)? {
         let entry = entry?;
-        if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+        let dir_name = entry.file_name().to_string_lossy().to_string();
+        let file_type = match entry.file_type() {
+            Ok(t) => t,
+            Err(e) => {
+                issues.push(json!({
+                    "kind": "unreadable_entry",
+                    "dir_name": dir_name,
+                    "message": format!("无法读取工作区条目 '{}' 属性: {}", dir_name, e),
+                }));
+                continue;
+            }
+        };
+        if !file_type.is_dir() {
             continue;
         }
-        let dir_name = entry.file_name().to_string_lossy().to_string();
         if dir_name.starts_with('.') || registered_dirs.contains(&file_ops::normalize_name_key(&dir_name)) {
             continue;
         }
-        if entry.path().join(".lock").is_file() {
+        match file_ops::is_symlink_or_reparse(&entry.path()) {
+            Ok(true) => continue,
+            Err(e) => {
+                issues.push(json!({
+                    "kind": "unreadable_entry",
+                    "dir_name": dir_name,
+                    "message": format!("无法读取未纳管目录 '{}' 属性: {}", dir_name, e),
+                }));
+                continue;
+            }
+            Ok(false) => {}
+        }
+        if lock_manager::is_locked(&entry.path()) {
             issues.push(json!({
                 "kind": "orphan_lock",
                 "dir_name": dir_name,

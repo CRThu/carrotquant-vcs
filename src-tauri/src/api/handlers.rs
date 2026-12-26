@@ -13,6 +13,7 @@ use std::sync::Arc;
 use tower_http::services::ServeFile;
 
 use crate::core::branch_service::BranchService;
+use crate::core::dag_engine::DagEngine;
 use crate::core::diff_engine::DiffEngine;
 use crate::core::file_ops;
 use crate::core::index_manager::IndexManager;
@@ -115,8 +116,18 @@ pub async fn delete_recent_workspaces(
     State(_state): State<Arc<AppState>>,
     Query(params): Query<DeleteRecentWorkspacesQuery>,
 ) -> Result<Json<Vec<String>>, VcsError> {
+    let trimmed_path = match params.path.as_deref() {
+        Some(raw_p) => {
+            let t = raw_p.trim();
+            if t.is_empty() {
+                return Err(VcsError::InvalidOperation("path 查询参数不能为空".to_string()));
+            }
+            Some(t)
+        }
+        None => None,
+    };
     let updated = WorkspaceManager::remove_recent_workspace(
-        params.path.as_deref(),
+        trimmed_path,
         params.clean_invalid.unwrap_or(false),
     )?;
     Ok(Json(updated))
@@ -159,7 +170,7 @@ pub async fn create_branch(
         &state.ws_mgr.index_manager,
         &payload.name,
         Some(&payload.base_version),
-        true,
+        false,
     )?;
     ok_json()
 }
@@ -200,7 +211,19 @@ pub async fn list_versions(
     Query(query): Query<ListVersionsQuery>,
 ) -> Result<Json<Vec<VersionDetail>>, VcsError> {
     let (ws_path, index) = load_active(&state)?;
-    let branch_filter = query.branch.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    DagEngine::detect_cycle(&index.versions)?;
+    let branch_filter = match query.branch.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(VcsError::InvalidOperation(
+                    "branch 查询参数不能为空".to_string(),
+                ));
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
 
     let mut list = Vec::new();
     for (ver_id, meta) in &index.versions {
@@ -217,7 +240,20 @@ pub async fn list_versions(
         list.push(detail);
     }
 
-    list.sort_by(|a, b| version_sort_key(&a.id).cmp(&version_sort_key(&b.id)));
+    let order: std::collections::HashMap<String, usize> =
+        DagEngine::topo_order_ids_desc(&index.versions)
+            .into_iter()
+            .enumerate()
+            .map(|(i, id)| (id, i))
+            .collect();
+    list.sort_by(|a, b| {
+        order
+            .get(&a.id)
+            .copied()
+            .unwrap_or(usize::MAX)
+            .cmp(&order.get(&b.id).copied().unwrap_or(usize::MAX))
+            .then_with(|| version_sort_key(&b.id).cmp(&version_sort_key(&a.id)))
+    });
 
     Ok(Json(list))
 }
@@ -256,6 +292,7 @@ pub async fn update_version_meta(
         UpdateVersionArgs {
             dir: payload.dir,
             branch: payload.branch,
+            parents: payload.parents,
             title: payload.title,
             summary: payload.summary,
         },
@@ -305,12 +342,23 @@ pub async fn merge_versions(
     Ok(Json(detail))
 }
 
+#[derive(Deserialize, Default)]
+pub struct DeleteVersionQuery {
+    pub head: Option<String>,
+}
+
 pub async fn delete_version(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<String>,
+    Query(query): Query<DeleteVersionQuery>,
 ) -> Result<Json<serde_json::Value>, VcsError> {
     let ws_path = active_ws(&state)?;
-    let ver_id = VersionService::delete_version(&ws_path, &state.ws_mgr.index_manager, &id)?;
+    let ver_id = VersionService::delete_version(
+        &ws_path,
+        &state.ws_mgr.index_manager,
+        &id,
+        query.head.as_deref(),
+    )?;
     Ok(Json(json!({
         "success": true,
         "deleted_version": ver_id

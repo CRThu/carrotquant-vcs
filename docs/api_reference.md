@@ -42,7 +42,7 @@
 ### `GET /health`
 免鉴权存活探测。
 ```json
-{ "status": "ok", "version": "2.0.0" }
+{ "status": "ok", "version": "2.1.0" }
 ```
 
 ### `POST /session`
@@ -104,7 +104,7 @@
 
 ### `DELETE /workspace/recent`
 查询参数（均可选）：
-- `path`：移除指定路径；
+- `path`：移除指定路径（自动 `trim`；传空白字符串返回 `400 INVALID_OPERATION`）；
 - `clean_invalid=true`：剔除磁盘上不存在的失效路径；
 - 无参数：清空全部记录。
 
@@ -118,7 +118,7 @@
 返回 `{ "<branch>": "<version_id>" | null }`（空分支指针为 `null`）。
 
 ### `POST /branches`
-创建分支并切换为当前活跃分支与版本。`base_version` 为必填键（传 `""` 时取当前 `active_version`）。
+创建分支（**仅创建，不自动切换**，与 `cqvcs branch` 一致）。`base_version` 为必填键（传精确 `""` 时取当前 `active_version`；传纯空白字符串 `"   "` 返回 `400 INVALID_OPERATION`）。
 ```json
 { "name": "feature-atr", "base_version": "v1" }
 ```
@@ -129,7 +129,7 @@
 ```
 
 ### `DELETE /branches/{name}`
-删除指定分支。
+删除指定**空分支**（仍包含版本的分支返回 `400 INVALID_OPERATION`；先通过 `PATCH /versions/{id}` 迁移或删除版本）。
 
 ---
 
@@ -138,7 +138,7 @@
 > `{id}` 参数统一支持引用解析：`HEAD` / 逻辑 ID / 唯一物理目录名 / 标签 / 分支。
 
 ### `GET /versions`
-可选查询参数：`branch`。返回 `VersionDetail[]`：
+按拓扑逆序（子在父前，并行无依赖节点按 `version_sort_key` 降序决胜）返回 `VersionDetail[]`（存在 DAG 环路时返回 `400 DAG_CYCLE_DETECTED`）。可选查询参数：`branch`（传空白字符串返回 `400 INVALID_OPERATION`）。
 ```json
 [
   {
@@ -163,7 +163,7 @@
 派生新版本目录。
 - `dir`、`branch` 为必填键（允许传 `""`：`dir` 留空自动生成唯一纯字母随机名，`branch` 留空取 `active_branch`）。
 - `dir` 仅允许 ASCII `[a-zA-Z0-9_-]+` 且禁止保留引用名 `HEAD`/`v{N}`；`branch` 支持中文/UTF-8 与层级 `/`（禁空白、控制字符、`\`、`..`、首尾 `/`、`//`、`HEAD`、`v{N}`）。
-- `parent` 省略或传 `""` 时创建根节点 `parents: []`（**非空分支上省略 `parent` 同样会被拒绝并返回 `400 INVALID_OPERATION`**）；`is_empty: true` 且同时传 `parent` 时仍记录父血统，但仅建立空目录。
+- **`parent` 省略或传精确 `""` 时创建根节点 `parents: []`（传纯空白字符串 `"   "` 返回 `400 INVALID_OPERATION`；非空分支上省略 `parent` 同样会被拒绝并返回 `400 INVALID_OPERATION`）**；`is_empty: true` 且同时传 `parent` 时仍记录父血统，但仅建立空目录。
 - 重名返回 `409 VERSION_ALREADY_EXISTS`；目标分支非空时其当前 HEAD 须为 `parent` 本身或祖先，否则返回 `400 INVALID_OPERATION`。
 
 ```json
@@ -179,7 +179,7 @@
 响应：新建版本的 `VersionDetail`。
 
 ### `POST /versions/merge`
-克隆 `base_parent` 目录并声明多父合并血统（不做自动文本合并）。`dir`、`branch`、`parents` 为必填键（解析并去重后不足 2 个返回 `400`）；`base_parent` 省略或留空取去重后的第一个父版本且须属于 `parents` 之一；分支推进校验同 `POST /versions`。
+克隆 `base_parent` 目录并声明多父合并血统（不做自动文本合并）。`dir`、`branch`、`parents` 为必填键（解析并去重后不足 2 个返回 `400`）；`base_parent` 省略时取去重后的第一个父版本且须属于 `parents` 之一（传空白字符串返回 `400`）；分支推进校验同 `POST /versions`。
 ```json
 {
   "dir": "combo_merge",
@@ -196,13 +196,13 @@
 返回单个 `VersionDetail`。
 
 ### `PATCH /versions/{id}`
-更新元数据、所属分支或重命名目录（字段均可选；`branch` 须为已存在分支，变更时自动回拨旧分支头、按需推进新分支头并在移动当前活跃版本时对齐 `active_branch`）：
+更新元数据、所属分支、父血统或重命名目录（字段均可选；`branch` 不存在时自动创建，与 `fork`/`new`/`merge`/`switch -b` 统一；迁出原分支若剩多并行叶节点且原直接父不唯一返回 `400`，若原分支含环路返回 `400 DAG_CYCLE_DETECTED`，仅当目标分支为空或迁入版本为原头指针后代时推进头指针，若移动当前 `active_version` 且目标分支头非其祖先则返回 `400`；`parents` 传 `[]` 设为根节点，保序去重且禁自引用与成环；`title`/`summary` 自动 `trim` 且空/纯空白 `title` 返回 `400`）：
 ```json
-{ "dir": "new_dir_name", "branch": "feature-rsi", "title": "新标题", "summary": "新说明" }
+{ "dir": "new_dir_name", "branch": "feature-rsi", "parents": ["v1"], "title": "新标题", "summary": "新说明" }
 ```
 
 ### `DELETE /versions/{id}`
-移入 `.trash/`，下游子节点自动继承其父版本。响应：`{ "success": true, "deleted_version": "v2" }`
+移入 `.trash/`，下游子节点自动继承其父版本。查询参数：`head`（可选；若删除分支头后剩多个并行叶节点或借用分支剩多个前沿父候选且不唯一，须传 `?head=<REF>`；空白、无关或未命中的 `head` 返回 `400`）。响应：`{ "success": true, "deleted_version": "v2" }`
 
 ### `POST /versions/{id}/activate`
 设为当前活动版本。响应：`{ "success": true, "version_id": "v1" }`
